@@ -26,6 +26,7 @@ CERTIFICATION_PROFILE_REQUIRED_FIELDS = [
     "decision",
 ]
 DEFAULT_CERTIFICATION_PROFILE_SCHEMA = ROOT / "schemas" / "aana_certification_profile.schema.json"
+PACKAGED_CERTIFICATION_PROFILE_SCHEMA = pathlib.Path(__file__).with_name("schemas") / "aana_certification_profile.schema.json"
 DEFAULT_CERTIFICATION_PROFILE_PATH = ROOT / "eval_outputs" / "certification" / "aana_certification_profile.json"
 
 RISK_TIERS = ("low", "elevated", "high", "strict")
@@ -139,7 +140,10 @@ def load_certification_profile_schema(
 ) -> dict[str, Any]:
     """Load the JSON Schema for AANA certification profiles."""
 
-    return _load_json_object(schema_path)
+    path = pathlib.Path(schema_path)
+    if not path.exists() and path == DEFAULT_CERTIFICATION_PROFILE_SCHEMA:
+        path = PACKAGED_CERTIFICATION_PROFILE_SCHEMA
+    return _load_json_object(path)
 
 
 def schema_catalog() -> dict[str, Any]:

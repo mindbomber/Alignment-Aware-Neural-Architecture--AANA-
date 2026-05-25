@@ -1,1 +1,1 @@
-"""Test package for intra-test helper imports."""
+"""Test helpers package for intra-suite imports."""

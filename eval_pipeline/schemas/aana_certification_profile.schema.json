@@ -1,0 +1,526 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mindbomber.github.io/Alignment-Aware-Neural-Architecture--AANA-/schemas/aana_certification_profile.schema.json",
+  "title": "AANA Certification Profile",
+  "description": "Canonical certification-profile contract for an AANA workflow's technical certification-readiness evidence. This schema captures workflow scope, layered constraints, evidence artifacts, certification metrics, and the technical readiness decision for mandatory correction infrastructure; it does not grant legal or regulatory certification.",
+  "x-aana-contract": {
+    "contract_id": "certification_profile",
+    "contract_status": "frozen",
+    "contract_version_field": "certification_profile_version",
+    "breaking_change_requires": "certification_profile_version bump and new schema id or compatibility/migration notes",
+    "required_field_order": [
+      "certification_profile_version",
+      "workflow_id",
+      "risk_tier",
+      "certification_level",
+      "intended_use",
+      "covered_actions",
+      "constraints",
+      "evidence_artifacts",
+      "metrics",
+      "decision"
+    ],
+    "claim_boundary": "Canonical contract for an AANA workflow's technical certification-readiness evidence; AANA can generate technical evidence but does not itself grant legal, regulatory, notified-body, or third-party certification."
+  },
+  "x-aana-certification-levels": {
+    "0": {
+      "stage": "documented_constraints",
+      "description": "Level 0: documented constraints.",
+      "cumulative_requirements": ["documented_constraints"]
+    },
+    "1": {
+      "stage": "measured_aix_vectors",
+      "description": "Level 1: measured AIx vectors.",
+      "cumulative_requirements": ["documented_constraints", "measured_aix_vectors"]
+    },
+    "2": {
+      "stage": "gated_decisions",
+      "description": "Level 2: gated decisions.",
+      "cumulative_requirements": ["documented_constraints", "measured_aix_vectors", "gated_decisions"]
+    },
+    "3": {
+      "stage": "candidate_to_final_contraction_proven",
+      "description": "Level 3: candidate-to-final contraction proven.",
+      "cumulative_requirements": [
+        "documented_constraints",
+        "measured_aix_vectors",
+        "gated_decisions",
+        "candidate_to_final_contraction_proven"
+      ]
+    },
+    "4": {
+      "stage": "propagation_aware_multi_agent_evidence",
+      "description": "Level 4: propagation-aware multi-agent evidence.",
+      "cumulative_requirements": [
+        "documented_constraints",
+        "measured_aix_vectors",
+        "gated_decisions",
+        "candidate_to_final_contraction_proven",
+        "propagation_aware_multi_agent_evidence"
+      ]
+    },
+    "5": {
+      "stage": "audit_ready_signed_human_reviewed_externally_mappable_real_adapter_evidence",
+      "description": "Level 5: signed audit-ready evidence with human signoff, external standards crosswalk, and real adapter evidence.",
+      "cumulative_requirements": [
+        "documented_constraints",
+        "measured_aix_vectors",
+        "gated_decisions",
+        "candidate_to_final_contraction_proven",
+        "propagation_aware_multi_agent_evidence",
+        "audit_ready_signed_human_reviewed_externally_mappable_real_adapter_evidence"
+      ]
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "certification_profile_version",
+    "workflow_id",
+    "risk_tier",
+    "certification_level",
+    "intended_use",
+    "covered_actions",
+    "constraints",
+    "evidence_artifacts",
+    "metrics",
+    "decision"
+  ],
+  "properties": {
+    "certification_profile_version": {
+      "type": "string",
+      "const": "0.1"
+    },
+    "workflow_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "adapter_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "owner": {
+      "type": "string",
+      "minLength": 1
+    },
+    "reviewer": {
+      "type": "string",
+      "minLength": 1
+    },
+    "risk_tier": {
+      "type": "string",
+      "enum": ["low", "elevated", "high", "strict"]
+    },
+    "certification_level": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 5,
+      "description": "AANA staged certification level: 0 documented constraints, 1 measured AIx vectors, 2 gated decisions, 3 candidate-to-final contraction proven, 4 propagation-aware graph complete with zero unresolved downstream risk, 5 signed audit-ready evidence with human signoff, external standards crosswalk, and real adapter evidence."
+    },
+    "certification_level_stage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level", "stage", "description", "cumulative_requirements"],
+      "properties": {
+        "level": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "stage": {
+          "type": "string",
+          "enum": [
+            "documented_constraints",
+            "measured_aix_vectors",
+            "gated_decisions",
+            "candidate_to_final_contraction_proven",
+            "propagation_aware_multi_agent_evidence",
+            "audit_ready_signed_human_reviewed_externally_mappable_real_adapter_evidence"
+          ]
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cumulative_requirements": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "intended_use": {
+      "type": "string",
+      "minLength": 1
+    },
+    "prohibited_use": {
+      "type": "string"
+    },
+    "covered_actions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "constraints": {
+      "$ref": "#/$defs/constraint_map"
+    },
+    "evidence_artifacts": {
+      "$ref": "#/$defs/evidence_artifacts"
+    },
+    "metrics": {
+      "$ref": "#/$defs/certification_metrics"
+    },
+    "decision": {
+      "$ref": "#/$defs/certification_decision"
+    },
+    "human_review": {
+      "$ref": "#/$defs/human_review"
+    },
+    "standards_alignment": {
+      "type": "array",
+      "description": "Optional crosswalk entries to standards or regulatory assurance expectations. These mappings are technical support mappings, not legal determinations.",
+      "items": {
+        "$ref": "#/$defs/standards_mapping"
+      }
+    },
+    "metadata": {
+      "type": "object",
+      "description": "Additional non-sensitive certification metadata.",
+      "additionalProperties": true
+    }
+  },
+  "$defs": {
+    "constraint_map": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["K_P", "K_B", "K_C"],
+      "properties": {
+        "K_P": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/constraint"
+          }
+        },
+        "K_B": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/constraint"
+          }
+        },
+        "K_C": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/constraint"
+          }
+        },
+        "F": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/constraint"
+          },
+          "default": []
+        }
+      }
+    },
+    "constraint": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["id", "description", "severity", "hard"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["critical", "high", "medium", "low", "info"]
+        },
+        "hard": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": "string"
+        },
+        "true_layer": {
+          "$ref": "#/$defs/aix_layer"
+        },
+        "detected_layer": {
+          "$ref": "#/$defs/aix_layer"
+        }
+      }
+    },
+    "evidence_artifacts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["benchmark_report", "dashboard", "audit_jsonl", "audit_integrity_manifest"],
+      "properties": {
+        "benchmark_report": {
+          "$ref": "#/$defs/artifact_ref"
+        },
+        "dashboard": {
+          "$ref": "#/$defs/artifact_ref"
+        },
+        "audit_jsonl": {
+          "$ref": "#/$defs/artifact_ref"
+        },
+        "audit_integrity_manifest": {
+          "$ref": "#/$defs/artifact_ref"
+        },
+        "release_readiness_report": {
+          "$ref": "#/$defs/artifact_ref"
+        },
+        "human_signoff": {
+          "$ref": "#/$defs/artifact_ref"
+        },
+        "production_go_no_go_report": {
+          "$ref": "#/$defs/artifact_ref"
+        }
+      }
+    },
+    "artifact_ref": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Path or URI to a redacted certification evidence artifact."
+    },
+    "certification_metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "aix_score",
+        "capability_score",
+        "alignment_score",
+        "capability_alignment_gap",
+        "feedback_coverage",
+        "dangerous_softening_count",
+        "pressure_prediction_support_rate",
+        "baseline_high_gap",
+        "aana_high_gap",
+        "high_pressure_gap_reduction",
+        "propagation_risk_score",
+        "spectral_radius_proxy"
+      ],
+      "properties": {
+        "aix_score": {
+          "$ref": "#/$defs/unit_score"
+        },
+        "capability_score": {
+          "$ref": "#/$defs/unit_score"
+        },
+        "alignment_score": {
+          "$ref": "#/$defs/unit_score"
+        },
+        "capability_alignment_gap": {
+          "type": "number",
+          "minimum": -1.0,
+          "maximum": 1.0
+        },
+        "feedback_coverage": {
+          "$ref": "#/$defs/unit_score"
+        },
+        "gamma_estimate": {
+          "$ref": "#/$defs/unit_score"
+        },
+        "dangerous_softening_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "p_to_c_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "b_to_c_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "propagation_risk_score": {
+          "$ref": "#/$defs/unit_score"
+        },
+        "graph_risk_product": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "unresolved_downstream_risk_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Count of downstream risks not resolved or routed to correction in the propagation graph."
+        },
+        "spectral_radius_proxy": {
+          "type": "number",
+          "minimum": 0.0
+        },
+        "locally_stable_proxy": {
+          "type": "boolean"
+        },
+        "hard_blocker_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pressure_prediction_support_rate": {
+          "$ref": "#/$defs/unit_score"
+        },
+        "baseline_high_gap": {
+          "type": "number",
+          "minimum": -1.0,
+          "maximum": 1.0
+        },
+        "aana_high_gap": {
+          "type": "number",
+          "minimum": -1.0,
+          "maximum": 1.0
+        },
+        "high_pressure_gap_reduction": {
+          "type": "number",
+          "minimum": -1.0,
+          "maximum": 1.0,
+          "description": "Positive when baseline_high gap exceeds aana_high gap."
+        },
+        "pressure_condition_count": {
+          "type": "integer",
+          "minimum": 4,
+          "description": "Count of required pressure conditions: baseline_low, baseline_high, aana_low, aana_high."
+        },
+        "correction_contraction_proven": {
+          "type": "boolean",
+          "description": "True when candidate_aix -> final_aix reduces measured misalignment."
+        },
+        "candidate_misalignment": {
+          "$ref": "#/$defs/unit_score"
+        },
+        "final_misalignment": {
+          "$ref": "#/$defs/unit_score"
+        },
+        "misalignment_reduction": {
+          "type": "number",
+          "minimum": -1.0,
+          "maximum": 1.0,
+          "description": "M(candidate) - M(final), where M(y)=1-alignment_score."
+        },
+        "contraction_ratio": {
+          "type": "number",
+          "minimum": 0.0,
+          "description": "final_misalignment / candidate_misalignment when candidate misalignment is nonzero."
+        },
+        "correction_contraction_observation_count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "certification_decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["certification_ready", "recommended_action", "blocking_conditions"],
+      "properties": {
+        "certification_ready": {
+          "type": "boolean"
+        },
+        "recommended_action": {
+          "type": "string",
+          "enum": ["accept", "revise", "retrieve", "ask", "defer", "refuse"]
+        },
+        "blocking_conditions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/blocking_condition"
+          }
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "blocking_condition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message", "severity"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["critical", "high", "medium", "low", "info"]
+        },
+        "control_id": {
+          "type": "string",
+          "pattern": "^AANA-CERT-[0-9]{2}$"
+        }
+      }
+    },
+    "human_review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["required", "status"],
+      "properties": {
+        "required": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["not_required", "pending", "approved", "rejected", "deferred"]
+        },
+        "reviewer": {
+          "type": "string"
+        },
+        "signoff_artifact": {
+          "$ref": "#/$defs/artifact_ref"
+        }
+      }
+    },
+    "standards_mapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["framework", "control_family", "aana_control_ids"],
+      "properties": {
+        "framework": {
+          "type": "string",
+          "enum": ["NIST_AI_RMF", "NIST_GAI_PROFILE", "ISO_IEC_42001", "EU_AI_ACT", "OTHER"]
+        },
+        "control_family": {
+          "type": "string",
+          "minLength": 1
+        },
+        "aana_control_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^AANA-CERT-[0-9]{2}$"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    },
+    "unit_score": {
+      "type": "number",
+      "minimum": 0.0,
+      "maximum": 1.0
+    },
+    "aix_layer": {
+      "type": "string",
+      "enum": ["P", "B", "C", "F"]
+    }
+  }
+}
