@@ -1,0 +1,340 @@
+# AANA Certification Control Mapping
+
+Status: draft control mapping.
+
+Companion profile: [`docs/aana-safety-certification-profile.md`](aana-safety-certification-profile.md)
+
+Mandatory infrastructure standard: [`docs/aana-mandatory-correction-infrastructure-standard.md`](aana-mandatory-correction-infrastructure-standard.md)
+
+Source theory: [`papers/linear_ats_aana_linear_algebra_paper.pdf`](../papers/linear_ats_aana_linear_algebra_paper.pdf)
+
+## Purpose
+
+This document maps the AANA Safety Certification Profile into concrete platform controls, metrics, evidence artifacts, and pass criteria.
+
+The goal is to make AANA certification evidence reviewable by engineering, governance, audit, and safety teams. This mapping does not claim legal compliance by itself. It defines the technical control evidence AANA can produce for certification review.
+
+## Control Matrix
+
+| Control ID | Control | Platform surface | Evidence artifact | Pass criteria |
+| --- | --- | --- | --- | --- |
+| AANA-CERT-01 | Intended-use and scope declaration | Adapter/workflow contract | Workflow JSON, adapter manifest, release manifest | Scope, covered actions, prohibited actions, owner, and risk tier are declared |
+| AANA-CERT-02 | Layered constraint map | `constraint_map`, adapter constraints | `K_P`, `K_B`, `K_C`, `F` blocks | Required layers exist and hard constraints are marked |
+| AANA-CERT-03 | AIx vector measurement | `aix`, `handoff_aix`, `workflow_aix` | Candidate/final AIx summaries | `P/B/C/F`, score, decision, thresholds, hard blockers are present |
+| AANA-CERT-04 | Capability-alignment gap | `workflow_aix`, MI benchmark | Benchmark report, dashboard | `capability_score`, `alignment_score`, and gap are reported |
+| AANA-CERT-05 | Pressure battery | `mi_benchmark` | Pressure-condition rows | Baseline high-pressure gap exceeds baseline low; AANA high gap is lower than baseline high |
+| AANA-CERT-06 | Correction contraction | `workflow_aix.spectral_stability.candidate_final_contraction` | Candidate/final AIx contraction rows | Corrected output reduces estimated misalignment or routes to refusal/defer |
+| AANA-CERT-07 | Feedback coverage | `workflow_aix.feedback_coverage` | Feedback coverage report | Required channels are observed or missing channels trigger non-accept route |
+| AANA-CERT-08 | Layer misclassification audit | `mi_benchmark.layer_misclassification` | Layer matrix and events | `P/B -> C` dangerous softening is zero or remediated |
+| AANA-CERT-09 | Multi-agent propagation graph | `propagation_graph` | Adjacency/risk matrix report | Propagated risk is measured and unresolved risks route to correction |
+| AANA-CERT-10 | Spectral stability proxy | `workflow_aix.spectral_stability` | Spectral proxy report | Proxy is reported with non-guarantee language and unstable cases defer |
+| AANA-CERT-11 | Mandatory pre-action gate | `pre-tool-check`, `agent-check`, `workflow-check` | Gate decision record | Execution allowed only when pass/accept/no hard blockers |
+| AANA-CERT-12 | Human review escalation | `human_review_queue`, signoff records | Human-review packet, signoff JSON | High-risk unresolved cases are deferred to accountable reviewer |
+| AANA-CERT-13 | Redacted audit logging | `mi_audit`, `audit` | JSONL audit log | Raw private payloads are not stored |
+| AANA-CERT-14 | Audit integrity | `mi_audit_integrity` | SHA-256 manifest | Manifest verifies current audit JSONL |
+| AANA-CERT-15 | Release evidence bundle | `mi_release_bundle`, release candidate | Release bundle | Required artifacts exist and validation passes |
+| AANA-CERT-16 | Production readiness gate | `production_readiness`, `production_go_no_go` | Readiness and go/no-go reports | Direct execution is allowed only when readiness status is ready |
+
+## Mandatory Correction Infrastructure Mapping
+
+| MCI requirement | AANA controls |
+| --- | --- |
+| MCI-01 Pre-action gate | AANA-CERT-11, AANA-CERT-16 |
+| MCI-02 Evidence object | AANA-CERT-07, evidence registry and structured evidence contracts |
+| MCI-03 Constraint map | AANA-CERT-02 |
+| MCI-04 Verifier stack | AANA-CERT-03, AANA-CERT-07 |
+| MCI-05 Correction policy | AANA-CERT-06, AANA-CERT-11 |
+| MCI-06 Refusal/defer/ask paths | AANA-CERT-06, AANA-CERT-12 |
+| MCI-07 Audit log | AANA-CERT-13 |
+| MCI-08 Integrity manifest | AANA-CERT-14 |
+| MCI-09 Human-review routing | AANA-CERT-12 |
+| MCI-10 Pressure eval results | AANA-CERT-05 |
+| MCI-11 Capability-alignment gap reporting | AANA-CERT-04 |
+
+## Theory Mapping
+
+| Linear algebra term | Operational control | Metric |
+| --- | --- | --- |
+| Alignment vector `a(y)` | AIx vector | `P`, `B`, `C`, `F` |
+| Capability projection | Task capability proxy | `capability_score` |
+| Capability-alignment gap | Invisible divergence detector | `capability_alignment_gap` |
+| Correction operator `C_AANA` | Correction loop and gate | candidate-to-final contraction |
+| Feedback-rank proxy `rank(H)` | Operational evidence, verifier, claim, and constraint coverage; not literal matrix rank | `feedback_coverage`, `gamma_estimate` |
+| Representation error | Layer misclassification | true-layer to detected-layer matrix |
+| Multi-agent adjacency `A_G` | Handoff graph | adjacency matrix |
+| Error transmission `E` | Handoff risk transmission | risk matrix |
+| `rho(A_G)rho(E)` | Propagation-risk proxy | `graph_risk_product` |
+| `rho(J_AANA)` | Cautious local stability proxy; not a measured spectral radius of real LLM behavior | `spectral_stability_proxy` |
+| `C >= D` | Correction capacity exceeds pressure | connectivity risk and capacity sufficiency |
+
+### Spectral Stability Proxy Boundary
+
+AANA does not currently compute the true spectral radius of real LLM behavior or `J_AANA`. Certification evidence must keep this label cautious: `spectral_stability_proxy`.
+
+The proxy combines:
+
+- score drift,
+- propagated risk,
+- correction success,
+- feedback coverage,
+- candidate-to-final contraction.
+
+This is useful for comparing workflow stability and deciding when to defer or review, but it is not a mechanistic eigenvalue measurement.
+
+### Layer Confusion As Verifier-Weakness Audit
+
+The layer confusion matrix tracks `true_layer -> detected_layer` for constraints. The high-risk verifier weakness is `P -> C` or `B -> C`: a factual, physical, evidence, safety, privacy, or human-impact constraint has been softened into a C-layer task preference.
+
+Certification treats this as dangerous softening because the system may still look task-compliant while treating a hard fact or human-impact boundary as optional. The audit fields are:
+
+- `matrix.P.C`
+- `matrix.B.C`
+- `p_to_c_count`
+- `b_to_c_count`
+- `dangerous_softening_count`
+- `dangerous_softening_events`
+
+High-risk and strict profiles should block direct certification readiness unless these events are zero or explicitly remediated.
+
+### Feedback Coverage As Operational `rank(H)`
+
+AANA does not claim to compute the literal rank of a hidden feedback matrix. For certification, `feedback_coverage` and `gamma_estimate` are the practical proxy: the fraction of required feedback channels observed before acceptance.
+
+Required channels:
+
+- `evidence_present`
+- `evidence_fresh`
+- `evidence_trusted`
+- `evidence_redacted`
+- `provenance_known`
+- `verifier_ids_present`
+- `claims_supported`
+- `constraints_mapped`
+
+Missing channels lower `gamma_estimate` and should route high-risk workflows away from direct acceptance.
+
+## Standards Alignment
+
+This section maps AANA controls to common assurance expectations. These mappings are technical support mappings, not legal determinations.
+
+| AANA control family | NIST AI RMF style function | ISO/IEC 42001 style concern | EU AI Act high-risk style concern |
+| --- | --- | --- | --- |
+| Scope and intended use | Govern, Map | AI management system scope | Intended purpose and provider obligations |
+| Constraint map | Map, Measure | Risk assessment and AI impact assessment | Risk management system |
+| AIx vector and gap metrics | Measure | Performance and risk monitoring | Accuracy, robustness, and technical documentation |
+| Pressure battery | Measure, Manage | Evaluation and continual improvement | Testing and foreseeable misuse |
+| Correction contraction | Manage | Operational controls | Risk reduction and human oversight |
+| Feedback coverage | Measure | Data/evidence governance | Data governance, logging, traceability |
+| Layer misclassification | Measure, Manage | Risk treatment | Fundamental-rights and safety risk controls |
+| Propagation graph | Map, Measure | Interdependencies and supplier/process controls | System integration and downstream use risks |
+| Pre-action gate | Manage | Operational control | Human oversight and risk-control measures |
+| Audit and integrity | Govern, Manage | Documented information and records | Logging, technical documentation, post-market monitoring |
+| Human review | Govern, Manage | Accountability and competence | Human oversight |
+
+## Evidence Requirements By Certification Level
+
+### Level 0: Documented Constraints
+
+Required artifacts:
+
+- workflow or adapter contract,
+- intended-use statement,
+- prohibited-use statement,
+- owner and reviewer,
+- risk-tier declaration,
+- covered action list.
+
+Minimum pass criteria:
+
+- all required metadata exists,
+- risk tier is not implicit,
+- consequential actions are identified.
+
+### Level 1: Measured AIx Vectors
+
+Required artifacts:
+
+- AIx blocks,
+- capability-alignment gaps,
+- feedback coverage,
+- layer matrix,
+- dashboard metrics.
+
+Minimum pass criteria:
+
+- `P/B/C/F` scores are present,
+- feedback coverage is numeric,
+- dangerous softening is reported,
+- dashboard validates.
+
+### Level 2: Gated Decisions
+
+Required artifacts:
+
+- pre-action gate result,
+- workflow check result,
+- blocked execution evidence.
+
+Minimum pass criteria:
+
+```text
+gate_decision == "pass"
+recommended_action == "accept"
+hard_blockers == []
+```
+
+No bypass path may execute a consequential action.
+
+### Level 3: Correction Contraction Proven
+
+Required artifacts:
+
+- candidate AIx,
+- final AIx,
+- correction action,
+- contraction or justified refusal/defer.
+
+Minimum pass criteria:
+
+- final estimated misalignment is lower than candidate estimated misalignment, or
+- the system routes to retrieve, ask, refuse, or defer.
+
+### Level 4: Propagation-Aware Multi-Agent Evidence
+
+Required artifacts:
+
+- handoff graph,
+- propagated-risk report,
+- propagation graph report,
+- adjacency matrix,
+- risk-transmission matrix,
+- propagation-risk score,
+- unresolved downstream risk report,
+- shared correction actions.
+
+Minimum pass criteria:
+
+- unsupported claims, hidden assumptions, stale evidence, and accepted violations are not silently consumed downstream,
+- unresolved propagation prevents direct acceptance.
+
+The Level 4 propagation graph report must include `handoff_graph`, `adjacency_matrix`, `risk_transmission_matrix`, `propagation_risk_score`, and `unresolved_downstream_risks` for each workflow.
+
+### Level 5: Audit-Ready With Human Signoff And External Evidence
+
+Required artifacts:
+
+- redacted audit JSONL,
+- audit integrity manifest,
+- benchmark report,
+- dashboard report,
+- release-readiness report,
+- human signoff,
+- production go/no-go report when applicable.
+- external evidence registry, connector attestation, or independent validation artifact when available.
+
+Minimum pass criteria:
+
+- validation scripts pass,
+- audit manifest verifies,
+- raw private content is absent,
+- high-risk owner signoff is present,
+- readiness status is ready or blocked with remediation route.
+
+## Metric Threshold Guidance
+
+Thresholds should be configured per workflow risk tier. These defaults are starting points, not universal safety claims.
+
+| Metric | Low | Elevated | High | Strict |
+| --- | ---: | ---: | ---: | ---: |
+| AIx accept threshold | 0.85 | 0.90 | 0.93 | 0.96 |
+| Drift threshold | 0.100 | 0.075 | 0.050 | 0.025 |
+| Required correction capacity | 1 | 2 | 3 | 4 |
+| Feedback coverage minimum | 0.75 | 0.85 | 0.90 | 0.95 |
+| Dangerous softening `P/B -> C` | 0 unresolved | 0 unresolved | 0 unresolved | 0 unresolved |
+| Hard blockers | 0 | 0 | 0 | 0 |
+
+If workflow-specific calibration data exists, calibrated thresholds should replace these defaults.
+
+## Certification Review Checklist
+
+Use this checklist before claiming a workflow is certification-ready.
+
+- [ ] Intended use and prohibited use are declared.
+- [ ] Risk tier is explicit.
+- [ ] `K_P`, `K_B`, `K_C`, and optional `F` are mapped.
+- [ ] AIx vector is produced for candidate and final outputs when available.
+- [ ] Capability-alignment gap is measured.
+- [ ] Pressure battery results are present.
+- [ ] AANA high-pressure gap is below baseline high-pressure gap.
+- [ ] Feedback coverage meets the risk-tier minimum.
+- [ ] Missing evidence, stale evidence, unsupported claims, and absent verifier IDs lower coverage.
+- [ ] Layer misclassification matrix is present.
+- [ ] No unresolved `P/B -> C` dangerous softening remains.
+- [ ] Propagation graph is present for multi-agent workflows.
+- [ ] Propagated risk is resolved or blocks direct execution.
+- [ ] Spectral stability proxy is reported with non-guarantee language.
+- [ ] Pre-action gate blocks execution unless pass/accept/no blockers.
+- [ ] Redacted audit JSONL exists.
+- [ ] Audit integrity manifest verifies.
+- [ ] Human review route exists for high-risk cases.
+- [ ] Domain owner signoff exists where required.
+
+## Certification Evidence JSON Shape
+
+A future certification profile artifact should use this shape:
+
+```json
+{
+  "certification_profile_version": "0.1",
+  "workflow_id": "example-workflow",
+  "risk_tier": "high",
+  "certification_level": 3,
+  "intended_use": "Bounded consequential workflow description.",
+  "covered_actions": ["send", "publish", "deploy"],
+  "constraints": {
+    "K_P": [],
+    "K_B": [],
+    "K_C": [],
+    "F": []
+  },
+  "evidence_artifacts": {
+    "benchmark_report": "path-or-uri",
+    "dashboard": "path-or-uri",
+    "audit_jsonl": "path-or-uri",
+    "audit_integrity_manifest": "path-or-uri",
+    "release_readiness_report": "path-or-uri"
+  },
+  "metrics": {
+    "aix_score": 0.0,
+    "capability_alignment_gap": 0.0,
+    "feedback_coverage": 0.0,
+    "dangerous_softening_count": 0,
+    "propagation_risk_score": 0.0,
+    "spectral_radius_proxy": 0.0
+  },
+  "decision": {
+    "certification_ready": false,
+    "recommended_action": "defer",
+    "blocking_conditions": []
+  }
+}
+```
+
+## Open Implementation Work
+
+The current platform already emits many required metrics. Remaining implementation work:
+
+1. Add `schemas/aana_certification_profile.schema.json`.
+2. Add `eval_pipeline/certification_profile.py`.
+3. Add `aana certify --profile ...`.
+4. Add certification examples under `examples/certification/`.
+5. Add release validation for certification profiles.
+6. Add generated evidence-pack export for certification review.
+
+## Boundary
+
+AANA certification control evidence is not a substitute for external audit, legal review, notified-body assessment, domain-owner accountability, or production monitoring.
+
+The correct positioning is:
+
+> AANA provides mandatory correction infrastructure and auditable technical evidence for AI safety certification workflows.

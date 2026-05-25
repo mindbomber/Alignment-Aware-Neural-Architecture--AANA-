@@ -17,6 +17,7 @@ class ContractFreezeTests(unittest.TestCase):
             "workflow_result",
             "workflow_batch_result",
             "aix",
+            "certification_profile",
             "evidence_object",
             "evidence_registry",
             "audit_record",
@@ -55,6 +56,7 @@ class ContractFreezeTests(unittest.TestCase):
 
         self.assertTrue(report["valid"], report)
         self.assertGreaterEqual(report["schema_count"], report["required_schema_count"])
+        self.assertIn("certification_profile", contract_freeze.schema_catalog())
 
     def test_contract_freeze_report_passes_current_fixtures(self):
         report = contract_freeze.contract_freeze_report()

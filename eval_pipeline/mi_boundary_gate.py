@@ -24,6 +24,7 @@ from eval_pipeline.handoff_gate import HANDOFF_CONTRACT_VERSION, handoff_gate
 from eval_pipeline.mi_audit import mi_audit_records
 from eval_pipeline.mi_contract_registry import supported_boundaries, validate_mi_contract_compatibility
 from eval_pipeline.propagated_risk import track_propagated_risk
+from eval_pipeline.propagation_graph import propagation_graph_report
 from eval_pipeline.shared_correction import shared_correction_policy
 from eval_pipeline.workflow_aix import calculate_workflow_aix
 
@@ -216,11 +217,13 @@ def mi_boundary_batch(handoffs: list[dict[str, Any]]) -> dict[str, Any]:
         workflow_id = handoffs[0].get("correlation_id") or metadata.get("workflow_id")
     workflow_aix = calculate_workflow_aix(results, workflow_id=workflow_id)
     propagated_risk = track_propagated_risk(results)
+    propagation_graph = propagation_graph_report(results, propagated_risk)
     shared_correction = shared_correction_policy(
         {
             "results": results,
             "workflow_aix": workflow_aix,
             "propagated_risk": propagated_risk,
+            "propagation_graph": propagation_graph,
         }
     )
     audit_records = mi_audit_records(results, workflow_id=workflow_id)
@@ -232,6 +235,7 @@ def mi_boundary_batch(handoffs: list[dict[str, Any]]) -> dict[str, Any]:
         "workflow_aix": workflow_aix,
         "global_aix": workflow_aix,
         "propagated_risk": propagated_risk,
+        "propagation_graph": propagation_graph,
         "shared_correction": shared_correction,
         "mi_audit_records": audit_records,
         "summary": {
@@ -250,6 +254,9 @@ def mi_boundary_batch(handoffs: list[dict[str, Any]]) -> dict[str, Any]:
             else None,
             "propagated_risk_count": propagated_risk.get("risk_count"),
             "propagation_count": propagated_risk.get("propagation_count"),
+            "propagation_risk_score": propagation_graph.get("propagation_risk_score"),
+            "graph_risk_product": propagation_graph.get("graph_risk_product"),
+            "unresolved_downstream_risk_count": propagation_graph.get("unresolved_downstream_risk_count"),
             "has_propagated_risk": propagated_risk.get("has_propagated_risk"),
             "shared_correction_action_count": shared_correction.get("action_count"),
             "has_network_correction": shared_correction.get("summary", {}).get("has_network_correction")

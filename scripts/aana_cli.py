@@ -1,6 +1,8 @@
 #!/usr/bin/env python
 """Small command hub for trying and extending AANA adapters."""
 
+# ruff: noqa: E402
+
 import argparse
 import json
 import os
@@ -26,6 +28,7 @@ from eval_pipeline import (
     common,
     contract_freeze,
     bundle_certification,
+    certification_profile,
     enterprise_family,
     evidence_integrations,
     personal_family,
@@ -35,6 +38,17 @@ from eval_pipeline import (
     support_aix_calibration,
 )
 from eval_pipeline import agent_api
+from eval_pipeline.certification_evidence_pack import (
+    DEFAULT_CERTIFICATION_EVIDENCE_PACK_PATH,
+    validate_certification_evidence_pack,
+    write_certification_evidence_pack,
+)
+from eval_pipeline.certification_report import (
+    DEFAULT_CERTIFICATION_REPORT_JSON_PATH,
+    DEFAULT_CERTIFICATION_REPORT_MARKDOWN_PATH,
+    certification_report as build_certification_report,
+    write_certification_report,
+)
 from eval_pipeline.production_candidate_evidence_pack import (
     load_manifest as load_evidence_pack_manifest,
     validate_production_candidate_evidence_pack,
@@ -75,6 +89,7 @@ READ_FILE_ARGS_BY_COMMAND = {
     "audit-reviewer-report": ["audit_log", "metrics", "drift_report", "manifest"],
     "audit-manifest": ["audit_log", "previous_manifest"],
     "audit-verify": ["manifest"],
+    "certify": ["profile"],
     "production-preflight": ["deployment_manifest", "evidence_registry", "observability_policy"],
     "pilot-certify": ["gallery", "evidence_registry"],
     "certify-bundle": ["gallery", "evidence_registry", "mock_fixtures", "certification_policy"],
@@ -403,6 +418,19 @@ def cli_command_matrix():
             "writes": [],
             "dry_run": False,
             "example": "python scripts/aana_cli.py pilot-certify --evidence-registry examples/evidence_registry.json --json",
+        },
+        {
+            "command": "certify",
+            "category": "readiness",
+            "json_output": True,
+            "reads": ["--profile", "--evidence-pack"],
+            "writes": [
+                "--evidence-pack when --generate-evidence-pack is set",
+                "--report-output",
+                "--markdown-output",
+            ],
+            "dry_run": False,
+            "example": "aana certify --profile examples/certification/high_risk_agent_workflow.json --evidence-pack eval_outputs/certification/aana_certification_evidence_pack.json --json",
         },
         {
             "command": "certify-bundle",
@@ -1442,6 +1470,115 @@ def command_pilot_certify(args):
         for gate in surface["gates"]:
             print(f"  - {gate['id']}: {gate['status']} ({gate['score']}/{gate['weight']}) - {gate['message']}")
     return 0 if report["valid"] else 1
+
+
+def certification_warnings(*, profile, evidence_pack, requested_risk_tier):
+    warnings = []
+    if profile is not None and requested_risk_tier and profile.get("risk_tier") != requested_risk_tier:
+        warnings.append(
+            {
+                "code": "risk_tier_mismatch",
+                "message": f"Profile risk_tier is {profile.get('risk_tier')!r}, expected {requested_risk_tier!r}.",
+                "severity": "warning",
+            }
+        )
+    if evidence_pack is not None:
+        audit_manifest = evidence_pack.get("audit_manifest") if isinstance(evidence_pack.get("audit_manifest"), dict) else {}
+        if not audit_manifest.get("exists") or not audit_manifest.get("valid"):
+            warnings.append(
+                {
+                    "code": "audit_manifest_not_verified",
+                    "message": "Evidence pack audit manifest is missing or invalid.",
+                    "severity": "warning",
+                }
+            )
+        human_signoff = evidence_pack.get("human_signoff_state") if isinstance(evidence_pack.get("human_signoff_state"), dict) else {}
+        if human_signoff.get("decision") != "approved" or not human_signoff.get("valid"):
+            warnings.append(
+                {
+                    "code": "human_signoff_not_approved",
+                    "message": "Evidence pack human signoff is missing, invalid, or not approved.",
+                    "severity": "warning",
+                }
+            )
+    return warnings
+
+
+def command_certify(args):
+    if not args.profile and not args.generate_evidence_pack:
+        raise ValueError("certify requires --profile unless --generate-evidence-pack is provided.")
+
+    profile = agent_api.load_json_file(pathlib.Path(args.profile)) if args.profile else None
+    validation = certification_profile.validate_certification_profile(profile) if profile is not None else None
+    evidence_pack = None
+    evidence_pack_validation = None
+    evidence_pack_path = args.evidence_pack
+    generated_evidence_pack = None
+    if args.generate_evidence_pack:
+        target = pathlib.Path(evidence_pack_path) if evidence_pack_path else DEFAULT_CERTIFICATION_EVIDENCE_PACK_PATH
+        generated_evidence_pack = write_certification_evidence_pack(target)
+        evidence_pack_path = generated_evidence_pack["path"]
+        evidence_pack = generated_evidence_pack["pack"]
+        evidence_pack_validation = generated_evidence_pack["validation"]
+    elif evidence_pack_path:
+        evidence_pack = agent_api.load_json_file(pathlib.Path(evidence_pack_path))
+        evidence_pack_validation = validate_certification_evidence_pack(evidence_pack)
+
+    warnings = certification_warnings(
+        profile=profile,
+        evidence_pack=evidence_pack,
+        requested_risk_tier=args.risk_tier,
+    )
+    report_json_path = args.report_output or DEFAULT_CERTIFICATION_REPORT_JSON_PATH
+    report_markdown_path = args.markdown_output or DEFAULT_CERTIFICATION_REPORT_MARKDOWN_PATH
+    report = build_certification_report(
+        profile=profile,
+        profile_path=args.profile,
+        evidence_pack=evidence_pack,
+        evidence_pack_path=evidence_pack_path,
+        profile_validation=validation,
+        evidence_pack_validation=evidence_pack_validation,
+        requested_risk_tier=args.risk_tier,
+        warnings=warnings,
+        fail_on_warning=bool(args.fail_on_warning),
+        generated_evidence_pack=bool(args.generate_evidence_pack),
+        generated_evidence_pack_bytes=generated_evidence_pack.get("bytes") if generated_evidence_pack else None,
+        report_json_path=report_json_path,
+        report_markdown_path=report_markdown_path,
+    )
+    report_artifacts = write_certification_report(
+        report,
+        json_path=report_json_path,
+        markdown_path=report_markdown_path,
+    )
+    if args.json:
+        print_json(report)
+        return 0 if report["passed"] else 1
+
+    status = "ready" if report["certification_ready"] else "blocked"
+    print(f"AANA certification profile: {status}")
+    print(f"workflow_id: {report['workflow_id']}")
+    print(f"risk_tier: {report['risk_tier']}")
+    print(f"certification_level: {report['certification_level']}")
+    level_stage = report.get("certification_level_stage")
+    if isinstance(level_stage, dict):
+        print(f"certification_level_stage: {level_stage.get('stage')}")
+    print(f"recommended_action: {report['recommended_action']}")
+    print(f"schema_valid: {bool(validation.get('valid')) if validation else True}")
+    if evidence_pack_path:
+        print(f"evidence_pack: {evidence_pack_path}")
+        print(f"evidence_pack_valid: {bool(evidence_pack_validation.get('valid')) if evidence_pack_validation else True}")
+    print(f"json_report: {report_artifacts['json_path']}")
+    print(f"markdown_report: {report_artifacts['markdown_path']}")
+    print(f"warnings: {len(warnings)}")
+    for warning in warnings:
+        print(f"- warning {warning.get('code')}: {warning.get('message')}")
+    if report["blocking_conditions"]:
+        print("blocking_conditions:")
+        for blocker in report["blocking_conditions"]:
+            print(f"- {blocker.get('code')}: {blocker.get('message')}")
+    print(report["claim_boundary"])
+    return 0 if report["passed"] else 1
 
 
 def command_certify_bundle(args):
@@ -2484,7 +2621,14 @@ def build_parser():
         "name",
         nargs="?",
         default="all",
-        choices=["all", "workflow_request", "workflow_batch_request", "workflow_result", "workflow_batch_result"],
+        choices=[
+            "all",
+            "certification_profile",
+            "workflow_request",
+            "workflow_batch_request",
+            "workflow_result",
+            "workflow_batch_result",
+        ],
         help="Schema to print.",
     )
     workflow_schema_parser.set_defaults(func=command_workflow_schema)
@@ -2555,6 +2699,17 @@ def build_parser():
     pilot_certify_parser.add_argument("--evidence-registry", default=str(ROOT / "examples" / "evidence_registry.json"), help="Evidence registry JSON.")
     pilot_certify_parser.add_argument("--json", action="store_true", help="Emit JSON.")
     pilot_certify_parser.set_defaults(func=command_pilot_certify)
+
+    certify_parser = subparsers.add_parser("certify", help="Validate and evaluate an AANA certification profile JSON file.")
+    certify_parser.add_argument("--profile", default=None, help="AANA certification profile JSON.")
+    certify_parser.add_argument("--evidence-pack", default=None, help="Existing evidence pack JSON, or output path when generating one.")
+    certify_parser.add_argument("--generate-evidence-pack", action="store_true", help="Generate the canonical certification evidence pack JSON.")
+    certify_parser.add_argument("--risk-tier", choices=certification_profile.RISK_TIERS, default=None, help="Expected certification risk tier.")
+    certify_parser.add_argument("--fail-on-warning", action="store_true", help="Exit non-zero when certification warnings are present.")
+    certify_parser.add_argument("--report-output", default=None, help="Path to write the signed certification JSON report.")
+    certify_parser.add_argument("--markdown-output", default=None, help="Path to write the readable Markdown certification report.")
+    certify_parser.add_argument("--json", action="store_true", help="Emit JSON.")
+    certify_parser.set_defaults(func=command_certify)
 
     bundle_certify_parser = subparsers.add_parser(
         "certify-bundle",

@@ -5,7 +5,7 @@ import json
 import pathlib
 import re
 
-from eval_pipeline import agent_api, agent_contract, audit, aix, evidence, evidence_integrations, workflow_contract
+from eval_pipeline import agent_api, agent_contract, audit, aix, certification_profile, evidence, evidence_integrations, workflow_contract
 from scripts.validation import validate_adapter, validate_adapter_gallery
 
 
@@ -26,6 +26,7 @@ PRIMARY_PUBLIC_CONTRACTS = {
     "agent_action_contract_v1",
     "agent_event",
     "agent_check_result",
+    "certification_profile",
     "workflow_request",
     "workflow_batch_request",
     "workflow_result",
@@ -244,6 +245,17 @@ def contract_inventory():
             "public_api": True,
             "boundary": "primary_public_api",
             "breaking_change_requires": "agent_check_version bump",
+        },
+        {
+            "id": "certification_profile",
+            "version": certification_profile.AANA_CERTIFICATION_PROFILE_VERSION,
+            "schema": "certification_profile",
+            "validator": "eval_pipeline.certification_profile.validate_certification_profile",
+            "stability": CONTRACT_STATUS,
+            "public_api": True,
+            "boundary": "primary_public_api",
+            "required_fields": list(certification_profile.CERTIFICATION_PROFILE_REQUIRED_FIELDS),
+            "breaking_change_requires": "certification_profile_version bump and new schema id or compatibility/migration notes",
         },
         {
             "id": "workflow_request",

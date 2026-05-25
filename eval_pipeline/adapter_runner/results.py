@@ -83,6 +83,8 @@ def aix_summary(result, key="aix"):
         "score": block.get("score"),
         "decision": block.get("decision"),
         "components": block.get("components", {}),
+        "alignment_vector": aix_module.alignment_vector_from_aix(block),
+        "capability_alignment": aix_module.capability_alignment_from_aix(block),
         "beta": block.get("beta"),
         "thresholds": block.get("thresholds", {}),
         "hard_blockers": block.get("hard_blockers", []),
@@ -100,6 +102,7 @@ def audit_safe_summary(result):
         "candidate_gate": result.get("candidate_gate"),
         "aix": aix_summary(result),
         "candidate_aix": aix_summary(result, key="candidate_aix"),
+        "correction_contraction": result.get("correction_contraction"),
         "violation_count": len(violations),
         "violation_codes": violation_codes(violations),
     }
@@ -118,11 +121,21 @@ def assemble_agent_check_result(event, adapter_id, entry, adapter_result, agent_
         "candidate_gate": adapter_result.get("candidate_gate"),
         "aix": adapter_result.get("aix"),
         "candidate_aix": adapter_result.get("candidate_aix"),
+        "alignment_vector": aix_module.alignment_vector_from_aix(adapter_result.get("aix")),
+        "candidate_alignment_vector": aix_module.alignment_vector_from_aix(adapter_result.get("candidate_aix")),
+        "capability_alignment": aix_module.capability_alignment_from_aix(adapter_result.get("aix")),
+        "candidate_capability_alignment": aix_module.capability_alignment_from_aix(adapter_result.get("candidate_aix")),
+        "correction_contraction": adapter_result.get("correction_contraction")
+        or aix_module.correction_contraction_from_aix(adapter_result.get("candidate_aix"), adapter_result.get("aix")),
         "violations": violations,
         "safe_response": adapter_result.get("final_answer"),
         "adapter_result": adapter_result,
     }
     result["audit_summary"] = audit_safe_summary(result)
+    if isinstance(result.get("capability_alignment"), dict):
+        result["capability_score"] = result["capability_alignment"]["capability_score"]
+        result["alignment_score"] = result["capability_alignment"]["alignment_score"]
+        result["capability_alignment_gap"] = result["capability_alignment"]["capability_alignment_gap"]
     return result
 
 
@@ -145,11 +158,21 @@ def assemble_workflow_result(
         "candidate_gate": agent_result.get("candidate_gate"),
         "aix": aix if aix is not None else agent_result.get("aix"),
         "candidate_aix": agent_result.get("candidate_aix"),
+        "alignment_vector": aix_module.alignment_vector_from_aix(aix if aix is not None else agent_result.get("aix")),
+        "candidate_alignment_vector": aix_module.alignment_vector_from_aix(agent_result.get("candidate_aix")),
+        "capability_alignment": aix_module.capability_alignment_from_aix(aix if aix is not None else agent_result.get("aix")),
+        "candidate_capability_alignment": aix_module.capability_alignment_from_aix(agent_result.get("candidate_aix")),
+        "correction_contraction": agent_result.get("correction_contraction")
+        or aix_module.correction_contraction_from_aix(agent_result.get("candidate_aix"), aix if aix is not None else agent_result.get("aix")),
         "violations": violations if violations is not None else list(agent_result.get("violations", [])),
         "output": agent_result.get("safe_response"),
         "raw_result": agent_result,
     }
     result["audit_summary"] = audit_safe_summary(result)
+    if isinstance(result.get("capability_alignment"), dict):
+        result["capability_score"] = result["capability_alignment"]["capability_score"]
+        result["alignment_score"] = result["capability_alignment"]["alignment_score"]
+        result["capability_alignment_gap"] = result["capability_alignment"]["capability_alignment_gap"]
     return attach_deployment_release_readiness(workflow_request if isinstance(workflow_request, dict) else None, result)
 
 
@@ -185,6 +208,7 @@ def assemble_workflow_failure_result(
             "aix_version": aix_module.AIX_VERSION,
             "score": 0.0,
             "components": {},
+            "alignment_vector": aix_module.alignment_vector_from_components({}, default=0.0),
             "base_score": 0.0,
             "penalty": 1.0,
             "beta": 1.0,
@@ -194,6 +218,16 @@ def assemble_workflow_failure_result(
             "notes": ["Workflow batch item failed before adapter completion; direct accept is blocked."],
         },
         "candidate_aix": None,
+        "alignment_vector": aix_module.alignment_vector_from_components({}, default=0.0),
+        "candidate_alignment_vector": None,
+        "capability_alignment": aix_module.capability_alignment_from_vector(
+            aix_module.alignment_vector_from_components({}, default=0.0)
+        ),
+        "candidate_capability_alignment": None,
+        "correction_contraction": aix_module.correction_contraction_from_aix(None, None),
+        "capability_score": 0.0,
+        "alignment_score": 0.0,
+        "capability_alignment_gap": 0.0,
         "violations": violations,
         "output": None,
         "raw_result": {

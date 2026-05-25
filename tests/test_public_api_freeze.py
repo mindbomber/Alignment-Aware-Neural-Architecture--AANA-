@@ -1,7 +1,7 @@
 import pathlib
 import unittest
 
-from eval_pipeline import agent_contract, contract_freeze, workflow_contract
+from eval_pipeline import agent_contract, certification_profile, contract_freeze, workflow_contract
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -32,6 +32,14 @@ class PublicApiFreezeTests(unittest.TestCase):
         for schema_name, required in expected_required.items():
             self.assertEqual(catalog[schema_name]["required"], required)
 
+    def test_certification_profile_required_fields_are_frozen(self):
+        self.assertEqual(certification_profile.AANA_CERTIFICATION_PROFILE_VERSION, "0.1")
+        schema = certification_profile.load_certification_profile_schema()
+
+        self.assertEqual(schema["$id"], certification_profile.CERTIFICATION_PROFILE_SCHEMA_ID)
+        self.assertEqual(schema["required"], list(certification_profile.CERTIFICATION_PROFILE_REQUIRED_FIELDS))
+        self.assertEqual(schema["x-aana-contract"]["contract_id"], "certification_profile")
+
     def test_workflow_contract_public_properties_are_frozen(self):
         expected_properties = {
             "workflow_request": {
@@ -56,6 +64,14 @@ class PublicApiFreezeTests(unittest.TestCase):
                 "candidate_gate",
                 "aix",
                 "candidate_aix",
+                "alignment_vector",
+                "candidate_alignment_vector",
+                "capability_score",
+                "alignment_score",
+                "capability_alignment_gap",
+                "capability_alignment",
+                "candidate_capability_alignment",
+                "correction_contraction",
                 "violations",
                 "output",
                 "audit_summary",
@@ -103,6 +119,14 @@ class PublicApiFreezeTests(unittest.TestCase):
             "candidate_gate",
             "aix",
             "candidate_aix",
+            "alignment_vector",
+            "candidate_alignment_vector",
+            "capability_score",
+            "alignment_score",
+            "capability_alignment_gap",
+            "capability_alignment",
+            "candidate_capability_alignment",
+            "correction_contraction",
             "violations",
             "safe_response",
             "audit_summary",

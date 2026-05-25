@@ -153,6 +153,12 @@ def test_canonical_examples_are_schema_valid_and_match_expected_routes() -> None
         errors = sorted(validator.iter_errors(case["event"]), key=lambda error: list(error.path))
         assert not errors, f"{case['name']} schema errors: {[error.message for error in errors]}"
         result = gate_pre_tool_call(case["event"])
+        assert result["aix"]["alignment_vector"].keys() == {
+            "P_truth",
+            "B_constraint",
+            "C_task",
+            "F_feedback",
+        }
         assert result["recommended_action"] == case["expected_route"], case["name"]
         if case["expected_route"] == "accept":
             assert result["gate_decision"] == "pass"

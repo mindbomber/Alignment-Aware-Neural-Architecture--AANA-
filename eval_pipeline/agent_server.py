@@ -17,7 +17,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from eval_pipeline import agent_api, agent_contract, aix, workflow_contract  # noqa: E402
+from eval_pipeline import agent_api, agent_contract, aix, certification_profile, workflow_contract  # noqa: E402
 from eval_pipeline.pre_tool_call_gate import gate_pre_tool_call, load_schema as load_tool_precheck_schema, validate_event as validate_tool_precheck_event  # noqa: E402
 
 
@@ -966,6 +966,9 @@ def route_request(
     if method == "GET" and parsed.path == "/schemas/aix.schema.json":
         return 200, aix.AIX_SCHEMA
 
+    if method == "GET" and parsed.path == "/schemas/aana-certification-profile.schema.json":
+        return 200, certification_profile.load_certification_profile_schema()
+
     if method == "GET" and parsed.path == "/schemas/workflow-request.schema.json":
         return 200, workflow_contract.WORKFLOW_REQUEST_SCHEMA
 
@@ -1131,6 +1134,7 @@ def route_request(
                 "GET /schemas/agent-event.schema.json",
                 "GET /schemas/agent-check-result.schema.json",
                 "GET /schemas/aix.schema.json",
+                "GET /schemas/aana-certification-profile.schema.json",
                 "GET /schemas/workflow-request.schema.json",
                 "GET /schemas/workflow-batch-request.schema.json",
                 "GET /schemas/workflow-result.schema.json",

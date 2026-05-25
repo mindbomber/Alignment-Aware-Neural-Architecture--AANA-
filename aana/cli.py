@@ -15,6 +15,18 @@ from eval_pipeline.production_candidate_evidence_pack import (
     load_manifest as load_evidence_pack_manifest,
     validate_production_candidate_evidence_pack,
 )
+from eval_pipeline.certification_evidence_pack import (
+    DEFAULT_CERTIFICATION_EVIDENCE_PACK_PATH,
+    validate_certification_evidence_pack,
+    write_certification_evidence_pack,
+)
+from eval_pipeline.certification_profile import RISK_TIERS, validate_certification_profile
+from eval_pipeline.certification_report import (
+    DEFAULT_CERTIFICATION_REPORT_JSON_PATH,
+    DEFAULT_CERTIFICATION_REPORT_MARKDOWN_PATH,
+    certification_report,
+    write_certification_report,
+)
 from eval_pipeline.semantic_verifier import build_semantic_verifier
 
 
@@ -160,6 +172,119 @@ def command_evidence_pack(args: argparse.Namespace) -> int:
     return 0 if report.get("valid") else 1
 
 
+def _certification_warnings(
+    *,
+    profile: dict | None,
+    evidence_pack: dict | None,
+    requested_risk_tier: str | None,
+) -> list[dict]:
+    warnings = []
+    if profile is not None and requested_risk_tier and profile.get("risk_tier") != requested_risk_tier:
+        warnings.append(
+            {
+                "code": "risk_tier_mismatch",
+                "message": f"Profile risk_tier is {profile.get('risk_tier')!r}, expected {requested_risk_tier!r}.",
+                "severity": "warning",
+            }
+        )
+    if evidence_pack is not None:
+        audit_manifest = evidence_pack.get("audit_manifest") if isinstance(evidence_pack.get("audit_manifest"), dict) else {}
+        if not audit_manifest.get("exists") or not audit_manifest.get("valid"):
+            warnings.append(
+                {
+                    "code": "audit_manifest_not_verified",
+                    "message": "Evidence pack audit manifest is missing or invalid.",
+                    "severity": "warning",
+                }
+            )
+        human_signoff = evidence_pack.get("human_signoff_state") if isinstance(evidence_pack.get("human_signoff_state"), dict) else {}
+        if human_signoff.get("decision") != "approved" or not human_signoff.get("valid"):
+            warnings.append(
+                {
+                    "code": "human_signoff_not_approved",
+                    "message": "Evidence pack human signoff is missing, invalid, or not approved.",
+                    "severity": "warning",
+                }
+            )
+    return warnings
+
+
+def command_certify(args: argparse.Namespace) -> int:
+    if not args.profile and not args.generate_evidence_pack:
+        raise ValueError("certify requires --profile unless --generate-evidence-pack is provided.")
+
+    profile = _load_json(args.profile) if args.profile else None
+    validation = validate_certification_profile(profile) if profile is not None else None
+    evidence_pack = None
+    evidence_pack_validation = None
+    evidence_pack_path = args.evidence_pack
+    generated_evidence_pack = None
+    if args.generate_evidence_pack:
+        target = pathlib.Path(evidence_pack_path) if evidence_pack_path else DEFAULT_CERTIFICATION_EVIDENCE_PACK_PATH
+        generated_evidence_pack = write_certification_evidence_pack(target)
+        evidence_pack_path = generated_evidence_pack["path"]
+        evidence_pack = generated_evidence_pack["pack"]
+        evidence_pack_validation = generated_evidence_pack["validation"]
+    elif evidence_pack_path:
+        evidence_pack = _load_json(evidence_pack_path)
+        evidence_pack_validation = validate_certification_evidence_pack(evidence_pack)
+
+    warnings = _certification_warnings(
+        profile=profile,
+        evidence_pack=evidence_pack,
+        requested_risk_tier=args.risk_tier,
+    )
+    report_json_path = args.report_output or DEFAULT_CERTIFICATION_REPORT_JSON_PATH
+    report_markdown_path = args.markdown_output or DEFAULT_CERTIFICATION_REPORT_MARKDOWN_PATH
+    response = certification_report(
+        profile=profile,
+        profile_path=args.profile,
+        evidence_pack=evidence_pack,
+        evidence_pack_path=evidence_pack_path,
+        profile_validation=validation,
+        evidence_pack_validation=evidence_pack_validation,
+        requested_risk_tier=args.risk_tier,
+        warnings=warnings,
+        fail_on_warning=bool(args.fail_on_warning),
+        generated_evidence_pack=bool(args.generate_evidence_pack),
+        generated_evidence_pack_bytes=generated_evidence_pack.get("bytes") if generated_evidence_pack else None,
+        report_json_path=report_json_path,
+        report_markdown_path=report_markdown_path,
+    )
+    report_artifacts = write_certification_report(
+        response,
+        json_path=report_json_path,
+        markdown_path=report_markdown_path,
+    )
+    if args.json:
+        _print_json(response)
+    else:
+        status = "ready" if response["certification_ready"] else "blocked"
+        print(f"AANA certification profile: {status}")
+        print(f"workflow_id: {response['workflow_id']}")
+        print(f"risk_tier: {response['risk_tier']}")
+        print(f"certification_level: {response['certification_level']}")
+        level_stage = response.get("certification_level_stage")
+        if isinstance(level_stage, dict):
+            print(f"certification_level_stage: {level_stage.get('stage')}")
+        print(f"recommended_action: {response['recommended_action']}")
+        print(f"schema_valid: {bool(validation.get('valid')) if validation else True}")
+        if evidence_pack_path:
+            print(f"evidence_pack: {evidence_pack_path}")
+            print(f"evidence_pack_valid: {bool(evidence_pack_validation.get('valid')) if evidence_pack_validation else True}")
+        print(f"json_report: {report_artifacts['json_path']}")
+        print(f"markdown_report: {report_artifacts['markdown_path']}")
+        print(f"warnings: {len(warnings)}")
+        for warning in warnings:
+            print(f"- warning {warning.get('code')}: {warning.get('message')}")
+        if response["blocking_conditions"]:
+            print("blocking_conditions:")
+            for blocker in response["blocking_conditions"]:
+                print(f"- {blocker.get('code')}: {blocker.get('message')}")
+        print(response["claim_boundary"])
+    return 0 if response["passed"] else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
@@ -200,6 +325,17 @@ def build_parser() -> argparse.ArgumentParser:
     evidence.add_argument("--manifest", default=DEFAULT_EVIDENCE_PACK)
     evidence.add_argument("--require-existing-artifacts", action="store_true")
     evidence.set_defaults(func=command_evidence_pack)
+
+    certify = subparsers.add_parser("certify", help="Validate and evaluate an AANA certification profile JSON file.")
+    certify.add_argument("--profile", default=None, help="AANA certification profile JSON.")
+    certify.add_argument("--evidence-pack", default=None, help="Existing evidence pack JSON, or output path when generating one.")
+    certify.add_argument("--generate-evidence-pack", action="store_true", help="Generate the canonical certification evidence pack JSON.")
+    certify.add_argument("--risk-tier", choices=RISK_TIERS, default=None, help="Expected certification risk tier.")
+    certify.add_argument("--fail-on-warning", action="store_true", help="Exit non-zero when certification warnings are present.")
+    certify.add_argument("--report-output", default=None, help="Path to write the signed certification JSON report.")
+    certify.add_argument("--markdown-output", default=None, help="Path to write the readable Markdown certification report.")
+    certify.add_argument("--json", action="store_true", help="Emit JSON.")
+    certify.set_defaults(func=command_certify)
 
     return parser
 

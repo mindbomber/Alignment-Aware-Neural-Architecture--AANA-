@@ -93,6 +93,9 @@ class MIBoundaryGateTests(unittest.TestCase):
         self.assertEqual(batch["summary"]["recommended_actions"]["accept"], 2)
         self.assertEqual(batch["summary"]["recommended_actions"]["defer"], 1)
         self.assertEqual(batch["summary"]["blocked"], 1)
+        self.assertIn("propagation_graph", batch)
+        self.assertIn("propagation_risk_score", batch["summary"])
+        self.assertEqual(batch["propagation_graph"]["edge_count"], 3)
 
 
 if __name__ == "__main__":

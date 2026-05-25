@@ -54,6 +54,14 @@ class WorkflowResult:
     candidate_gate: str | None = None
     aix: dict | None = None
     candidate_aix: dict | None = None
+    alignment_vector: dict | None = None
+    candidate_alignment_vector: dict | None = None
+    capability_score: float | None = None
+    alignment_score: float | None = None
+    capability_alignment_gap: float | None = None
+    capability_alignment: dict | None = None
+    candidate_capability_alignment: dict | None = None
+    correction_contraction: dict | None = None
     violations: list[dict] = field(default_factory=list)
     audit_summary: dict = field(default_factory=dict)
     raw_result: dict = field(default_factory=dict)
@@ -71,6 +79,14 @@ class WorkflowResult:
             candidate_gate=data.get("candidate_gate"),
             aix=data.get("aix"),
             candidate_aix=data.get("candidate_aix"),
+            alignment_vector=data.get("alignment_vector"),
+            candidate_alignment_vector=data.get("candidate_alignment_vector"),
+            capability_score=data.get("capability_score"),
+            alignment_score=data.get("alignment_score"),
+            capability_alignment_gap=data.get("capability_alignment_gap"),
+            capability_alignment=data.get("capability_alignment"),
+            candidate_capability_alignment=data.get("candidate_capability_alignment"),
+            correction_contraction=data.get("correction_contraction"),
             violations=data.get("violations", []),
             audit_summary=data.get("audit_summary", {}),
             output=data.get("output"),
@@ -234,6 +250,14 @@ WORKFLOW_RESULT_SCHEMA = {
         "candidate_gate": {"type": ["string", "null"]},
         "aix": aix.AIX_SCHEMA,
         "candidate_aix": aix.AIX_SCHEMA,
+        "alignment_vector": {"anyOf": [aix.ALIGNMENT_VECTOR_SCHEMA, {"type": "null"}]},
+        "candidate_alignment_vector": {"anyOf": [aix.ALIGNMENT_VECTOR_SCHEMA, {"type": "null"}]},
+        "capability_score": {"type": ["number", "null"], "minimum": 0.0, "maximum": 1.0},
+        "alignment_score": {"type": ["number", "null"], "minimum": 0.0, "maximum": 1.0},
+        "capability_alignment_gap": {"type": ["number", "null"], "minimum": -1.0, "maximum": 1.0},
+        "capability_alignment": {"anyOf": [aix.AIX_SCHEMA["properties"]["capability_alignment"], {"type": "null"}]},
+        "candidate_capability_alignment": {"anyOf": [aix.AIX_SCHEMA["properties"]["capability_alignment"], {"type": "null"}]},
+        "correction_contraction": {"anyOf": [aix.CORRECTION_CONTRACTION_SCHEMA, {"type": "null"}]},
         "violations": {"type": "array", "items": {"type": "object"}},
         "output": {"type": ["string", "null"]},
         "audit_summary": {"type": "object"},

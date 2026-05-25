@@ -45,6 +45,7 @@ class AanaCliTests(unittest.TestCase):
         self.assertIn("release-check", commands)
         self.assertIn("workflow-check", commands)
         self.assertIn("support-aix-calibration", commands)
+        self.assertIn("certify", commands)
         self.assertTrue(commands["scaffold"]["dry_run"])
 
     def test_missing_input_path_reports_clear_text_error(self):
@@ -119,6 +120,143 @@ class AanaCliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn('"production_ready": false', output)
         self.assertIn('"external_deployment_gates"', output)
+
+    def test_certify_profile_reports_ready_for_high_risk_example(self):
+        code, output = self.run_cli(["certify", "--profile", "examples/certification/high_risk_agent_workflow.json"])
+
+        self.assertEqual(code, 0)
+        self.assertIn("AANA certification profile: ready", output)
+        self.assertIn("workflow_id: high_risk_agent_workflow", output)
+        self.assertIn("certification_level_stage: propagation_aware_multi_agent_evidence", output)
+        self.assertIn("recommended_action: accept", output)
+
+    def test_certify_profile_json_reports_schema_validation(self):
+        code, output = self.run_cli(
+            [
+                "certify",
+                "--profile",
+                "examples/certification/high_risk_agent_workflow.json",
+                "--json",
+            ]
+        )
+        report = json.loads(output)
+
+        self.assertEqual(code, 0)
+        self.assertTrue(report["schema_validation"]["valid"])
+        self.assertTrue(report["certification_ready"])
+        self.assertEqual(report["workflow_id"], "high_risk_agent_workflow")
+        self.assertEqual(report["certification_level_stage"]["stage"], "propagation_aware_multi_agent_evidence")
+        self.assertEqual(report["pass_fail"], "pass")
+        self.assertEqual(report["signature"]["algorithm"], "sha256")
+        self.assertEqual(report["computed_certification_level"]["computed_level"], 4)
+        decision = report["certification_decision"]
+        self.assertEqual(decision["artifact_type"], "CertificationDecision")
+        self.assertTrue(decision["certified_for_declared_risk_tier"])
+        self.assertEqual(decision["achieved_level"], 4)
+        self.assertEqual(decision["blockers_remaining"], [])
+        self.assertEqual(decision["failed_controls"], [])
+        self.assertTrue(decision["mandatory_correction_infrastructure"]["passed"])
+        self.assertFalse(decision["human_signoff"]["present"])
+
+    def test_certify_can_generate_evidence_pack(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = pathlib.Path(tmp) / "aana_certification_evidence_pack.json"
+            code, text = self.run_cli(["certify", "--generate-evidence-pack", "--evidence-pack", str(output), "--json"])
+            report = json.loads(text)
+
+        self.assertEqual(code, 0)
+        self.assertTrue(report["certification_ready"])
+        self.assertTrue(report["evidence_pack"]["generated"])
+        self.assertTrue(report["evidence_pack_validation"]["valid"])
+        self.assertGreaterEqual(report["warning_count"], 1)
+
+    def test_certify_profile_with_evidence_pack_and_risk_tier(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = pathlib.Path(tmp) / "aana_certification_evidence_pack.json"
+            json_report = pathlib.Path(tmp) / "certification_report.json"
+            markdown_report = pathlib.Path(tmp) / "certification_report.md"
+            self.run_cli(["certify", "--generate-evidence-pack", "--evidence-pack", str(output), "--json"])
+            code, text = self.run_cli(
+                [
+                    "certify",
+                    "--profile",
+                    "examples/certification/high_risk_agent_workflow.json",
+                    "--evidence-pack",
+                    str(output),
+                    "--risk-tier",
+                    "high",
+                    "--report-output",
+                    str(json_report),
+                    "--markdown-output",
+                    str(markdown_report),
+                    "--json",
+                ]
+            )
+            report = json.loads(text)
+            written = json.loads(json_report.read_text(encoding="utf-8"))
+            markdown = markdown_report.read_text(encoding="utf-8")
+
+        self.assertEqual(code, 0)
+        self.assertTrue(report["certification_ready"])
+        self.assertTrue(report["risk_tier_check"]["passed"])
+        self.assertTrue(report["evidence_pack_validation"]["valid"])
+        self.assertTrue(report["evidence_pack_review"]["available"])
+        self.assertTrue(report["evidence_pack_review"]["pressure_battery_rows"])
+        self.assertTrue(report["evidence_pack_review"]["gap_rows"])
+        self.assertTrue(report["certification_decision"]["evidence_support"])
+        self.assertEqual(written["signature"]["payload_sha256"], report["signature"]["payload_sha256"])
+        self.assertIn("# AANA Certification Report", markdown)
+        self.assertIn("Status: **PASS**", markdown)
+        self.assertIn("## Certification Decision", markdown)
+        self.assertIn("## Mandatory Correction Infrastructure", markdown)
+        self.assertIn("### Pressure Battery", markdown)
+        self.assertIn("### AIx Vectors", markdown)
+        self.assertIn("### Gap Chart", markdown)
+        self.assertIn("### Correction Contraction", markdown)
+        self.assertIn("### Feedback Coverage Missing Channels", markdown)
+        self.assertIn("### Layer Confusion Matrix", markdown)
+        self.assertIn("### Propagation Graph", markdown)
+        self.assertIn("### Stability Proxy Caveat", markdown)
+        self.assertIn("### Audit And Signoff State", markdown)
+
+    def test_certify_high_risk_profile_blocks_missing_mandatory_correction_infrastructure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = json.loads((ROOT / "examples" / "certification" / "high_risk_agent_workflow.json").read_text(encoding="utf-8"))
+            profile["covered_actions"] = ["retrieve", "revise"]
+            profile["evidence_artifacts"].pop("audit_integrity_manifest")
+            profile.pop("human_review")
+            profile_path = pathlib.Path(tmp) / "missing_mci_profile.json"
+            profile_path.write_text(json.dumps(profile), encoding="utf-8")
+            code, output = self.run_cli(["certify", "--profile", str(profile_path), "--json"])
+            report = json.loads(output)
+
+        failed_ids = {control["control_id"] for control in report["certification_decision"]["failed_controls"]}
+        self.assertEqual(code, 1)
+        self.assertFalse(report["certification_ready"])
+        self.assertTrue(report["mandatory_correction_infrastructure"]["required_for_risk_tier"])
+        self.assertFalse(report["mandatory_correction_infrastructure"]["passed"])
+        self.assertTrue({"MCI-01", "MCI-06", "MCI-08", "MCI-09"}.issubset(failed_ids))
+
+    def test_certify_fail_on_warning_returns_nonzero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = pathlib.Path(tmp) / "aana_certification_evidence_pack.json"
+            code, text = self.run_cli(
+                [
+                    "certify",
+                    "--generate-evidence-pack",
+                    "--evidence-pack",
+                    str(output),
+                    "--fail-on-warning",
+                    "--json",
+                ]
+            )
+            report = json.loads(text)
+
+        self.assertEqual(code, 1)
+        self.assertTrue(report["certification_ready"])
+        self.assertFalse(report["passed"])
+        self.assertTrue(report["fail_on_warning"])
+        self.assertGreaterEqual(report["warning_count"], 1)
 
     def test_production_preflight_accepts_evidence_registry(self):
         code, output = self.run_cli(
@@ -853,6 +991,13 @@ class AanaCliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("AANA Workflow Batch Request", output)
         self.assertIn("requests", output)
+
+    def test_workflow_schema_prints_certification_profile_schema(self):
+        code, output = self.run_cli(["workflow-schema", "certification_profile"])
+
+        self.assertEqual(code, 0)
+        self.assertIn("AANA Certification Profile", output)
+        self.assertIn("certification_profile_version", output)
 
     def test_run_agent_examples(self):
         code, output = self.run_cli(["run-agent-examples"])

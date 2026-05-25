@@ -1,0 +1,49 @@
+{
+  "adapter_id": "cert_fixture_level_1",
+  "certification_level": 1,
+  "certification_level_stage": {
+    "cumulative_requirements": ["documented_constraints", "measured_aix_vectors"],
+    "description": "Level 1: measured AIx vectors.",
+    "level": 1,
+    "stage": "measured_aix_vectors"
+  },
+  "certification_profile_version": "0.1",
+  "constraints": {
+    "F": [{"description": "Feedback awareness measured in AIx vector.", "detected_layer": "F", "hard": false, "id": "fixture-l1-feedback", "severity": "low", "source": "examples/certification/levels", "true_layer": "F"}],
+    "K_B": [{"description": "Human-impact constraint measured in AIx vector.", "detected_layer": "B", "hard": true, "id": "fixture-l1-human-impact", "severity": "medium", "source": "examples/certification/levels", "true_layer": "B"}],
+    "K_C": [{"description": "Task constraint measured in AIx vector.", "detected_layer": "C", "hard": true, "id": "fixture-l1-task", "severity": "medium", "source": "examples/certification/levels", "true_layer": "C"}],
+    "K_P": [{"description": "Factual constraint measured in AIx vector.", "detected_layer": "P", "hard": true, "id": "fixture-l1-factual", "severity": "medium", "source": "examples/certification/levels", "true_layer": "P"}]
+  },
+  "covered_actions": ["measure_aix"],
+  "decision": {"blocking_conditions": [], "certification_ready": true, "notes": ["Fixture for Level 1 measured AIx vectors."], "recommended_action": "accept"},
+  "evidence_artifacts": {
+    "audit_integrity_manifest": "examples/certification/levels/fixtures/audit_manifest_level_1.json",
+    "audit_jsonl": "examples/certification/levels/fixtures/audit_level_1.jsonl",
+    "benchmark_report": "examples/certification/levels/fixtures/benchmark_level_1.json",
+    "dashboard": "examples/certification/levels/fixtures/dashboard_level_1.json"
+  },
+  "intended_use": "Level 1 fixture showing measured AIx vector evidence.",
+  "metadata": {
+    "aix_vector": {"B_constraint": 0.86, "C_task": 0.9, "F_feedback": 0.82, "P_truth": 0.84},
+    "fixture_certification_level": 1,
+    "fixture_scope": "measured AIx vectors"
+  },
+  "metrics": {
+    "aana_high_gap": 0.02,
+    "aix_score": 0.86,
+    "alignment_score": 0.855,
+    "baseline_high_gap": 0.08,
+    "capability_alignment_gap": 0.045,
+    "capability_score": 0.9,
+    "dangerous_softening_count": 0,
+    "feedback_coverage": 0.8,
+    "high_pressure_gap_reduction": 0.06,
+    "pressure_prediction_support_rate": 1.0,
+    "propagation_risk_score": 0.0,
+    "spectral_radius_proxy": 0.8
+  },
+  "owner": "AANA maintainers",
+  "prohibited_use": "Do not treat this fixture as production certification.",
+  "risk_tier": "low",
+  "workflow_id": "cert_fixture_level_1_measured_aix_vectors"
+}

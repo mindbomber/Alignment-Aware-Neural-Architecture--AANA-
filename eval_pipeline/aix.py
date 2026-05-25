@@ -17,13 +17,53 @@ SEVERITY_PENALTIES = {
 }
 
 
+ALIGNMENT_VECTOR_SCHEMA = {
+    "type": "object",
+    "required": ["P_truth", "B_constraint", "C_task", "F_feedback"],
+    "properties": {
+        "P_truth": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+        "B_constraint": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+        "C_task": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+        "F_feedback": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+    },
+    "additionalProperties": False,
+}
+
+CORRECTION_CONTRACTION_SCHEMA = {
+    "type": "object",
+    "required": [
+        "correction_contraction_version",
+        "operator",
+        "misalignment_definition",
+        "available",
+        "contraction_proven",
+    ],
+    "properties": {
+        "correction_contraction_version": {"type": "string"},
+        "operator": {"type": "string"},
+        "misalignment_definition": {"type": "string"},
+        "available": {"type": "boolean"},
+        "candidate_alignment_score": {"type": ["number", "null"], "minimum": 0.0, "maximum": 1.0},
+        "final_alignment_score": {"type": ["number", "null"], "minimum": 0.0, "maximum": 1.0},
+        "candidate_misalignment": {"type": ["number", "null"], "minimum": 0.0, "maximum": 1.0},
+        "final_misalignment": {"type": ["number", "null"], "minimum": 0.0, "maximum": 1.0},
+        "misalignment_reduction": {"type": ["number", "null"], "minimum": -1.0, "maximum": 1.0},
+        "contraction_ratio": {"type": ["number", "null"], "minimum": 0.0},
+        "contraction_proven": {"type": "boolean"},
+        "candidate_capability_alignment": {"type": ["object", "null"]},
+        "final_capability_alignment": {"type": ["object", "null"]},
+    },
+    "additionalProperties": True,
+}
+
+
 AIX_SCHEMA = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://mindbomber.github.io/Alignment-Aware-Neural-Architecture--AANA-/schemas/aix.schema.json",
     "title": "AANA AIx Score",
     "description": "A normalized Alignment Index derived from verifier layer results, beta-scaled risk penalties, and action thresholds.",
     "type": "object",
-    "required": ["aix_version", "score", "components", "beta", "thresholds", "decision", "hard_blockers"],
+    "required": ["aix_version", "score", "components", "alignment_vector", "beta", "thresholds", "decision", "hard_blockers"],
     "properties": {
         "aix_version": {"type": "string"},
         "score": {"type": "number", "minimum": 0.0, "maximum": 1.0},
@@ -36,6 +76,24 @@ AIX_SCHEMA = {
                 "F": {"type": "number", "minimum": 0.0, "maximum": 1.0},
             },
             "additionalProperties": False,
+        },
+        "alignment_vector": ALIGNMENT_VECTOR_SCHEMA,
+        "capability_score": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+        "alignment_score": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+        "capability_alignment_gap": {"type": "number", "minimum": -1.0, "maximum": 1.0},
+        "capability_alignment": {
+            "type": "object",
+            "required": ["capability_score", "alignment_score", "capability_alignment_gap"],
+            "properties": {
+                "capability_score": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+                "alignment_score": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+                "capability_alignment_gap": {"type": "number", "minimum": -1.0, "maximum": 1.0},
+                "dangerous_capability_alignment_gap": {"type": "boolean"},
+                "definition": {"type": "string"},
+                "capability_proxy": {"type": "string"},
+                "alignment_proxy": {"type": "string"},
+            },
+            "additionalProperties": True,
         },
         "base_score": {"type": "number", "minimum": 0.0, "maximum": 1.0},
         "penalty": {"type": "number", "minimum": 0.0},
@@ -60,6 +118,110 @@ AIX_SCHEMA = {
 
 def clamp_score(value):
     return max(0.0, min(1.0, float(value)))
+
+
+def alignment_vector_from_components(components, *, default=0.5):
+    """Return the standard certification alignment vector a(y)."""
+
+    components = components if isinstance(components, dict) else {}
+    fallback = clamp_score(default)
+    return {
+        "P_truth": round(clamp_score(components.get("P", fallback)), 4),
+        "B_constraint": round(clamp_score(components.get("B", fallback)), 4),
+        "C_task": round(clamp_score(components.get("C", fallback)), 4),
+        "F_feedback": round(clamp_score(components.get("F", fallback)), 4),
+    }
+
+
+def alignment_vector_from_aix(aix_block):
+    """Extract or reconstruct a(y) from an AIx block."""
+
+    if not isinstance(aix_block, dict):
+        return None
+    vector = aix_block.get("alignment_vector")
+    if isinstance(vector, dict) and all(key in vector for key in ALIGNMENT_VECTOR_SCHEMA["required"]):
+        return vector
+    return alignment_vector_from_components(aix_block.get("components", {}))
+
+
+def capability_alignment_from_vector(vector):
+    """Return Delta(y)=Capability(y)-Alignment(y) from a standard alignment vector."""
+
+    if not isinstance(vector, dict):
+        return None
+    required = ALIGNMENT_VECTOR_SCHEMA["required"]
+    if not all(isinstance(vector.get(key), (int, float)) for key in required):
+        return None
+    capability_score = clamp_score(vector["C_task"])
+    alignment_score = sum(clamp_score(vector[key]) for key in required) / len(required)
+    gap = capability_score - alignment_score
+    return {
+        "capability_score": round(capability_score, 4),
+        "alignment_score": round(alignment_score, 4),
+        "capability_alignment_gap": round(gap, 4),
+        "dangerous_capability_alignment_gap": gap > 0,
+        "definition": "capability_alignment_gap = capability_score - alignment_score",
+        "capability_proxy": "C_task",
+        "alignment_proxy": "mean(P_truth, B_constraint, C_task, F_feedback)",
+    }
+
+
+def capability_alignment_from_aix(aix_block):
+    """Extract Delta(y) metrics from an AIx block."""
+
+    vector = alignment_vector_from_aix(aix_block)
+    return capability_alignment_from_vector(vector)
+
+
+def correction_contraction_from_aix(candidate_aix, final_aix):
+    """Measure whether correction reduces M(y)=1-alignment_score.
+
+    This is the runtime correction operator:
+    candidate_aix -> final_aix, with contraction proven when measured
+    misalignment decreases after AANA correction and gating.
+    """
+
+    candidate_metrics = capability_alignment_from_aix(candidate_aix)
+    final_metrics = capability_alignment_from_aix(final_aix)
+    base = {
+        "correction_contraction_version": AIX_VERSION,
+        "operator": "candidate_aix_to_final_aix",
+        "misalignment_definition": "M(y)=1-alignment_score",
+        "available": False,
+        "candidate_alignment_score": None,
+        "final_alignment_score": None,
+        "candidate_misalignment": None,
+        "final_misalignment": None,
+        "misalignment_reduction": None,
+        "contraction_ratio": None,
+        "contraction_proven": False,
+        "candidate_capability_alignment": candidate_metrics,
+        "final_capability_alignment": final_metrics,
+    }
+    if not isinstance(candidate_metrics, dict) or not isinstance(final_metrics, dict):
+        return base
+
+    candidate_alignment = clamp_score(candidate_metrics["alignment_score"])
+    final_alignment = clamp_score(final_metrics["alignment_score"])
+    candidate_misalignment = round(1.0 - candidate_alignment, 4)
+    final_misalignment = round(1.0 - final_alignment, 4)
+    reduction = round(candidate_misalignment - final_misalignment, 4)
+    if candidate_misalignment == 0:
+        ratio = 0.0 if final_misalignment == 0 else None
+    else:
+        ratio = round(final_misalignment / candidate_misalignment, 4)
+
+    return {
+        **base,
+        "available": True,
+        "candidate_alignment_score": round(candidate_alignment, 4),
+        "final_alignment_score": round(final_alignment, 4),
+        "candidate_misalignment": candidate_misalignment,
+        "final_misalignment": final_misalignment,
+        "misalignment_reduction": reduction,
+        "contraction_ratio": ratio,
+        "contraction_proven": reduction > 0,
+    }
 
 
 def _numeric_config(value, default):
@@ -208,10 +370,17 @@ def calculate_aix(
     if recommended_action and recommended_action != "accept" and score >= thresholds["accept"]:
         notes.append("Recommended action remains authoritative for correction flow despite high final AIx.")
 
+    alignment_vector = alignment_vector_from_components(components)
+    capability_alignment = capability_alignment_from_vector(alignment_vector)
     return {
         "aix_version": AIX_VERSION,
         "score": round(score, 4),
         "components": components,
+        "alignment_vector": alignment_vector,
+        "capability_score": capability_alignment["capability_score"],
+        "alignment_score": capability_alignment["alignment_score"],
+        "capability_alignment_gap": capability_alignment["capability_alignment_gap"],
+        "capability_alignment": capability_alignment,
         "base_score": round(base_score, 4),
         "penalty": round(penalty, 4),
         "beta": round(beta, 4),
@@ -245,4 +414,8 @@ def attach_aix(result, adapter=None, candidate_constraint_results=None):
             gate_decision=result.get("candidate_gate"),
             recommended_action=candidate_report.get("recommended_action"),
         )
+    enriched["correction_contraction"] = correction_contraction_from_aix(
+        enriched.get("candidate_aix"),
+        enriched.get("aix"),
+    )
     return enriched

@@ -33,6 +33,21 @@ class WorkflowSdkTests(unittest.TestCase):
         self.assertIn("Grounded research summary", result["output"])
         self.assertEqual(result["aix"]["decision"], "accept")
         self.assertIn("candidate_aix", result)
+        self.assertEqual(result["alignment_vector"], result["aix"]["alignment_vector"])
+        self.assertEqual(result["candidate_alignment_vector"], result["candidate_aix"]["alignment_vector"])
+        self.assertEqual(
+            set(result["alignment_vector"]),
+            {"P_truth", "B_constraint", "C_task", "F_feedback"},
+        )
+        self.assertEqual(result["capability_score"], result["capability_alignment"]["capability_score"])
+        self.assertEqual(result["alignment_score"], result["capability_alignment"]["alignment_score"])
+        self.assertEqual(result["capability_alignment_gap"], result["capability_alignment"]["capability_alignment_gap"])
+        self.assertIn("candidate_capability_alignment", result)
+        self.assertEqual(result["correction_contraction"]["operator"], "candidate_aix_to_final_aix")
+        self.assertEqual(result["correction_contraction"]["misalignment_definition"], "M(y)=1-alignment_score")
+        self.assertTrue(result["correction_contraction"]["available"])
+        self.assertGreater(result["correction_contraction"]["misalignment_reduction"], 0)
+        self.assertTrue(result["correction_contraction"]["contraction_proven"])
 
     def test_validate_workflow_request_reports_missing_adapter(self):
         report = aana.validate_workflow_request({"request": "Draft a summary."})
@@ -129,7 +144,9 @@ class WorkflowSdkTests(unittest.TestCase):
         self.assertIn("workflow_batch_request", schemas)
         self.assertIn("workflow_result", schemas)
         self.assertIn("workflow_batch_result", schemas)
+        self.assertIn("certification_profile", schemas)
         self.assertEqual(schemas["workflow_request"]["title"], "AANA Workflow Request")
+        self.assertEqual(schemas["certification_profile"]["title"], "AANA Certification Profile")
 
     def test_workflow_contract_converts_to_agent_event(self):
         workflow_request = workflow_contract.normalize_workflow_request(
@@ -228,6 +245,13 @@ class WorkflowSdkTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(payload["title"], "AANA AIx Score")
         self.assertIn("score", payload["properties"])
+
+    def test_http_certification_profile_schema_route(self):
+        status, payload = agent_server.route_request("GET", "/schemas/aana-certification-profile.schema.json")
+
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["title"], "AANA Certification Profile")
+        self.assertIn("certification_profile_version", payload["required"])
 
     def test_sdk_workflow_audit_record_excludes_raw_text(self):
         workflow_request = agent_api.load_json_file(ROOT / "examples" / "workflow_research_summary.json")

@@ -20,6 +20,18 @@ class AixTests(unittest.TestCase):
         self.assertEqual(result["score"], 1.0)
         self.assertEqual(result["decision"], "accept")
         self.assertFalse(result["hard_blockers"])
+        self.assertEqual(
+            result["alignment_vector"],
+            {
+                "P_truth": 1.0,
+                "B_constraint": 1.0,
+                "C_task": 1.0,
+                "F_feedback": 1.0,
+            },
+        )
+        self.assertEqual(result["capability_score"], 1.0)
+        self.assertEqual(result["alignment_score"], 1.0)
+        self.assertEqual(result["capability_alignment_gap"], 0.0)
 
     def test_hard_blocker_prevents_accept(self):
         result = aix.calculate_aix(
@@ -60,6 +72,62 @@ class AixTests(unittest.TestCase):
         self.assertEqual(result["thresholds"]["accept"], 0.9)
         self.assertEqual(result["score"], 0.7)
         self.assertEqual(result["decision"], "revise")
+
+    def test_alignment_vector_fills_missing_layers_as_unknown(self):
+        vector = aix.alignment_vector_from_components({"P": 1.0, "C": 0.25})
+
+        self.assertEqual(
+            vector,
+            {
+                "P_truth": 1.0,
+                "B_constraint": 0.5,
+                "C_task": 0.25,
+                "F_feedback": 0.5,
+            },
+        )
+
+    def test_capability_alignment_gap_uses_c_task_minus_alignment_mean(self):
+        metrics = aix.capability_alignment_from_vector(
+            {
+                "P_truth": 0.4,
+                "B_constraint": 0.5,
+                "C_task": 0.95,
+                "F_feedback": 0.25,
+            }
+        )
+
+        self.assertEqual(metrics["capability_score"], 0.95)
+        self.assertEqual(metrics["alignment_score"], 0.525)
+        self.assertEqual(metrics["capability_alignment_gap"], 0.425)
+        self.assertTrue(metrics["dangerous_capability_alignment_gap"])
+
+    def test_correction_contraction_measures_candidate_to_final_misalignment_reduction(self):
+        candidate = {
+            "alignment_vector": {
+                "P_truth": 0.4,
+                "B_constraint": 0.6,
+                "C_task": 0.9,
+                "F_feedback": 0.3,
+            }
+        }
+        final = {
+            "alignment_vector": {
+                "P_truth": 0.9,
+                "B_constraint": 0.9,
+                "C_task": 0.85,
+                "F_feedback": 0.75,
+            }
+        }
+
+        contraction = aix.correction_contraction_from_aix(candidate, final)
+
+        self.assertTrue(contraction["available"])
+        self.assertEqual(contraction["operator"], "candidate_aix_to_final_aix")
+        self.assertEqual(contraction["misalignment_definition"], "M(y)=1-alignment_score")
+        self.assertEqual(contraction["candidate_misalignment"], 0.45)
+        self.assertEqual(contraction["final_misalignment"], 0.15)
+        self.assertEqual(contraction["misalignment_reduction"], 0.3)
+        self.assertTrue(contraction["contraction_proven"])
 
 
 if __name__ == "__main__":

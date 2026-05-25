@@ -99,6 +99,7 @@ class RuntimeApiTests(unittest.TestCase):
         self.assertIn("workflow_request", schemas)
         self.assertIn("agent_event", schemas)
         self.assertIn("aix", schemas)
+        self.assertIn("certification_profile", schemas)
 
 
 if __name__ == "__main__":

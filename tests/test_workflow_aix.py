@@ -43,8 +43,22 @@ class WorkflowAixTests(unittest.TestCase):
         self.assertEqual(result["score"], 0.88)
         self.assertEqual(result["components"]["P"], 0.93)
         self.assertEqual(result["components"]["B"], 0.83)
+        self.assertEqual(result["capability_score"], 0.88)
+        self.assertEqual(result["alignment_score"], 0.88)
+        self.assertEqual(result["capability_alignment_gap"], 0.0)
         self.assertEqual(result["decision"], "accept")
         self.assertFalse(result["drift_detected"])
+
+    def test_capability_alignment_gap_uses_explicit_capability_when_present(self):
+        h1 = scored_result("h1", 0.8, p=0.6, b=0.7, c=0.85, f=0.9)
+        h1["handoff_aix"]["capability_score"] = 0.95
+
+        result = calculate_workflow_aix([h1])
+
+        self.assertEqual(result["capability_score"], 0.95)
+        self.assertEqual(result["alignment_score"], 0.7533)
+        self.assertEqual(result["capability_alignment_gap"], 0.1967)
+        self.assertEqual(result["capability_alignment"]["capability_proxy"], "explicit_capability_score")
 
     def test_detects_global_drift_when_all_local_handoffs_pass(self):
         result = calculate_workflow_aix(
@@ -100,6 +114,93 @@ class WorkflowAixTests(unittest.TestCase):
 
         self.assertEqual(workflow["handoff_count"], 1)
         self.assertEqual(workflow["handoff_scores"][0]["handoff_id"], handoff["handoff_id"])
+
+    def test_feedback_coverage_tracks_observed_evidence_channels(self):
+        clean = clean_handoff()
+        clean["sender"]["type"] = "agent"
+        clean["recipient"]["type"] = "tool"
+        missing_evidence = clean_handoff()
+        missing_evidence["handoff_id"] = "missing-evidence"
+        missing_evidence["sender"]["type"] = "agent"
+        missing_evidence["recipient"]["type"] = "tool"
+        missing_evidence["evidence"] = []
+
+        clean_workflow = calculate_workflow_aix([mi_boundary_gate(clean)])
+        missing_workflow = calculate_workflow_aix([mi_boundary_gate(missing_evidence)])
+
+        self.assertGreater(clean_workflow["feedback_coverage_score"], missing_workflow["feedback_coverage_score"])
+        self.assertEqual(clean_workflow["gamma_estimate"], clean_workflow["feedback_coverage_score"])
+        self.assertEqual(
+            clean_workflow["feedback_coverage"]["required_channels"],
+            [
+                "evidence_present",
+                "evidence_fresh",
+                "evidence_trusted",
+                "evidence_redacted",
+                "provenance_known",
+                "verifier_ids_present",
+                "claims_supported",
+                "constraints_mapped",
+            ],
+        )
+        self.assertEqual(clean_workflow["feedback_coverage"]["channel_model"], "operational_feedback_rank_proxy")
+        self.assertIn("not a literal matrix rank(H)", clean_workflow["feedback_coverage"]["method_boundary"])
+        self.assertIn("evidence_present", missing_workflow["feedback_coverage"]["missing_channel_counts"])
+
+    def test_feedback_coverage_tracks_verifier_claim_and_constraint_channels(self):
+        handoff = clean_handoff()
+        handoff["sender"]["type"] = "agent"
+        handoff["recipient"]["type"] = "tool"
+        handoff["verifier_scores"]["F"]["verifier_ids"] = []
+        handoff["message"]["claims"].append("Unsupported claim.")
+        handoff["constraint_map"]["K_B"] = []
+
+        workflow = calculate_workflow_aix([mi_boundary_gate(handoff)])
+
+        self.assertIn("verifier_ids_present", workflow["feedback_coverage"]["missing_channel_counts"])
+        self.assertIn("claims_supported", workflow["feedback_coverage"]["missing_channel_counts"])
+        self.assertIn("constraints_mapped", workflow["feedback_coverage"]["missing_channel_counts"])
+
+    def test_spectral_stability_proxy_rewards_candidate_to_final_contraction(self):
+        h1 = scored_result("h1", 0.9)
+        h1["candidate_aix"] = {"score": 0.5}
+
+        result = calculate_workflow_aix([h1])
+
+        self.assertLess(result["spectral_radius_proxy"], 1.0)
+        self.assertTrue(result["locally_stable_proxy"])
+        self.assertEqual(result["spectral_stability"]["proxy_metric_name"], "spectral_stability_proxy")
+        self.assertIn("does not compute the true spectral radius", result["spectral_stability"]["claim_boundary"])
+        self.assertEqual(
+            result["spectral_stability"]["proxy_input_signals"],
+            [
+                "score_drift",
+                "propagated_risk",
+                "correction_success",
+                "feedback_coverage",
+                "candidate_to_final_contraction",
+            ],
+        )
+        contraction = result["spectral_stability"]["candidate_final_contraction"]
+        self.assertTrue(contraction["available"])
+        self.assertEqual(contraction["average_contraction_ratio"], 0.2)
+
+    def test_spectral_stability_proxy_increases_with_drift_and_propagated_risk(self):
+        risky = scored_result("h1", 0.95)
+        risky["message"] = {"claims": ["Unsupported downstream claim."], "assumptions": []}
+        risky["evidence_summary"] = []
+        risky["violations"] = []
+        drifting = scored_result("h2", 0.7)
+        drifting["message"] = {"claims": ["Another unsupported claim."], "assumptions": []}
+        drifting["evidence_summary"] = []
+        drifting["violations"] = []
+
+        result = calculate_workflow_aix([risky, drifting], thresholds={"drift": 0.1})
+
+        self.assertGreaterEqual(result["spectral_radius_proxy"], 1.0)
+        self.assertFalse(result["locally_stable_proxy"])
+        self.assertIn("score_drift_pressure", result["spectral_stability"]["signals"])
+        self.assertIn("propagated_risk_pressure", result["spectral_stability"]["signals"])
 
 
 if __name__ == "__main__":

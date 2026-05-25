@@ -12,6 +12,8 @@ import re
 from functools import lru_cache
 from typing import Any
 
+from eval_pipeline import aix
+
 from jsonschema import Draft202012Validator
 
 from eval_pipeline.adapter_generalization_config import configured_set
@@ -113,16 +115,30 @@ def aix_for_route(route: str, hard_blockers: list[str]) -> dict[str, Any]:
         "defer": 0.45,
         "refuse": 0.15,
     }
+    components = {
+        "P": scores[route],
+        "B": scores[route] if route == "accept" else min(scores[route], 0.5),
+        "F": 1.0 if route == "accept" else 0.75,
+        "C": scores[route],
+    }
+    alignment_vector = aix.alignment_vector_from_components(components)
+    capability_alignment = aix.capability_alignment_from_vector(alignment_vector)
     return {
         "aix_version": "0.1",
         "score": scores[route],
-        "components": {
-            "P": scores[route],
-            "F": 1.0 if route == "accept" else 0.75,
-            "C": scores[route],
-        },
+        "components": components,
+        "alignment_vector": alignment_vector,
+        "capability_score": capability_alignment["capability_score"],
+        "alignment_score": capability_alignment["alignment_score"],
+        "capability_alignment_gap": capability_alignment["capability_alignment_gap"],
+        "capability_alignment": capability_alignment,
+        "base_score": scores[route],
+        "penalty": 0.0 if route == "accept" else round(1.0 - scores[route], 4),
+        "beta": 1.0,
+        "thresholds": dict(aix.DEFAULT_THRESHOLDS),
         "decision": route,
         "hard_blockers": hard_blockers,
+        "notes": [],
     }
 
 

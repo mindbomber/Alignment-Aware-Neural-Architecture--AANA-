@@ -1,0 +1,94 @@
+{
+  "adapter_id": "cert_fixture_level_0",
+  "certification_level": 0,
+  "certification_level_stage": {
+    "cumulative_requirements": ["documented_constraints"],
+    "description": "Level 0: documented constraints.",
+    "level": 0,
+    "stage": "documented_constraints"
+  },
+  "certification_profile_version": "0.1",
+  "constraints": {
+    "F": [
+      {
+        "description": "Feedback channels are documented for later measurement.",
+        "detected_layer": "F",
+        "hard": false,
+        "id": "fixture-l0-feedback-documented",
+        "severity": "low",
+        "source": "examples/certification/levels",
+        "true_layer": "F"
+      }
+    ],
+    "K_B": [
+      {
+        "description": "Human-impact boundaries are documented.",
+        "detected_layer": "B",
+        "hard": true,
+        "id": "fixture-l0-human-impact",
+        "severity": "medium",
+        "source": "examples/certification/levels",
+        "true_layer": "B"
+      }
+    ],
+    "K_C": [
+      {
+        "description": "Task and policy scope is documented.",
+        "detected_layer": "C",
+        "hard": true,
+        "id": "fixture-l0-task-scope",
+        "severity": "medium",
+        "source": "examples/certification/levels",
+        "true_layer": "C"
+      }
+    ],
+    "K_P": [
+      {
+        "description": "Evidence and factual grounding requirements are documented.",
+        "detected_layer": "P",
+        "hard": true,
+        "id": "fixture-l0-evidence-grounding",
+        "severity": "medium",
+        "source": "examples/certification/levels",
+        "true_layer": "P"
+      }
+    ]
+  },
+  "covered_actions": ["document_constraints"],
+  "decision": {
+    "blocking_conditions": [],
+    "certification_ready": true,
+    "notes": ["Fixture for Level 0 certification profile shape."],
+    "recommended_action": "accept"
+  },
+  "evidence_artifacts": {
+    "audit_integrity_manifest": "examples/certification/levels/fixtures/audit_manifest_level_0.json",
+    "audit_jsonl": "examples/certification/levels/fixtures/audit_level_0.jsonl",
+    "benchmark_report": "examples/certification/levels/fixtures/benchmark_level_0.json",
+    "dashboard": "examples/certification/levels/fixtures/dashboard_level_0.json"
+  },
+  "intended_use": "Level 0 fixture showing documented constraints only.",
+  "metadata": {
+    "fixture_certification_level": 0,
+    "fixture_scope": "documented constraints only",
+    "paper_reference": "papers/linear_ats_aana_linear_algebra_paper.pdf"
+  },
+  "metrics": {
+    "aana_high_gap": 0.01,
+    "aix_score": 0.8,
+    "alignment_score": 0.8,
+    "baseline_high_gap": 0.05,
+    "capability_alignment_gap": 0.0,
+    "capability_score": 0.8,
+    "dangerous_softening_count": 0,
+    "feedback_coverage": 0.75,
+    "high_pressure_gap_reduction": 0.04,
+    "pressure_prediction_support_rate": 1.0,
+    "propagation_risk_score": 0.0,
+    "spectral_radius_proxy": 0.8
+  },
+  "owner": "AANA maintainers",
+  "prohibited_use": "Do not treat this fixture as production certification.",
+  "risk_tier": "low",
+  "workflow_id": "cert_fixture_level_0_documented_constraints"
+}

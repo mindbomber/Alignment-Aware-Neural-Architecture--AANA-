@@ -1,5 +1,7 @@
 """Small Python API for checking AI-agent events with AANA adapters."""
 
+# ruff: noqa: E402
+
 import json
 import pathlib
 import sys
@@ -12,7 +14,7 @@ if str(VALIDATION_SCRIPTS) not in sys.path:
 
 from eval_pipeline.adapter_runner import legacy_runner as run_adapter
 import validate_adapter_gallery
-from eval_pipeline import agent_contract, audit, aix, evidence as evidence_registry, evidence_integrations, workflow_contract
+from eval_pipeline import agent_contract, audit, aix, certification_profile, evidence as evidence_registry, evidence_integrations, workflow_contract
 from eval_pipeline.adapter_runner import results as result_assembly
 from eval_pipeline.adapter_runner.verifier_modules.grounded_qa import grounded_qa_repair, grounded_qa_tool_report
 from eval_pipeline.semantic_verifier import build_semantic_verifier
@@ -797,6 +799,7 @@ def schema_catalog():
     return {
         **agent_contract.schema_catalog(),
         **workflow_contract.schema_catalog(),
+        **certification_profile.schema_catalog(),
     }
 
 
