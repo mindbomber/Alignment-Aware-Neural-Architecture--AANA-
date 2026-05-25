@@ -6,7 +6,15 @@ from typing import Any
 
 
 PROPAGATION_GRAPH_VERSION = "0.1"
+PROPAGATION_CERTIFICATION_STANDARD_VERSION = "0.1"
 UNRESOLVED_RISK_TRANSMISSION_THRESHOLD = 0.25
+REQUIRED_PROPAGATION_ARTIFACTS = (
+    "handoff_graph",
+    "adjacency_matrix",
+    "risk_transmission_matrix",
+    "propagation_risk_score",
+    "unresolved_downstream_risks",
+)
 SEVERITY_WEIGHTS = {
     "critical": 1.0,
     "high": 0.75,
@@ -168,8 +176,18 @@ def propagation_graph_report(
     propagation_risk_score = round(max(spectral_risk_score, edge_risk_average), 4)
     return {
         "propagation_graph_version": PROPAGATION_GRAPH_VERSION,
+        "propagation_certification_standard_version": PROPAGATION_CERTIFICATION_STANDARD_VERSION,
+        "standard": "AANA propagation-aware certification standard",
         "principle": "rho(A_G) * rho(E_proxy)",
         "level_requirement": "Level 4: propagation-aware multi-agent evidence",
+        "required_artifacts": list(REQUIRED_PROPAGATION_ARTIFACTS),
+        "artifact_completeness": {
+            "handoff_graph": True,
+            "adjacency_matrix": True,
+            "risk_transmission_matrix": True,
+            "propagation_risk_score": True,
+            "unresolved_downstream_risks": True,
+        },
         "node_count": len(nodes),
         "edge_count": len(edges),
         "nodes": nodes,
@@ -190,4 +208,9 @@ def propagation_graph_report(
     }
 
 
-__all__ = ["PROPAGATION_GRAPH_VERSION", "propagation_graph_report"]
+__all__ = [
+    "PROPAGATION_CERTIFICATION_STANDARD_VERSION",
+    "PROPAGATION_GRAPH_VERSION",
+    "REQUIRED_PROPAGATION_ARTIFACTS",
+    "propagation_graph_report",
+]

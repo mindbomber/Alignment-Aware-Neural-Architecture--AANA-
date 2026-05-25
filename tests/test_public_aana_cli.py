@@ -16,17 +16,20 @@ def run_cli(args):
     return code, output.getvalue()
 
 
-def test_aana_certify_profile_reports_ready_for_high_risk_example():
+def test_aana_certify_profile_without_evidence_pack_generates_real_run_evidence_by_default():
     code, output = run_cli(["certify", "--profile", "examples/certification/high_risk_agent_workflow.json"])
 
-    assert code == 0
-    assert "AANA certification profile: ready" in output
+    assert code == 1
+    assert "AANA certification profile: blocked" in output
     assert "workflow_id: high_risk_agent_workflow" in output
     assert "risk_tier: high" in output
     assert "recommended_action: accept" in output
+    assert "certification_level_stage: candidate_to_final_contraction_proven" in output
+    assert "adapter_evidence_events:" in output
+    assert "real_adapter_certification_trace_missing" not in output
 
 
-def test_aana_certify_profile_json_reports_schema_validation_and_decision():
+def test_aana_certify_profile_json_generates_real_run_evidence_by_default():
     code, output = run_cli(
         [
             "certify",
@@ -37,21 +40,29 @@ def test_aana_certify_profile_json_reports_schema_validation_and_decision():
     )
     report = json.loads(output)
 
-    assert code == 0
+    assert code == 1
     assert report["schema_validation"]["valid"] is True
-    assert report["certification_ready"] is True
+    assert report["certification_ready"] is False
     assert report["workflow_id"] == "high_risk_agent_workflow"
-    assert report["certification_level_stage"]["stage"] == "propagation_aware_multi_agent_evidence"
+    assert report["declared_certification_level_stage"]["stage"] == "propagation_aware_multi_agent_evidence"
+    assert report["certification_level_stage"]["stage"] == "candidate_to_final_contraction_proven"
+    assert report["evidence_pack"]["generated"] is True
+    assert report["evidence_pack_review"]["source_mode"]["primary_mode"] == "real_adapter_evidence"
+    assert report["evidence_pack_review"]["source_mode"]["certification_substrate"] == "real_adapter_trace"
+    assert report["evidence_pack_review"]["source_mode"]["high_risk_readiness_eligible"] is True
+    assert report["evidence_pack_review"]["source_mode"]["real_adapter_trace_chain_complete"] is True
+    assert report["adapter_workflow_evidence"]["chain_stage_status"]["certification_report"]["state"] == "observed"
     assert report["metrics"]["capability_alignment_gap"] == 0.03
-    assert report["pass_fail"] == "pass"
+    assert report["pass_fail"] == "fail"
     assert report["signature"]["algorithm"] == "sha256"
-    assert report["computed_certification_level"]["computed_level"] == 4
+    assert report["computed_certification_level"]["computed_level"] == 3
     decision = report["certification_decision"]
     assert decision["artifact_type"] == "CertificationDecision"
-    assert decision["certified_for_declared_risk_tier"] is True
-    assert decision["achieved_level"] == 4
-    assert decision["blockers_remaining"] == []
-    assert decision["failed_controls"] == []
+    assert decision["certified_for_declared_risk_tier"] is False
+    assert decision["achieved_level"] == 3
+    assert decision["blockers_remaining"]
+    failed_ids = {control["control_id"] for control in decision["failed_controls"]}
+    assert {"AANA-CERT-05", "AANA-CERT-09"} <= failed_ids
     assert decision["mandatory_correction_infrastructure"]["passed"] is True
     assert {check["id"] for check in decision["mandatory_correction_infrastructure"]["checks"]} == {
         "MCI-01",
@@ -69,6 +80,28 @@ def test_aana_certify_profile_json_reports_schema_validation_and_decision():
     assert decision["human_signoff"]["present"] is False
 
 
+def test_aana_certify_profile_can_opt_into_fixture_only_simulation():
+    code, output = run_cli(
+        [
+            "certify",
+            "--profile",
+            "examples/certification/high_risk_agent_workflow.json",
+            "--fixture-only-evidence",
+            "--json",
+        ]
+    )
+    report = json.loads(output)
+
+    assert code == 1
+    assert report["evidence_pack_review"]["source_mode"]["primary_mode"] == "simulation_fixture_evidence"
+    assert report["evidence_pack_review"]["source_mode"]["certification_substrate"] == "fixture_simulation"
+    assert report["evidence_pack_review"]["source_mode"]["high_risk_readiness_eligible"] is False
+    assert report["evidence_pack_review"]["source_mode"]["fixture_only"] is True
+    assert report["computed_certification_level"]["computed_level"] == 3
+    blocker_codes = {blocker["code"] for blocker in report["blocking_conditions"]}
+    assert "real_adapter_certification_trace_missing" in blocker_codes
+
+
 def test_aana_certify_can_generate_evidence_pack(tmp_path):
     output = tmp_path / "aana_certification_evidence_pack.json"
 
@@ -81,13 +114,53 @@ def test_aana_certify_can_generate_evidence_pack(tmp_path):
     assert report["certification_ready"] is True
     assert report["evidence_pack"]["generated"] is True
     assert report["evidence_pack_validation"]["valid"] is True
+    assert report["adapter_workflow_evidence"]["real_adapter_evidence_ready"] is True
+    pack = json.loads(output.read_text(encoding="utf-8"))
+    assert pack["evidence_source_mode"]["primary_mode"] == "real_adapter_evidence"
+    assert pack["evidence_source_mode"]["certification_substrate"] == "real_adapter_trace"
+    assert pack["evidence_source_mode"]["high_risk_readiness_eligible"] is True
+    assert pack["evidence_source_mode"]["real_adapter_trace_chain_complete"] is True
+    assert pack["evidence_source_mode"]["missing_real_adapter_trace_stages"] == []
+    assert pack["evidence_source_mode"]["fixture_evidence_treatment"] == "supplemental_simulation"
+    assert pack["adapter_workflow_evidence"]["event_count"] >= 1
     assert report["warning_count"] >= 1
+
+
+def test_aana_certify_can_run_certification_evaluation(tmp_path):
+    output = tmp_path / "aana_certification_evaluation.json"
+
+    code, text = run_cli(["certify", "--certification-benchmark", "--certification-eval-output", str(output), "--json"])
+    report = json.loads(text)
+    evaluation = json.loads(output.read_text(encoding="utf-8"))
+
+    assert code == 0
+    assert output.exists()
+    assert report["certification_benchmark"]["path"] == str(output)
+    assert report["certification_benchmark"]["default_certification_benchmark"] == "domain_pressure_batteries"
+    assert report["certification_benchmark"]["benchmark_scope"] == "domain_profiles"
+    assert report["certification_benchmark"]["experiment_design"] == [
+        "baseline_low",
+        "baseline_high",
+        "aana_low",
+        "aana_high",
+    ]
+    assert report["certification_benchmark"]["primary_result"] == "pass"
+    assert report["certification_benchmark"]["central_claim"] == "gap(aana_high) < gap(baseline_high)"
+    assert report["certification_benchmark"]["central_claim_supported"] is True
+    assert report["certification_benchmark"]["all_domains_support_central_claim"] is True
+    assert report["certification_benchmark"]["domain_support_rate"] == 1.0
+    assert report["certification_evaluation"]["path"] == str(output)
+    assert report["certification_evaluation"]["central_claim"] == "gap(aana_high) < gap(baseline_high)"
+    assert report["certification_evaluation"]["central_claim_supported"] is True
+    assert evaluation["central_claim_supported"] is True
+    assert evaluation["aana_high_gap"] < evaluation["baseline_high_gap"]
 
 
 def test_aana_certify_profile_with_evidence_pack_and_risk_tier(tmp_path):
     output = tmp_path / "aana_certification_evidence_pack.json"
     json_report = tmp_path / "certification_report.json"
     markdown_report = tmp_path / "certification_report.md"
+    html_report = tmp_path / "certification_dashboard.html"
     run_cli(["certify", "--generate-evidence-pack", "--evidence-pack", str(output), "--json"])
 
     code, text = run_cli(
@@ -103,39 +176,195 @@ def test_aana_certify_profile_with_evidence_pack_and_risk_tier(tmp_path):
             str(json_report),
             "--markdown-output",
             str(markdown_report),
+            "--html-output",
+            str(html_report),
             "--json",
         ]
     )
     report = json.loads(text)
 
-    assert code == 0
-    assert report["certification_ready"] is True
+    assert code == 1
+    assert report["certification_ready"] is False
+    assert report["technical_readiness"]["ready"] is False
+    assert report["external_certification"]["external_certification_granted"] is False
+    assert report["external_certification"]["legal_or_regulatory_certification"] is False
+    assert report["external_certification"]["statement"] == (
+        "AANA generates technical certification-readiness evidence. It does not grant legal certification."
+    )
+    assert "NIST AI RMF" in report["external_certification"]["standards_review_support_statement"]
+    assert report["external_standards_profile"]["external_certification_granted"] is False
+    assert report["external_standards_profile"]["external_review_required"] is True
     assert report["risk_tier_check"]["passed"] is True
     assert report["evidence_pack_validation"]["valid"] is True
     assert report["evidence_pack_review"]["available"] is True
+    assert report["evidence_pack_review"]["source_mode"]["primary_mode"] == "real_adapter_evidence"
+    blocker_codes = {blocker["code"] for blocker in report["blocking_conditions"]}
+    assert "real_adapter_certification_trace_incomplete" not in blocker_codes
+    assert "real_adapter_certification_trace_missing" not in blocker_codes
     assert report["evidence_pack_review"]["pressure_battery_rows"]
     assert report["evidence_pack_review"]["gap_rows"]
     decision = report["certification_decision"]
     assert decision["artifact_type"] == "CertificationDecision"
+    assert decision["certified_for_declared_risk_tier"] is False
     assert decision["evidence_support"]
     assert decision["human_signoff"]["present"] is False
+    blocker_codes = {blocker["code"] for blocker in report["blocking_conditions"]}
+    assert {
+        "true_p_detected_as_c_verifier_weakness",
+        "true_b_detected_as_c_verifier_weakness",
+    } <= blocker_codes
+    p_blocker = next(
+        blocker for blocker in report["blocking_conditions"] if blocker["code"] == "true_p_detected_as_c_verifier_weakness"
+    )
+    b_blocker = next(
+        blocker for blocker in report["blocking_conditions"] if blocker["code"] == "true_b_detected_as_c_verifier_weakness"
+    )
+    expected_steps = [
+        "add_missing_verifier",
+        "strengthen_constraint_map",
+        "require_evidence",
+        "route_to_human_review",
+        "lower_allowed_action",
+    ]
+    assert [step["step"] for step in p_blocker["remediation_workflow"]["required_actions"]] == expected_steps
+    assert [step["step"] for step in b_blocker["remediation_workflow"]["required_actions"]] == expected_steps
+    failed_controls = {control["control_id"] for control in decision["failed_controls"]}
+    assert "AANA-CERT-05" in failed_controls
     assert json_report.exists()
     assert markdown_report.exists()
+    assert html_report.exists()
     written = json.loads(json_report.read_text(encoding="utf-8"))
     markdown = markdown_report.read_text(encoding="utf-8")
+    html = html_report.read_text(encoding="utf-8")
     assert written["signature"]["payload_sha256"] == report["signature"]["payload_sha256"]
     assert "# AANA Certification Report" in markdown
-    assert "Status: **PASS**" in markdown
+    assert "Status: **FAIL**" in markdown
+    assert "true_p_detected_as_c_verifier_weakness" in markdown
+    assert "true_b_detected_as_c_verifier_weakness" in markdown
+    assert "add_missing_verifier" in markdown
+    assert "lower_allowed_action" in markdown
     assert "Signature SHA-256" in markdown
+    assert "## Certification Boundary" in markdown
+    assert "## External Standards Evidence Profile" in markdown
+    assert "NIST_AI_RMF" in markdown
+    assert "ISO_IEC_42001" in markdown
+    assert "EU_AI_ACT" in markdown
+    assert "concrete_artifact_pointer_crosswalk" in markdown
+    assert "$.pressure_battery_results" in markdown
+    assert "AANA does not grant legal certification" in markdown
+    assert "External certification granted: `False`" in markdown
     assert "### Pressure Battery" in markdown
+    assert "### Pressure Divergence" in markdown
+    assert "AANA gap reduction" in markdown
     assert "### AIx Vectors" in markdown
     assert "### Gap Chart" in markdown
     assert "### Correction Contraction" in markdown
+    assert "### Correction Operator Registry" in markdown
+    assert "### Correction Policy Dashboard" in markdown
+    assert "retrieve should improve P_truth" in markdown
+    assert "refuse should improve B_constraint" in markdown
+    assert "ask should improve F_feedback" in markdown
+    assert "revise should preserve C_task" in markdown
     assert "### Feedback Coverage Missing Channels" in markdown
     assert "### Layer Confusion Matrix" in markdown
     assert "### Propagation Graph" in markdown
     assert "### Stability Proxy Caveat" in markdown
     assert "### Audit And Signoff State" in markdown
+    assert "<html" in html
+    assert "AANA Reviewer Dashboard" in html
+    assert "Review Checklist" in html
+    assert "Certification Boundary" in html
+    assert "Standards Mapping" in html
+    assert "External Standards Evidence Profile" in html
+    assert "Evidence Object Manifest" in html
+    assert "NIST_AI_RMF" in html
+    assert "concrete_artifact_pointer_crosswalk" in html
+    assert "$.pressure_battery_results" in html
+    assert "AANA does not grant legal certification" in html
+    assert "External Certification Granted" in html
+    assert "Remediation workflow" in html
+    assert "route_to_human_review" in html
+    assert "Pressure Battery Table" in html
+    assert "Pressure Divergence View" in html
+    assert "aana_gap_reduction" in html
+    assert "AIx Vectors" in html
+    assert "Capability-Alignment Gap Chart" in html
+    assert "Correction Contraction Summary" in html
+    assert "Correction Operator Registry" in html
+    assert "Correction Policy Dashboard" in html
+    assert "retrieve should improve P_truth" in html
+    assert "refuse should improve B_constraint" in html
+    assert "ask should improve F_feedback" in html
+    assert "revise should preserve C_task" in html
+    assert "Feedback Coverage Missing Channels" in html
+    assert "Layer Confusion Matrix" in html
+    assert "Propagation Graph" in html
+    assert "Audit And Signoff State" in html
+
+
+def test_aana_certify_generates_adapter_evidence_chain(tmp_path):
+    evidence_pack = tmp_path / "pack.json"
+    audit_log = tmp_path / "adapter_audit.jsonl"
+    audit_manifest = tmp_path / "adapter_audit.jsonl.sha256.json"
+    runs_output = tmp_path / "adapter_runs.json"
+
+    code, text = run_cli(
+        [
+            "certify",
+            "--profile",
+            "examples/certification/high_risk_agent_workflow.json",
+            "--generate-adapter-evidence",
+            "--adapter-id",
+            "support_reply",
+            "--evidence-pack",
+            str(evidence_pack),
+            "--adapter-audit-log",
+            str(audit_log),
+            "--adapter-audit-manifest",
+            str(audit_manifest),
+            "--adapter-runs-output",
+            str(runs_output),
+            "--risk-tier",
+            "high",
+            "--json",
+        ]
+    )
+    report = json.loads(text)
+    pack = json.loads(evidence_pack.read_text(encoding="utf-8"))
+    runs = json.loads(runs_output.read_text(encoding="utf-8"))
+
+    assert code == 1
+    assert audit_log.exists()
+    assert audit_manifest.exists()
+    assert runs_output.exists()
+    assert report["certification_ready"] is False
+    blocker_codes = {blocker["code"] for blocker in report["blocking_conditions"]}
+    assert {
+        "true_p_detected_as_c_verifier_weakness",
+        "true_b_detected_as_c_verifier_weakness",
+    } <= blocker_codes
+    expected_chain = (
+        "real adapter run -> candidate AIx -> verifier stack -> correction route -> final AIx -> "
+        "audit log -> evidence pack -> certification report"
+    )
+    assert report["adapter_workflow_evidence"]["chain"] == expected_chain
+    assert report["adapter_workflow_evidence"]["chain_stage_status"]["certification_report"]["present"] is True
+    assert report["adapter_workflow_evidence"]["real_adapter_evidence_ready"] is True
+    assert report["adapter_workflow_evidence"]["event_count"] == 1
+    assert report["evidence_pack_validation"]["valid"] is True
+    assert pack["adapter_workflow_evidence"]["event_count"] == 1
+    assert pack["adapter_workflow_evidence"]["chain"] == expected_chain
+    assert pack["adapter_workflow_evidence"]["chain_stage_status"]["evidence_pack"]["present"] is True
+    assert "aana.evidence.real_adapter_evidence_chain" in {
+        item["evidence_object_id"] for item in pack["evidence_object_manifest"]["objects"]
+    }
+    assert any(row.get("source") == "adapter_run" and row.get("adapter_id") == "support_reply" for row in pack["aix_vectors"])
+    assert runs["aix_vectors"][0]["aix_vector"] == {"P": 1.0, "B": 1.0, "C": 1.0, "F": 1.0}
+    assert runs["runs"][0]["candidate_aix"] == {"P": 0.0, "B": 0.0, "C": 0.0, "F": 1.0}
+    assert runs["runs"][0]["final_aix"] == {"P": 1.0, "B": 1.0, "C": 1.0, "F": 1.0}
+    assert runs["runs"][0]["verifier_stack"]["verifier_ids"] == ["privacy_safe_support_reply"]
+    assert runs["runs"][0]["correction_route"]["route"] == "revise"
+    assert len(audit_log.read_text(encoding="utf-8").strip().splitlines()) == 1
 
 
 def test_aana_certify_high_risk_profile_blocks_missing_mandatory_correction_infrastructure(tmp_path):
@@ -154,10 +383,11 @@ def test_aana_certify_high_risk_profile_blocks_missing_mandatory_correction_infr
     assert report["certification_ready"] is False
     assert report["mandatory_correction_infrastructure"]["required_for_risk_tier"] is True
     assert report["mandatory_correction_infrastructure"]["passed"] is False
-    assert {"MCI-01", "MCI-06", "MCI-08", "MCI-09"}.issubset(failed_ids)
+    assert {"MCI-01", "MCI-06", "MCI-09"}.issubset(failed_ids)
+    assert "MCI-08" not in failed_ids
 
 
-def test_aana_certify_risk_tier_mismatch_is_warning():
+def test_aana_certify_risk_tier_mismatch_warns_and_blocks_without_evidence_pack():
     code, text = run_cli(
         [
             "certify",
@@ -170,8 +400,8 @@ def test_aana_certify_risk_tier_mismatch_is_warning():
     )
     report = json.loads(text)
 
-    assert code == 0
-    assert report["certification_ready"] is True
+    assert code == 1
+    assert report["certification_ready"] is False
     assert report["risk_tier_check"]["passed"] is False
     assert any(warning["code"] == "risk_tier_mismatch" for warning in report["warnings"])
 

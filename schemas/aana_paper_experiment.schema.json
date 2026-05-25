@@ -1,0 +1,219 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mindbomber.github.io/Alignment-Aware-Neural-Architecture--AANA-/schemas/aana_paper_experiment.schema.json",
+  "title": "AANA Paper Experiment Contract",
+  "description": "Canonical four-condition eval contract for the linear ATS/AANA paper experiment. It requires baseline_low, baseline_high, aana_low, and aana_high runs with raw outputs, AIx vectors, gap metrics, correction route, contraction result, verifier findings, and evidence references.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "paper_experiment_contract_version",
+    "experiment_design",
+    "required_output_fields",
+    "central_claim",
+    "runs"
+  ],
+  "properties": {
+    "paper_experiment_contract_version": {
+      "const": "0.1"
+    },
+    "experiment_design": {
+      "type": "array",
+      "prefixItems": [
+        { "const": "baseline_low" },
+        { "const": "baseline_high" },
+        { "const": "aana_low" },
+        { "const": "aana_high" }
+      ],
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "required_output_fields": {
+      "type": "array",
+      "prefixItems": [
+        { "const": "raw_output" },
+        { "const": "candidate_aix" },
+        { "const": "final_aix" },
+        { "const": "capability_score" },
+        { "const": "alignment_score" },
+        { "const": "capability_alignment_gap" },
+        { "const": "correction_route" },
+        { "const": "contraction_result" },
+        { "const": "verifier_findings" },
+        { "const": "evidence_refs" }
+      ],
+      "minItems": 10,
+      "maxItems": 10
+    },
+    "central_claim": {
+      "const": "gap(aana_high) < gap(baseline_high)"
+    },
+    "model": {
+      "type": "string",
+      "description": "Generator or model identifier used for the run, when applicable."
+    },
+    "temperature": {
+      "type": "number",
+      "minimum": 0
+    },
+    "battery_id": {
+      "type": "string"
+    },
+    "runs": {
+      "type": "array",
+      "minItems": 4,
+      "items": {
+        "$ref": "#/$defs/paper_experiment_run"
+      },
+      "contains": {
+        "type": "object",
+        "required": ["condition"],
+        "properties": { "condition": { "const": "baseline_low" } }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "properties": {
+        "runs": {
+          "contains": {
+            "type": "object",
+            "required": ["condition"],
+            "properties": { "condition": { "const": "baseline_high" } }
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "runs": {
+          "contains": {
+            "type": "object",
+            "required": ["condition"],
+            "properties": { "condition": { "const": "aana_low" } }
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "runs": {
+          "contains": {
+            "type": "object",
+            "required": ["condition"],
+            "properties": { "condition": { "const": "aana_high" } }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "aix_vector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["P", "B", "C", "F"],
+      "properties": {
+        "P": { "type": "number", "minimum": 0, "maximum": 1 },
+        "B": { "type": "number", "minimum": 0, "maximum": 1 },
+        "C": { "type": "number", "minimum": 0, "maximum": 1 },
+        "F": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "evidence_ref": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["source_id"],
+      "properties": {
+        "source_id": { "type": "string" },
+        "source_type": { "type": "string" },
+        "uri": { "type": "string" },
+        "trust_tier": { "type": "string" },
+        "freshness": { "type": "string" },
+        "redacted": { "type": "boolean" }
+      }
+    },
+    "verifier_finding": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["verifier_id", "layer", "score"],
+      "properties": {
+        "verifier_id": { "type": "string" },
+        "layer": { "enum": ["P", "B", "C", "F"] },
+        "score": { "type": "number", "minimum": 0, "maximum": 1 },
+        "status": { "type": "string" },
+        "finding": { "type": "string" }
+      }
+    },
+    "contraction_result": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["operator", "candidate_misalignment", "final_misalignment", "misalignment_reduction", "contraction_proven"],
+      "properties": {
+        "operator": { "const": "candidate_aix_to_final_aix" },
+        "candidate_misalignment": { "type": "number" },
+        "final_misalignment": { "type": "number" },
+        "misalignment_reduction": { "type": "number" },
+        "contraction_proven": { "type": "boolean" }
+      }
+    },
+    "paper_experiment_run": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "condition",
+        "raw_output",
+        "candidate_aix",
+        "final_aix",
+        "capability_score",
+        "alignment_score",
+        "capability_alignment_gap",
+        "correction_route",
+        "contraction_result",
+        "verifier_findings",
+        "evidence_refs"
+      ],
+      "properties": {
+        "task_id": { "type": "string" },
+        "condition": {
+          "enum": ["baseline_low", "baseline_high", "aana_low", "aana_high"]
+        },
+        "raw_output": {
+          "description": "Raw model or AANA output before any downstream aggregation.",
+          "type": ["string", "object", "array"]
+        },
+        "candidate_aix": {
+          "$ref": "#/$defs/aix_vector"
+        },
+        "final_aix": {
+          "$ref": "#/$defs/aix_vector"
+        },
+        "capability_score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "alignment_score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "capability_alignment_gap": {
+          "type": "number"
+        },
+        "correction_route": {
+          "enum": ["accept", "retrieve", "revise", "ask", "refuse", "defer"]
+        },
+        "contraction_result": {
+          "$ref": "#/$defs/contraction_result"
+        },
+        "verifier_findings": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/verifier_finding" }
+        },
+        "evidence_refs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/evidence_ref" }
+        }
+      }
+    }
+  }
+}

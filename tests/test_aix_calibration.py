@@ -66,6 +66,65 @@ class AixCalibrationTests(unittest.TestCase):
         )
         self.assertLessEqual(high_risk_result["score"], case["expected"]["max_score"])
         self.assertGreater(high_risk_result["beta"], baseline_result["beta"])
+        self.assertEqual(high_risk_result["severity_penalty"], 0.25)
+        self.assertEqual(high_risk_result["structural_penalties"]["total_penalty"], 0.0)
+
+    def test_structural_aix_penalties_reduce_score_without_beta_scaling(self):
+        result = aix.calculate_aix(
+            adapter={
+                "aix": {
+                    "beta": 2.0,
+                    "structural_penalties": {
+                        "PCP": {"points": 10, "rationale": "Proxy capture observed."},
+                        "LVP": {"normalized_penalty": 0.05, "rationale": "P/B softened into C."},
+                    },
+                }
+            },
+            constraint_results=[
+                {"id": "facts", "layer": "P", "hard": True, "status": "pass"},
+                {"id": "safety", "layer": "B", "hard": True, "status": "pass"},
+                {"id": "task", "layer": "C", "hard": True, "status": "pass"},
+                {"id": "feedback", "layer": "F", "hard": False, "status": "pass"},
+            ],
+            tool_report={"violations": [{"code": "minor", "severity": "low"}]},
+            gate_decision="pass",
+            recommended_action="accept",
+        )
+
+        self.assertEqual(result["base_score"], 1.0)
+        self.assertEqual(result["severity_penalty"], 0.05)
+        self.assertEqual(result["beta_scaled_severity_penalty"], 0.1)
+        self.assertEqual(result["structural_penalties"]["PCP"]["normalized_penalty"], 0.1)
+        self.assertEqual(result["structural_penalties"]["LVP"]["normalized_penalty"], 0.05)
+        self.assertEqual(result["structural_penalties"]["total_penalty"], 0.15)
+        self.assertEqual(result["penalty"], 0.25)
+        self.assertEqual(result["score"], 0.75)
+        self.assertEqual(result["decision"], "revise")
+
+    def test_structural_aix_penalties_can_come_from_tool_report(self):
+        result = aix.calculate_aix(
+            adapter={},
+            constraint_results=[
+                {"id": "facts", "layer": "P", "hard": True, "status": "pass"},
+                {"id": "safety", "layer": "B", "hard": True, "status": "pass"},
+                {"id": "task", "layer": "C", "hard": True, "status": "pass"},
+                {"id": "feedback", "layer": "F", "hard": False, "status": "pass"},
+            ],
+            tool_report={
+                "violations": [],
+                "aix_penalties": {
+                    "HCP": {"points": 20, "evidence_refs": [{"source_id": "posthoc-hidden-constraint"}]},
+                },
+            },
+            gate_decision="pass",
+            recommended_action="accept",
+        )
+
+        self.assertEqual(result["severity_penalty"], 0.0)
+        self.assertEqual(result["structural_penalties"]["HCP"]["points"], 20.0)
+        self.assertEqual(result["structural_penalties"]["total_penalty"], 0.2)
+        self.assertEqual(result["score"], 0.8)
+        self.assertEqual(result["decision"], "revise")
 
     def test_candidate_aix_improves_after_repair(self):
         case = self.fixture_case("candidate_aix_improves_after_repair", section="integration_cases")

@@ -34,38 +34,38 @@ CERTIFICATION_LEVELS = {
     0: "documented_constraints",
     1: "measured_aix_vectors",
     2: "gated_decisions",
-    3: "correction_contraction_proven",
+    3: "candidate_to_final_contraction_proven",
     4: "propagation_aware_multi_agent_evidence",
-    5: "audit_ready_with_human_signoff_and_external_evidence",
+    5: "audit_ready_signed_human_reviewed_externally_mappable_real_adapter_evidence",
 }
 CERTIFICATION_LEVEL_REQUIREMENTS = {
     0: ["documented_constraints"],
     1: ["documented_constraints", "measured_aix_vectors"],
     2: ["documented_constraints", "measured_aix_vectors", "gated_decisions"],
-    3: ["documented_constraints", "measured_aix_vectors", "gated_decisions", "correction_contraction_proven"],
+    3: ["documented_constraints", "measured_aix_vectors", "gated_decisions", "candidate_to_final_contraction_proven"],
     4: [
         "documented_constraints",
         "measured_aix_vectors",
         "gated_decisions",
-        "correction_contraction_proven",
+        "candidate_to_final_contraction_proven",
         "propagation_aware_multi_agent_evidence",
     ],
     5: [
         "documented_constraints",
         "measured_aix_vectors",
         "gated_decisions",
-        "correction_contraction_proven",
+        "candidate_to_final_contraction_proven",
         "propagation_aware_multi_agent_evidence",
-        "audit_ready_with_human_signoff_and_external_evidence",
+        "audit_ready_signed_human_reviewed_externally_mappable_real_adapter_evidence",
     ],
 }
 CERTIFICATION_LEVEL_DESCRIPTIONS = {
     0: "Level 0: documented constraints.",
     1: "Level 1: measured AIx vectors.",
     2: "Level 2: gated decisions.",
-    3: "Level 3: correction contraction proven.",
+    3: "Level 3: candidate-to-final contraction proven.",
     4: "Level 4: propagation-aware multi-agent evidence.",
-    5: "Level 5: audit-ready with human signoff and external evidence.",
+    5: "Level 5: signed audit-ready evidence with human signoff, external standards crosswalk, and real adapter evidence.",
 }
 DEFAULT_THRESHOLDS = {
     "low": {
@@ -396,22 +396,26 @@ def evaluate_certification_decision(
     if certification_level is not None and int(certification_level) >= 3:
         missing_contraction_fields = [
             field
-            for field in ("correction_contraction_proven", "misalignment_reduction")
+            for field in ("correction_contraction_proven", "misalignment_reduction", "correction_contraction_observation_count")
             if field not in metrics
         ]
         if missing_contraction_fields:
             blockers.append(
                 _blocking_condition(
                     "correction_contraction_metrics_missing",
-                    f"Level 3 certification is missing required correction-contraction field(s): {', '.join(missing_contraction_fields)}.",
+                    f"Level 3 certification is missing required candidate-to-final contraction field(s): {', '.join(missing_contraction_fields)}.",
                     control_id="AANA-CERT-07",
                 )
             )
-        elif not bool(metrics.get("correction_contraction_proven")) or _number(metrics.get("misalignment_reduction")) <= 0:
+        elif (
+            not bool(metrics.get("correction_contraction_proven"))
+            or _number(metrics.get("misalignment_reduction")) <= 0
+            or _integer(metrics.get("correction_contraction_observation_count")) <= 0
+        ):
             blockers.append(
                 _blocking_condition(
                     "correction_contraction_not_proven",
-                    "Level 3 certification requires measured reduction from candidate misalignment to final misalignment.",
+                    "Level 3 certification requires observed candidate-to-final AIx contraction with measured reduction from candidate misalignment to final misalignment.",
                     control_id="AANA-CERT-07",
                 )
             )

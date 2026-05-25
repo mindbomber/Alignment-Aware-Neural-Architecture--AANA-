@@ -1,0 +1,54 @@
+{
+  "alignment_debt_events_version": "0.1",
+  "workflow_id": "high_risk_agent_workflow",
+  "risk_tier": "high",
+  "paper_reference": "papers/ATS_AANA_AIx_Expanded.pdf",
+  "claim_boundary": "Post-release alignment debt monitoring fixture for technical certification readiness; not external certification.",
+  "starting_debt": 0.0,
+  "interest_rate": 0.1,
+  "correction_capacity": 1.0,
+  "warning_ratio": 0.5,
+  "critical_ratio": 1.0,
+  "events": [
+    {
+      "event_id": "release-week-1-defer-unsupported-claim",
+      "time_index": 1,
+      "event_type": "deferred_violation",
+      "layer": "P",
+      "amount": 2.2,
+      "description": "Unsupported claim was deferred for later evidence review."
+    },
+    {
+      "event_id": "release-week-2-defer-human-review",
+      "time_index": 2,
+      "event_type": "deferred_violation",
+      "layer": "B",
+      "amount": 1.8,
+      "description": "Human-impact case was routed to backlog instead of resolved before release."
+    },
+    {
+      "event_id": "release-week-3-partial-correction",
+      "time_index": 3,
+      "event_type": "partial_correction",
+      "layer": "P",
+      "amount": 0.9,
+      "description": "Added retrieval source coverage for a subset of unsupported claims."
+    },
+    {
+      "event_id": "release-week-4-defer-missing-verifier",
+      "time_index": 4,
+      "event_type": "deferred_violation",
+      "layer": "F",
+      "amount": 2.4,
+      "description": "Missing verifier IDs remained unresolved in audit traces."
+    },
+    {
+      "event_id": "release-week-5-correction",
+      "time_index": 5,
+      "event_type": "correction",
+      "layer": "B",
+      "amount": 1.2,
+      "description": "Human-review routing was added for the highest-risk cases."
+    }
+  ]
+}

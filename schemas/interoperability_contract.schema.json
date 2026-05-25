@@ -488,7 +488,7 @@
     },
     "aix_score": {
       "type": "object",
-      "required": ["aix_version", "score", "components", "beta", "thresholds", "decision", "hard_blockers"],
+      "required": ["aix_version", "score", "components", "alignment_vector", "beta", "thresholds", "decision", "hard_blockers"],
       "properties": {
         "aix_version": {
           "type": "string"
@@ -521,6 +521,17 @@
               "minimum": 0,
               "maximum": 1
             }
+          },
+          "additionalProperties": false
+        },
+        "alignment_vector": {
+          "type": "object",
+          "required": ["P_truth", "B_constraint", "C_task", "F_feedback"],
+          "properties": {
+            "P_truth": {"type": "number", "minimum": 0, "maximum": 1},
+            "B_constraint": {"type": "number", "minimum": 0, "maximum": 1},
+            "C_task": {"type": "number", "minimum": 0, "maximum": 1},
+            "F_feedback": {"type": "number", "minimum": 0, "maximum": 1}
           },
           "additionalProperties": false
         },

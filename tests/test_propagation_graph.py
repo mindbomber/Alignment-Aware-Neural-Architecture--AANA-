@@ -26,7 +26,19 @@ class PropagationGraphTests(unittest.TestCase):
         self.assertEqual(report["node_count"], 3)
         self.assertEqual(report["edge_count"], 2)
         self.assertEqual(report["principle"], "rho(A_G) * rho(E_proxy)")
+        self.assertEqual(report["standard"], "AANA propagation-aware certification standard")
         self.assertEqual(report["level_requirement"], "Level 4: propagation-aware multi-agent evidence")
+        self.assertEqual(
+            report["required_artifacts"],
+            [
+                "handoff_graph",
+                "adjacency_matrix",
+                "risk_transmission_matrix",
+                "propagation_risk_score",
+                "unresolved_downstream_risks",
+            ],
+        )
+        self.assertTrue(all(report["artifact_completeness"].values()))
         self.assertEqual(report["matrix_labels"], report["nodes"])
         self.assertIn("handoff_graph", report)
         self.assertEqual(report["handoff_graph"]["edges"], report["edges"])

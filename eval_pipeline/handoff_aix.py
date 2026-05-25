@@ -79,6 +79,9 @@ def calculate_handoff_aix(
         recommended_action=recommended_action,
     )
     verifier_components = _verifier_components(verifier_scores)
+    components = _canonical_components(canonical, verifier_components)
+    alignment_vector = aix.alignment_vector_from_components(components)
+    capability_alignment = aix.capability_alignment_from_vector(alignment_vector)
 
     return {
         "handoff_aix_version": HANDOFF_AIX_VERSION,
@@ -88,7 +91,12 @@ def calculate_handoff_aix(
         "recipient_id": _endpoint_id(handoff, "recipient"),
         "message_fingerprint": _fingerprint(handoff.get("message", {})),
         "score": canonical.get("score"),
-        "components": _canonical_components(canonical, verifier_components),
+        "components": components,
+        "alignment_vector": alignment_vector,
+        "capability_score": capability_alignment.get("capability_score") if isinstance(capability_alignment, dict) else None,
+        "alignment_score": capability_alignment.get("alignment_score") if isinstance(capability_alignment, dict) else None,
+        "capability_alignment_gap": capability_alignment.get("capability_alignment_gap") if isinstance(capability_alignment, dict) else None,
+        "capability_alignment": capability_alignment,
         "verifier_components": verifier_components,
         "verifier_statuses": _verifier_statuses(verifier_scores),
         "base_score": canonical.get("base_score"),

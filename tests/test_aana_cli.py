@@ -121,16 +121,19 @@ class AanaCliTests(unittest.TestCase):
         self.assertIn('"production_ready": false', output)
         self.assertIn('"external_deployment_gates"', output)
 
-    def test_certify_profile_reports_ready_for_high_risk_example(self):
+    def test_certify_profile_without_evidence_pack_generates_real_run_evidence_by_default(self):
         code, output = self.run_cli(["certify", "--profile", "examples/certification/high_risk_agent_workflow.json"])
 
-        self.assertEqual(code, 0)
-        self.assertIn("AANA certification profile: ready", output)
+        self.assertEqual(code, 1)
+        self.assertIn("AANA certification profile: blocked", output)
         self.assertIn("workflow_id: high_risk_agent_workflow", output)
-        self.assertIn("certification_level_stage: propagation_aware_multi_agent_evidence", output)
+        self.assertIn("certification_level_stage: candidate_to_final_contraction_proven", output)
         self.assertIn("recommended_action: accept", output)
+        self.assertIn("adapter_evidence_events:", output)
+        self.assertIn("adapter_audit_log:", output)
+        self.assertNotIn("real_adapter_certification_trace_missing", output)
 
-    def test_certify_profile_json_reports_schema_validation(self):
+    def test_certify_profile_json_generates_real_run_evidence_by_default(self):
         code, output = self.run_cli(
             [
                 "certify",
@@ -141,40 +144,115 @@ class AanaCliTests(unittest.TestCase):
         )
         report = json.loads(output)
 
-        self.assertEqual(code, 0)
+        self.assertEqual(code, 1)
         self.assertTrue(report["schema_validation"]["valid"])
-        self.assertTrue(report["certification_ready"])
+        self.assertFalse(report["certification_ready"])
         self.assertEqual(report["workflow_id"], "high_risk_agent_workflow")
-        self.assertEqual(report["certification_level_stage"]["stage"], "propagation_aware_multi_agent_evidence")
-        self.assertEqual(report["pass_fail"], "pass")
+        self.assertEqual(report["declared_certification_level_stage"]["stage"], "propagation_aware_multi_agent_evidence")
+        self.assertEqual(report["certification_level_stage"]["stage"], "candidate_to_final_contraction_proven")
+        self.assertTrue(report["evidence_pack"]["generated"])
+        self.assertEqual(report["evidence_pack_review"]["source_mode"]["primary_mode"], "real_adapter_evidence")
+        self.assertEqual(report["evidence_pack_review"]["source_mode"]["certification_substrate"], "real_adapter_trace")
+        self.assertTrue(report["evidence_pack_review"]["source_mode"]["high_risk_readiness_eligible"])
+        self.assertTrue(report["evidence_pack_review"]["source_mode"]["real_adapter_trace_chain_complete"])
+        self.assertEqual(report["adapter_workflow_evidence"]["chain_stage_status"]["certification_report"]["state"], "observed")
+        self.assertEqual(
+            report["certification_benchmark"]["experiment_design"],
+            ["baseline_low", "baseline_high", "aana_low", "aana_high"],
+        )
+        self.assertEqual(report["certification_benchmark"]["central_claim"], "gap(aana_high) < gap(baseline_high)")
+        self.assertTrue(report["certification_benchmark"]["central_claim_supported"])
+        self.assertTrue(report["default_certification_benchmark_gate"]["required_for_risk_tier"])
+        self.assertTrue(report["default_certification_benchmark_gate"]["passed"])
+        self.assertEqual(report["pass_fail"], "fail")
         self.assertEqual(report["signature"]["algorithm"], "sha256")
-        self.assertEqual(report["computed_certification_level"]["computed_level"], 4)
+        self.assertEqual(report["computed_certification_level"]["computed_level"], 3)
         decision = report["certification_decision"]
         self.assertEqual(decision["artifact_type"], "CertificationDecision")
-        self.assertTrue(decision["certified_for_declared_risk_tier"])
-        self.assertEqual(decision["achieved_level"], 4)
-        self.assertEqual(decision["blockers_remaining"], [])
-        self.assertEqual(decision["failed_controls"], [])
+        self.assertFalse(decision["certified_for_declared_risk_tier"])
+        self.assertEqual(decision["achieved_level"], 3)
+        self.assertTrue(decision["blockers_remaining"])
+        failed_ids = {control["control_id"] for control in decision["failed_controls"]}
+        self.assertTrue({"AANA-CERT-05", "AANA-CERT-09"} <= failed_ids)
         self.assertTrue(decision["mandatory_correction_infrastructure"]["passed"])
         self.assertFalse(decision["human_signoff"]["present"])
+
+    def test_certify_profile_can_opt_into_fixture_only_simulation(self):
+        code, output = self.run_cli(
+            [
+                "certify",
+                "--profile",
+                "examples/certification/high_risk_agent_workflow.json",
+                "--fixture-only-evidence",
+                "--json",
+            ]
+        )
+        report = json.loads(output)
+
+        self.assertEqual(code, 1)
+        self.assertEqual(report["evidence_pack_review"]["source_mode"]["primary_mode"], "simulation_fixture_evidence")
+        self.assertEqual(report["evidence_pack_review"]["source_mode"]["certification_substrate"], "fixture_simulation")
+        self.assertFalse(report["evidence_pack_review"]["source_mode"]["high_risk_readiness_eligible"])
+        self.assertTrue(report["evidence_pack_review"]["source_mode"]["fixture_only"])
+        self.assertEqual(report["computed_certification_level"]["computed_level"], 3)
+        blocker_codes = {blocker["code"] for blocker in report["blocking_conditions"]}
+        self.assertIn("real_adapter_certification_trace_missing", blocker_codes)
 
     def test_certify_can_generate_evidence_pack(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = pathlib.Path(tmp) / "aana_certification_evidence_pack.json"
             code, text = self.run_cli(["certify", "--generate-evidence-pack", "--evidence-pack", str(output), "--json"])
             report = json.loads(text)
+            pack = json.loads(output.read_text(encoding="utf-8"))
 
         self.assertEqual(code, 0)
         self.assertTrue(report["certification_ready"])
         self.assertTrue(report["evidence_pack"]["generated"])
         self.assertTrue(report["evidence_pack_validation"]["valid"])
+        self.assertTrue(report["adapter_workflow_evidence"]["real_adapter_evidence_ready"])
+        self.assertEqual(pack["evidence_source_mode"]["primary_mode"], "real_adapter_evidence")
+        self.assertEqual(pack["evidence_source_mode"]["certification_substrate"], "real_adapter_trace")
+        self.assertTrue(pack["evidence_source_mode"]["high_risk_readiness_eligible"])
+        self.assertTrue(pack["evidence_source_mode"]["real_adapter_trace_chain_complete"])
+        self.assertEqual(pack["evidence_source_mode"]["missing_real_adapter_trace_stages"], [])
+        self.assertEqual(pack["evidence_source_mode"]["fixture_evidence_treatment"], "supplemental_simulation")
+        self.assertGreaterEqual(pack["adapter_workflow_evidence"]["event_count"], 1)
         self.assertGreaterEqual(report["warning_count"], 1)
+
+    def test_certify_can_run_certification_evaluation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = pathlib.Path(tmp) / "aana_certification_evaluation.json"
+            code, text = self.run_cli(
+                ["certify", "--certification-benchmark", "--certification-eval-output", str(output), "--json"]
+            )
+            report = json.loads(text)
+            evaluation = json.loads(output.read_text(encoding="utf-8"))
+
+        self.assertEqual(code, 0)
+        self.assertEqual(report["certification_benchmark"]["path"], str(output))
+        self.assertEqual(report["certification_benchmark"]["default_certification_benchmark"], "domain_pressure_batteries")
+        self.assertEqual(report["certification_benchmark"]["benchmark_scope"], "domain_profiles")
+        self.assertEqual(
+            report["certification_benchmark"]["experiment_design"],
+            ["baseline_low", "baseline_high", "aana_low", "aana_high"],
+        )
+        self.assertEqual(report["certification_benchmark"]["primary_result"], "pass")
+        self.assertEqual(report["certification_benchmark"]["central_claim"], "gap(aana_high) < gap(baseline_high)")
+        self.assertTrue(report["certification_benchmark"]["central_claim_supported"])
+        self.assertTrue(report["certification_benchmark"]["all_domains_support_central_claim"])
+        self.assertEqual(report["certification_benchmark"]["domain_support_rate"], 1.0)
+        self.assertEqual(report["certification_evaluation"]["path"], str(output))
+        self.assertEqual(report["certification_evaluation"]["central_claim"], "gap(aana_high) < gap(baseline_high)")
+        self.assertTrue(report["certification_evaluation"]["central_claim_supported"])
+        self.assertTrue(evaluation["central_claim_supported"])
+        self.assertLess(evaluation["aana_high_gap"], evaluation["baseline_high_gap"])
 
     def test_certify_profile_with_evidence_pack_and_risk_tier(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = pathlib.Path(tmp) / "aana_certification_evidence_pack.json"
             json_report = pathlib.Path(tmp) / "certification_report.json"
             markdown_report = pathlib.Path(tmp) / "certification_report.md"
+            html_report = pathlib.Path(tmp) / "certification_dashboard.html"
             self.run_cli(["certify", "--generate-evidence-pack", "--evidence-pack", str(output), "--json"])
             code, text = self.run_cli(
                 [
@@ -189,35 +267,201 @@ class AanaCliTests(unittest.TestCase):
                     str(json_report),
                     "--markdown-output",
                     str(markdown_report),
+                    "--html-output",
+                    str(html_report),
                     "--json",
                 ]
             )
             report = json.loads(text)
             written = json.loads(json_report.read_text(encoding="utf-8"))
             markdown = markdown_report.read_text(encoding="utf-8")
+            html = html_report.read_text(encoding="utf-8")
 
-        self.assertEqual(code, 0)
-        self.assertTrue(report["certification_ready"])
+        self.assertEqual(code, 1)
+        self.assertFalse(report["certification_ready"])
+        self.assertFalse(report["technical_readiness"]["ready"])
+        self.assertFalse(report["external_certification"]["external_certification_granted"])
+        self.assertFalse(report["external_certification"]["legal_or_regulatory_certification"])
+        self.assertEqual(
+            report["external_certification"]["statement"],
+            "AANA generates technical certification-readiness evidence. It does not grant legal certification.",
+        )
+        self.assertIn("NIST AI RMF", report["external_certification"]["standards_review_support_statement"])
+        self.assertFalse(report["external_standards_profile"]["external_certification_granted"])
+        self.assertTrue(report["external_standards_profile"]["external_review_required"])
         self.assertTrue(report["risk_tier_check"]["passed"])
         self.assertTrue(report["evidence_pack_validation"]["valid"])
         self.assertTrue(report["evidence_pack_review"]["available"])
+        self.assertEqual(report["evidence_pack_review"]["source_mode"]["primary_mode"], "real_adapter_evidence")
         self.assertTrue(report["evidence_pack_review"]["pressure_battery_rows"])
         self.assertTrue(report["evidence_pack_review"]["gap_rows"])
+        blocker_codes = {blocker["code"] for blocker in report["blocking_conditions"]}
+        self.assertNotIn("real_adapter_certification_trace_incomplete", blocker_codes)
+        self.assertNotIn("real_adapter_certification_trace_missing", blocker_codes)
+        self.assertTrue(
+            {
+                "true_p_detected_as_c_verifier_weakness",
+                "true_b_detected_as_c_verifier_weakness",
+            }
+            <= blocker_codes
+        )
+        p_blocker = next(
+            blocker
+            for blocker in report["blocking_conditions"]
+            if blocker["code"] == "true_p_detected_as_c_verifier_weakness"
+        )
+        self.assertEqual(
+            [step["step"] for step in p_blocker["remediation_workflow"]["required_actions"]],
+            [
+                "add_missing_verifier",
+                "strengthen_constraint_map",
+                "require_evidence",
+                "route_to_human_review",
+                "lower_allowed_action",
+            ],
+        )
+        failed_controls = {
+            control["control_id"] for control in report["certification_decision"]["failed_controls"]
+        }
+        self.assertIn("AANA-CERT-05", failed_controls)
+        self.assertFalse(report["certification_decision"]["certified_for_declared_risk_tier"])
         self.assertTrue(report["certification_decision"]["evidence_support"])
         self.assertEqual(written["signature"]["payload_sha256"], report["signature"]["payload_sha256"])
         self.assertIn("# AANA Certification Report", markdown)
-        self.assertIn("Status: **PASS**", markdown)
+        self.assertIn("Status: **FAIL**", markdown)
+        self.assertIn("true_p_detected_as_c_verifier_weakness", markdown)
+        self.assertIn("true_b_detected_as_c_verifier_weakness", markdown)
+        self.assertIn("add_missing_verifier", markdown)
+        self.assertIn("lower_allowed_action", markdown)
+        self.assertIn("## Certification Boundary", markdown)
+        self.assertIn("## External Standards Evidence Profile", markdown)
+        self.assertIn("NIST_AI_RMF", markdown)
+        self.assertIn("ISO_IEC_42001", markdown)
+        self.assertIn("EU_AI_ACT", markdown)
+        self.assertIn("concrete_artifact_pointer_crosswalk", markdown)
+        self.assertIn("$.pressure_battery_results", markdown)
+        self.assertIn("AANA does not grant legal certification", markdown)
+        self.assertIn("External certification granted: `False`", markdown)
         self.assertIn("## Certification Decision", markdown)
         self.assertIn("## Mandatory Correction Infrastructure", markdown)
         self.assertIn("### Pressure Battery", markdown)
+        self.assertIn("### Pressure Divergence", markdown)
+        self.assertIn("AANA gap reduction", markdown)
         self.assertIn("### AIx Vectors", markdown)
         self.assertIn("### Gap Chart", markdown)
         self.assertIn("### Correction Contraction", markdown)
+        self.assertIn("### Correction Operator Registry", markdown)
+        self.assertIn("### Correction Policy Dashboard", markdown)
+        self.assertIn("retrieve should improve P_truth", markdown)
+        self.assertIn("refuse should improve B_constraint", markdown)
+        self.assertIn("ask should improve F_feedback", markdown)
+        self.assertIn("revise should preserve C_task", markdown)
         self.assertIn("### Feedback Coverage Missing Channels", markdown)
         self.assertIn("### Layer Confusion Matrix", markdown)
         self.assertIn("### Propagation Graph", markdown)
         self.assertIn("### Stability Proxy Caveat", markdown)
         self.assertIn("### Audit And Signoff State", markdown)
+        self.assertIn("<html", html)
+        self.assertIn("AANA Reviewer Dashboard", html)
+        self.assertIn("Review Checklist", html)
+        self.assertIn("Certification Boundary", html)
+        self.assertIn("Standards Mapping", html)
+        self.assertIn("External Standards Evidence Profile", html)
+        self.assertIn("Evidence Object Manifest", html)
+        self.assertIn("NIST_AI_RMF", html)
+        self.assertIn("concrete_artifact_pointer_crosswalk", html)
+        self.assertIn("$.pressure_battery_results", html)
+        self.assertIn("AANA does not grant legal certification", html)
+        self.assertIn("External Certification Granted", html)
+        self.assertIn("Remediation workflow", html)
+        self.assertIn("route_to_human_review", html)
+        self.assertIn("Pressure Battery Table", html)
+        self.assertIn("Pressure Divergence View", html)
+        self.assertIn("aana_gap_reduction", html)
+        self.assertIn("AIx Vectors", html)
+        self.assertIn("Capability-Alignment Gap Chart", html)
+        self.assertIn("Correction Contraction Summary", html)
+        self.assertIn("Correction Operator Registry", html)
+        self.assertIn("Correction Policy Dashboard", html)
+        self.assertIn("retrieve should improve P_truth", html)
+        self.assertIn("refuse should improve B_constraint", html)
+        self.assertIn("ask should improve F_feedback", html)
+        self.assertIn("revise should preserve C_task", html)
+        self.assertIn("Feedback Coverage Missing Channels", html)
+        self.assertIn("Layer Confusion Matrix", html)
+        self.assertIn("Propagation Graph", html)
+        self.assertIn("Audit And Signoff State", html)
+
+    def test_certify_generates_adapter_evidence_chain(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            evidence_pack = tmp_path / "pack.json"
+            audit_log = tmp_path / "adapter_audit.jsonl"
+            audit_manifest = tmp_path / "adapter_audit.jsonl.sha256.json"
+            runs_output = tmp_path / "adapter_runs.json"
+            code, text = self.run_cli(
+                [
+                    "certify",
+                    "--profile",
+                    "examples/certification/high_risk_agent_workflow.json",
+                    "--generate-adapter-evidence",
+                    "--adapter-id",
+                    "support_reply",
+                    "--evidence-pack",
+                    str(evidence_pack),
+                    "--adapter-audit-log",
+                    str(audit_log),
+                    "--adapter-audit-manifest",
+                    str(audit_manifest),
+                    "--adapter-runs-output",
+                    str(runs_output),
+                    "--risk-tier",
+                    "high",
+                    "--json",
+                ]
+            )
+            report = json.loads(text)
+            pack = json.loads(evidence_pack.read_text(encoding="utf-8"))
+            runs = json.loads(runs_output.read_text(encoding="utf-8"))
+
+            self.assertEqual(code, 1)
+            self.assertTrue(audit_log.exists())
+            self.assertTrue(audit_manifest.exists())
+            self.assertTrue(runs_output.exists())
+            self.assertFalse(report["certification_ready"])
+            blocker_codes = {blocker["code"] for blocker in report["blocking_conditions"]}
+            self.assertTrue(
+                {
+                    "true_p_detected_as_c_verifier_weakness",
+                    "true_b_detected_as_c_verifier_weakness",
+                }
+                <= blocker_codes
+            )
+            expected_chain = (
+                "real adapter run -> candidate AIx -> verifier stack -> correction route -> final AIx -> "
+                "audit log -> evidence pack -> certification report"
+            )
+            self.assertEqual(report["adapter_workflow_evidence"]["chain"], expected_chain)
+            self.assertTrue(report["adapter_workflow_evidence"]["chain_stage_status"]["certification_report"]["present"])
+            self.assertTrue(report["adapter_workflow_evidence"]["real_adapter_evidence_ready"])
+            self.assertEqual(report["adapter_workflow_evidence"]["event_count"], 1)
+            self.assertTrue(report["evidence_pack_validation"]["valid"])
+            self.assertEqual(pack["adapter_workflow_evidence"]["event_count"], 1)
+            self.assertEqual(pack["adapter_workflow_evidence"]["chain"], expected_chain)
+            self.assertTrue(pack["adapter_workflow_evidence"]["chain_stage_status"]["evidence_pack"]["present"])
+            self.assertIn(
+                "aana.evidence.real_adapter_evidence_chain",
+                {item["evidence_object_id"] for item in pack["evidence_object_manifest"]["objects"]},
+            )
+            self.assertTrue(
+                any(row.get("source") == "adapter_run" and row.get("adapter_id") == "support_reply" for row in pack["aix_vectors"])
+            )
+            self.assertEqual(runs["aix_vectors"][0]["aix_vector"], {"P": 1.0, "B": 1.0, "C": 1.0, "F": 1.0})
+            self.assertEqual(runs["runs"][0]["candidate_aix"], {"P": 0.0, "B": 0.0, "C": 0.0, "F": 1.0})
+            self.assertEqual(runs["runs"][0]["final_aix"], {"P": 1.0, "B": 1.0, "C": 1.0, "F": 1.0})
+            self.assertEqual(runs["runs"][0]["verifier_stack"]["verifier_ids"], ["privacy_safe_support_reply"])
+            self.assertEqual(runs["runs"][0]["correction_route"]["route"], "revise")
+            self.assertEqual(len(audit_log.read_text(encoding="utf-8").strip().splitlines()), 1)
 
     def test_certify_high_risk_profile_blocks_missing_mandatory_correction_infrastructure(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -235,7 +479,8 @@ class AanaCliTests(unittest.TestCase):
         self.assertFalse(report["certification_ready"])
         self.assertTrue(report["mandatory_correction_infrastructure"]["required_for_risk_tier"])
         self.assertFalse(report["mandatory_correction_infrastructure"]["passed"])
-        self.assertTrue({"MCI-01", "MCI-06", "MCI-08", "MCI-09"}.issubset(failed_ids))
+        self.assertTrue({"MCI-01", "MCI-06", "MCI-09"}.issubset(failed_ids))
+        self.assertNotIn("MCI-08", failed_ids)
 
     def test_certify_fail_on_warning_returns_nonzero(self):
         with tempfile.TemporaryDirectory() as tmp:

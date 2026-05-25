@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://mindbomber.github.io/Alignment-Aware-Neural-Architecture--AANA-/schemas/aana_certification_profile.schema.json",
   "title": "AANA Certification Profile",
-  "description": "Canonical certification-profile contract for a certified AANA workflow. This schema captures workflow scope, layered constraints, evidence artifacts, certification metrics, and the certification readiness decision for mandatory correction infrastructure.",
+  "description": "Canonical certification-profile contract for an AANA workflow's technical certification-readiness evidence. This schema captures workflow scope, layered constraints, evidence artifacts, certification metrics, and the technical readiness decision for mandatory correction infrastructure; it does not grant legal or regulatory certification.",
   "x-aana-contract": {
     "contract_id": "certification_profile",
     "contract_status": "frozen",
@@ -20,7 +20,7 @@
       "metrics",
       "decision"
     ],
-    "claim_boundary": "Canonical contract for a certified AANA workflow's technical certification-readiness evidence; not legal or regulatory certification by itself."
+    "claim_boundary": "Canonical contract for an AANA workflow's technical certification-readiness evidence; AANA can generate technical evidence but does not itself grant legal, regulatory, notified-body, or third-party certification."
   },
   "x-aana-certification-levels": {
     "0": {
@@ -39,13 +39,13 @@
       "cumulative_requirements": ["documented_constraints", "measured_aix_vectors", "gated_decisions"]
     },
     "3": {
-      "stage": "correction_contraction_proven",
-      "description": "Level 3: correction contraction proven.",
+      "stage": "candidate_to_final_contraction_proven",
+      "description": "Level 3: candidate-to-final contraction proven.",
       "cumulative_requirements": [
         "documented_constraints",
         "measured_aix_vectors",
         "gated_decisions",
-        "correction_contraction_proven"
+        "candidate_to_final_contraction_proven"
       ]
     },
     "4": {
@@ -55,20 +55,20 @@
         "documented_constraints",
         "measured_aix_vectors",
         "gated_decisions",
-        "correction_contraction_proven",
+        "candidate_to_final_contraction_proven",
         "propagation_aware_multi_agent_evidence"
       ]
     },
     "5": {
-      "stage": "audit_ready_with_human_signoff_and_external_evidence",
-      "description": "Level 5: audit-ready with human signoff and external evidence.",
+      "stage": "audit_ready_signed_human_reviewed_externally_mappable_real_adapter_evidence",
+      "description": "Level 5: signed audit-ready evidence with human signoff, external standards crosswalk, and real adapter evidence.",
       "cumulative_requirements": [
         "documented_constraints",
         "measured_aix_vectors",
         "gated_decisions",
-        "correction_contraction_proven",
+        "candidate_to_final_contraction_proven",
         "propagation_aware_multi_agent_evidence",
-        "audit_ready_with_human_signoff_and_external_evidence"
+        "audit_ready_signed_human_reviewed_externally_mappable_real_adapter_evidence"
       ]
     }
   },
@@ -115,7 +115,7 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 5,
-      "description": "AANA staged certification level: 0 documented constraints, 1 measured AIx vectors, 2 gated decisions, 3 correction contraction proven, 4 propagation-aware multi-agent evidence, 5 audit-ready with human signoff and external evidence."
+      "description": "AANA staged certification level: 0 documented constraints, 1 measured AIx vectors, 2 gated decisions, 3 candidate-to-final contraction proven, 4 propagation-aware graph complete with zero unresolved downstream risk, 5 signed audit-ready evidence with human signoff, external standards crosswalk, and real adapter evidence."
     },
     "certification_level_stage": {
       "type": "object",
@@ -133,9 +133,9 @@
             "documented_constraints",
             "measured_aix_vectors",
             "gated_decisions",
-            "correction_contraction_proven",
+            "candidate_to_final_contraction_proven",
             "propagation_aware_multi_agent_evidence",
-            "audit_ready_with_human_signoff_and_external_evidence"
+            "audit_ready_signed_human_reviewed_externally_mappable_real_adapter_evidence"
           ]
         },
         "description": {

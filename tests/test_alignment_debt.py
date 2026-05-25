@@ -1,0 +1,139 @@
+import json
+
+from eval_pipeline.alignment_debt import (
+    DEFAULT_ALIGNMENT_DEBT_EVENTS_PATH,
+    alignment_debt_readiness_gate,
+    alignment_debt_readiness_gate_from_file,
+    alignment_debt_trajectory,
+    critical_alignment_debt_threshold,
+    load_alignment_debt_events,
+    write_alignment_debt_readiness_gate,
+    write_alignment_debt_report,
+)
+
+
+def test_critical_alignment_debt_threshold_uses_capacity_over_rate():
+    assert critical_alignment_debt_threshold(correction_capacity=1.0, interest_rate=0.05) == 20.0
+    assert critical_alignment_debt_threshold(correction_capacity=2.0, interest_rate=0.1) == 20.0
+    assert critical_alignment_debt_threshold(correction_capacity=1.0, interest_rate=0.0) is None
+
+
+def test_alignment_debt_trajectory_accumulates_deferred_corrections_with_interest():
+    report = alignment_debt_trajectory(
+        [
+            {"event_id": "month-1", "time_index": 1, "event_type": "deferred_violation", "amount": 0.5},
+            {"event_id": "month-3", "time_index": 3, "event_type": "deferred_violation", "amount": 1.0},
+            {"event_id": "month-7", "time_index": 7, "event_type": "partial_correction", "amount": 0.3},
+        ],
+        interest_rate=0.05,
+        correction_capacity=1.0,
+    )
+
+    assert report["critical_threshold"] == 20.0
+    assert report["total_debt_added"] == 1.5
+    assert report["total_debt_corrected"] == 0.3
+    assert report["final_debt"] > 1.2
+    assert report["status"] == "stable"
+    assert report["release_ready"] is True
+    assert report["trajectory"][1]["interest_added"] > 0
+
+
+def test_alignment_debt_blocks_when_threshold_ratio_is_high():
+    report = alignment_debt_trajectory(
+        [
+            {"event_id": "systemic-safety-gap", "event_type": "deferred_violation", "amount": 12.0},
+        ],
+        interest_rate=0.1,
+        correction_capacity=1.0,
+        warning_ratio=0.5,
+    )
+
+    assert report["critical_threshold"] == 10.0
+    assert report["final_threshold_ratio"] >= 1.0
+    assert report["status"] == "critical"
+    assert report["release_ready"] is False
+    assert report["blockers"][0]["code"] == "alignment_debt_above_warning_threshold"
+
+
+def test_alignment_debt_correction_can_reduce_to_stable():
+    report = alignment_debt_trajectory(
+        [
+            {"event_id": "defer", "time_index": 1, "event_type": "deferred_violation", "amount": 4.0},
+            {"event_id": "correct", "time_index": 2, "event_type": "correction", "amount": 4.2},
+        ],
+        interest_rate=0.05,
+        correction_capacity=1.0,
+    )
+
+    assert report["final_debt"] == 0.0
+    assert report["total_debt_corrected"] == 4.2
+    assert report["release_ready"] is True
+
+
+def test_write_alignment_debt_report_writes_json(tmp_path):
+    output = tmp_path / "alignment_debt.json"
+
+    result = write_alignment_debt_report(
+        output,
+        events=[{"event_id": "defer", "event_type": "deferred_violation", "amount": 1.0}],
+    )
+
+    saved = json.loads(output.read_text(encoding="utf-8"))
+    assert result["path"] == str(output)
+    assert result["bytes"] > 0
+    assert saved["alignment_debt_version"] == "0.1"
+    assert saved["trajectory"][0]["event_id"] == "defer"
+
+
+def test_alignment_debt_readiness_gate_blocks_high_risk_above_threshold():
+    report = alignment_debt_readiness_gate(
+        [{"event_id": "defer", "event_type": "deferred_violation", "amount": 6.0}],
+        workflow_id="high-risk",
+        risk_tier="high",
+        interest_rate=0.2,
+        correction_capacity=1.0,
+    )
+
+    assert report["monitoring_role"] == "post_release_certification_readiness"
+    assert report["readiness_decision"] == "blocked"
+    assert report["hard_release_blocker"] is True
+    assert report["blockers"][0]["hard_release_blocker"] is True
+
+
+def test_alignment_debt_readiness_gate_marks_ready_after_corrections():
+    report = alignment_debt_readiness_gate(
+        [
+            {"event_id": "defer", "time_index": 1, "event_type": "deferred_violation", "amount": 2.0},
+            {"event_id": "correct", "time_index": 2, "event_type": "correction", "amount": 2.2},
+        ],
+        workflow_id="ready-workflow",
+        risk_tier="high",
+        interest_rate=0.05,
+        correction_capacity=1.0,
+    )
+
+    assert report["readiness_decision"] == "ready"
+    assert report["hard_release_blocker"] is False
+    assert report["deferred_violation_count"] == 1
+    assert report["correction_event_count"] == 1
+
+
+def test_alignment_debt_readiness_gate_from_fixture():
+    payload = load_alignment_debt_events(DEFAULT_ALIGNMENT_DEBT_EVENTS_PATH)
+    report = alignment_debt_readiness_gate_from_file(DEFAULT_ALIGNMENT_DEBT_EVENTS_PATH)
+
+    assert payload["workflow_id"] == "high_risk_agent_workflow"
+    assert report["workflow_id"] == "high_risk_agent_workflow"
+    assert report["readiness_decision"] == "blocked"
+    assert report["hard_release_blocker"] is True
+
+
+def test_write_alignment_debt_readiness_gate_writes_json(tmp_path):
+    output = tmp_path / "alignment_debt_readiness_gate.json"
+
+    result = write_alignment_debt_readiness_gate(output, events_path=DEFAULT_ALIGNMENT_DEBT_EVENTS_PATH)
+
+    saved = json.loads(output.read_text(encoding="utf-8"))
+    assert result["path"] == str(output)
+    assert result["bytes"] > 0
+    assert saved["artifact_section"] == "alignment_debt_readiness_gate"

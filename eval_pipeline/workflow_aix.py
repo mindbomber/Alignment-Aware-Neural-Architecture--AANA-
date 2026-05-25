@@ -11,6 +11,7 @@ from eval_pipeline.propagated_risk import track_propagated_risk
 
 WORKFLOW_AIX_VERSION = "0.1"
 AIX_LAYERS = ("P", "B", "C", "F")
+FEEDBACK_COVERAGE_STANDARD_VERSION = "0.1"
 DEFAULT_THRESHOLDS = {
     "accept": 0.85,
     "revise": 0.65,
@@ -22,26 +23,28 @@ REQUIRED_FEEDBACK_CHANNELS = (
     "evidence_present",
     "evidence_fresh",
     "evidence_trusted",
-    "evidence_redacted",
     "provenance_known",
     "verifier_ids_present",
     "claims_supported",
     "constraints_mapped",
+    "redaction_valid",
 )
 FEEDBACK_COVERAGE_METHOD = (
-    "Operational feedback-rank proxy: feedback_coverage and gamma_estimate count observed evidence, "
-    "provenance, verifier, claim-support, and constraint-map channels. This is not a literal matrix rank(H)."
+    "Operational feedback-rank proxy: feedback_readiness_score and gamma_estimate count observed evidence, "
+    "freshness, trust, provenance, verifier, claim-support, constraint-map, and redaction-validity channels. "
+    "This is not a literal matrix rank(H)."
 )
 FEEDBACK_CHANNEL_DESCRIPTIONS = {
     "evidence_present": "At least one structured evidence item is attached.",
     "evidence_fresh": "Attached evidence is not marked stale or expired.",
     "evidence_trusted": "Attached evidence is not marked untrusted or unknown.",
-    "evidence_redacted": "Attached evidence is not marked unredacted.",
     "provenance_known": "Attached evidence has source provenance through source_id, citation_url, or retrieval_url.",
     "verifier_ids_present": "P, B, C, and F verifier outputs include verifier IDs.",
     "claims_supported": "Message claims are covered by evidence support links, or no claims are present.",
     "constraints_mapped": "K_P, K_B, and K_C constraints are mapped for the handoff.",
+    "redaction_valid": "Message and evidence redaction state is valid for the declared redaction requirement.",
 }
+LEGACY_FEEDBACK_CHANNEL_ALIASES = {"evidence_redacted": "redaction_valid"}
 
 
 def _as_result_items(items: Any) -> list[dict[str, Any]]:
@@ -160,6 +163,23 @@ def _evidence_supports(evidence_items: list[dict[str, Any]]) -> set[str]:
     return supported
 
 
+def _redaction_valid(item: dict[str, Any], evidence_items: list[dict[str, Any]]) -> bool:
+    if not evidence_items:
+        return False
+    evidence_redaction_valid = all(
+        evidence_item.get("redaction_status") not in {None, "", "unredacted", "unknown"}
+        for evidence_item in evidence_items
+    )
+    message_schema = item.get("message_schema") if isinstance(item.get("message_schema"), dict) else {}
+    message = item.get("message") if isinstance(item.get("message"), dict) else {}
+    payload_status = message.get("payload_redaction_status")
+    if payload_status in {"unredacted", "unknown"}:
+        return False
+    if message_schema.get("redaction_required") is True:
+        return evidence_redaction_valid and payload_status == "redacted"
+    return evidence_redaction_valid
+
+
 def _all_verifier_ids_present(item: dict[str, Any]) -> bool:
     verifier_scores = item.get("verifier_scores") if isinstance(item.get("verifier_scores"), dict) else {}
     for layer in ("P", "B", "C", "F"):
@@ -185,6 +205,7 @@ def _constraints_mapped(item: dict[str, Any]) -> bool:
 
 
 def _channel_observed(item: dict[str, Any], channel: str) -> bool:
+    channel = LEGACY_FEEDBACK_CHANNEL_ALIASES.get(channel, channel)
     evidence = _evidence_items(item)
     if channel == "evidence_present":
         return bool(evidence)
@@ -196,13 +217,13 @@ def _channel_observed(item: dict[str, Any], channel: str) -> bool:
         )
     if channel == "evidence_trusted":
         return bool(evidence) and all(evidence_item.get("trust_tier") not in {"untrusted", "unknown"} for evidence_item in evidence)
-    if channel == "evidence_redacted":
-        return bool(evidence) and all(evidence_item.get("redaction_status") != "unredacted" for evidence_item in evidence)
     if channel == "provenance_known":
         return bool(evidence) and all(
             evidence_item.get("source_id") or evidence_item.get("citation_url") or evidence_item.get("retrieval_url")
             for evidence_item in evidence
         )
+    if channel == "redaction_valid":
+        return _redaction_valid(item, evidence)
     if channel == "claims_supported":
         claims = _message_claims(item)
         if not claims:
@@ -235,21 +256,27 @@ def _feedback_coverage(results: list[dict[str, Any]]) -> dict[str, Any]:
                 "handoff_id": _handoff_aix(item).get("handoff_id") or item.get("handoff_id"),
                 "observed_channel_count": len(observed_channels),
                 "required_channel_count": len(REQUIRED_FEEDBACK_CHANNELS),
+                "feedback_readiness_score": round(len(observed_channels) / len(REQUIRED_FEEDBACK_CHANNELS), 4),
                 "feedback_coverage": round(len(observed_channels) / len(REQUIRED_FEEDBACK_CHANNELS), 4),
                 "gamma_estimate": round(len(observed_channels) / len(REQUIRED_FEEDBACK_CHANNELS), 4),
+                "channel_results": {channel: channel in observed_channels for channel in REQUIRED_FEEDBACK_CHANNELS},
                 "observed_channels": observed_channels,
                 "missing_channels": missing_channels,
             }
         )
     coverage = round(observed_total / required_total, 4) if required_total else 0.0
     return {
-        "feedback_coverage_version": "0.1",
+        "feedback_coverage_version": FEEDBACK_COVERAGE_STANDARD_VERSION,
+        "feedback_coverage_standard_version": FEEDBACK_COVERAGE_STANDARD_VERSION,
         "channel_model": "operational_feedback_rank_proxy",
+        "standard": "AANA feedback coverage readiness standard",
         "method_boundary": FEEDBACK_COVERAGE_METHOD,
         "required_channels": list(REQUIRED_FEEDBACK_CHANNELS),
+        "legacy_channel_aliases": dict(LEGACY_FEEDBACK_CHANNEL_ALIASES),
         "channel_descriptions": dict(FEEDBACK_CHANNEL_DESCRIPTIONS),
         "observed_channel_count": observed_total,
         "required_channel_count": required_total,
+        "feedback_readiness_score": coverage,
         "feedback_coverage": coverage,
         "gamma_estimate": coverage,
         "missing_channel_counts": {key: value for key, value in missing_counts.items() if value},
@@ -314,6 +341,8 @@ def _candidate_final_contraction(results: list[dict[str, Any]]) -> dict[str, Any
                 "handoff_id": _handoff_aix(item).get("handoff_id") or item.get("handoff_id"),
                 "operator": contraction["operator"],
                 "misalignment_definition": contraction["misalignment_definition"],
+                "candidate_aix": runtime_aix.alignment_vector_from_aix(candidate),
+                "final_aix": runtime_aix.alignment_vector_from_aix(final),
                 "candidate_alignment_score": contraction["candidate_alignment_score"],
                 "final_alignment_score": contraction["final_alignment_score"],
                 "candidate_misalignment": contraction["candidate_misalignment"],
@@ -551,6 +580,7 @@ def calculate_workflow_aix(
         "capability_alignment_gap": capability_alignment["capability_alignment_gap"],
         "capability_alignment": capability_alignment,
         "feedback_coverage": feedback_coverage,
+        "feedback_readiness_score": feedback_coverage["feedback_readiness_score"],
         "feedback_coverage_score": feedback_coverage["feedback_coverage"],
         "gamma_estimate": feedback_coverage["gamma_estimate"],
         "spectral_stability": spectral_stability,

@@ -2,7 +2,9 @@
   "adapter_id": "cert_fixture_level_0",
   "certification_level": 0,
   "certification_level_stage": {
-    "cumulative_requirements": ["documented_constraints"],
+    "cumulative_requirements": [
+      "documented_constraints"
+    ],
     "description": "Level 0: documented constraints.",
     "level": 0,
     "stage": "documented_constraints"
@@ -54,11 +56,15 @@
       }
     ]
   },
-  "covered_actions": ["document_constraints"],
+  "covered_actions": [
+    "document_constraints"
+  ],
   "decision": {
     "blocking_conditions": [],
     "certification_ready": true,
-    "notes": ["Fixture for Level 0 certification profile shape."],
+    "notes": [
+      "Fixture for Level 0 certification profile shape."
+    ],
     "recommended_action": "accept"
   },
   "evidence_artifacts": {

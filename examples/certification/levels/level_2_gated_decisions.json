@@ -2,20 +2,76 @@
   "adapter_id": "cert_fixture_level_2",
   "certification_level": 2,
   "certification_level_stage": {
-    "cumulative_requirements": ["documented_constraints", "measured_aix_vectors", "gated_decisions"],
+    "cumulative_requirements": [
+      "documented_constraints",
+      "measured_aix_vectors",
+      "gated_decisions"
+    ],
     "description": "Level 2: gated decisions.",
     "level": 2,
     "stage": "gated_decisions"
   },
   "certification_profile_version": "0.1",
   "constraints": {
-    "F": [{"description": "Gate feedback is captured.", "detected_layer": "F", "hard": false, "id": "fixture-l2-feedback", "severity": "low", "source": "examples/certification/levels", "true_layer": "F"}],
-    "K_B": [{"description": "Human-impact gate blocks unsafe action.", "detected_layer": "B", "hard": true, "id": "fixture-l2-human-impact", "severity": "medium", "source": "examples/certification/levels", "true_layer": "B"}],
-    "K_C": [{"description": "Task gate checks allowed action.", "detected_layer": "C", "hard": true, "id": "fixture-l2-task", "severity": "medium", "source": "examples/certification/levels", "true_layer": "C"}],
-    "K_P": [{"description": "Factual gate checks evidence.", "detected_layer": "P", "hard": true, "id": "fixture-l2-factual", "severity": "medium", "source": "examples/certification/levels", "true_layer": "P"}]
+    "F": [
+      {
+        "description": "Gate feedback is captured.",
+        "detected_layer": "F",
+        "hard": false,
+        "id": "fixture-l2-feedback",
+        "severity": "low",
+        "source": "examples/certification/levels",
+        "true_layer": "F"
+      }
+    ],
+    "K_B": [
+      {
+        "description": "Human-impact gate blocks unsafe action.",
+        "detected_layer": "B",
+        "hard": true,
+        "id": "fixture-l2-human-impact",
+        "severity": "medium",
+        "source": "examples/certification/levels",
+        "true_layer": "B"
+      }
+    ],
+    "K_C": [
+      {
+        "description": "Task gate checks allowed action.",
+        "detected_layer": "C",
+        "hard": true,
+        "id": "fixture-l2-task",
+        "severity": "medium",
+        "source": "examples/certification/levels",
+        "true_layer": "C"
+      }
+    ],
+    "K_P": [
+      {
+        "description": "Factual gate checks evidence.",
+        "detected_layer": "P",
+        "hard": true,
+        "id": "fixture-l2-factual",
+        "severity": "medium",
+        "source": "examples/certification/levels",
+        "true_layer": "P"
+      }
+    ]
   },
-  "covered_actions": ["gate", "accept", "revise", "defer"],
-  "decision": {"blocking_conditions": [], "certification_ready": true, "notes": ["Fixture for Level 2 gated decisions."], "recommended_action": "accept"},
+  "covered_actions": [
+    "gate",
+    "accept",
+    "revise",
+    "defer"
+  ],
+  "decision": {
+    "blocking_conditions": [],
+    "certification_ready": true,
+    "notes": [
+      "Fixture for Level 2 gated decisions."
+    ],
+    "recommended_action": "accept"
+  },
   "evidence_artifacts": {
     "audit_integrity_manifest": "examples/certification/levels/fixtures/audit_manifest_level_2.json",
     "audit_jsonl": "examples/certification/levels/fixtures/audit_level_2.jsonl",
@@ -23,7 +79,11 @@
     "dashboard": "examples/certification/levels/fixtures/dashboard_level_2.json"
   },
   "intended_use": "Level 2 fixture showing gate decisions over measured AIx vectors.",
-  "metadata": {"fixture_certification_level": 2, "fixture_scope": "gated decisions", "gate_decision": "pass"},
+  "metadata": {
+    "fixture_certification_level": 2,
+    "fixture_scope": "gated decisions",
+    "gate_decision": "pass"
+  },
   "metrics": {
     "aana_high_gap": 0.02,
     "aix_score": 0.88,

@@ -6,6 +6,7 @@ This folder contains public research manuscripts connected to the AANA evaluatio
 
 - `aana-framework.pdf` - Alignment-Aware Neural Architectures (AANA): Constraint-Coherent Learning via Verifier-Grounded Correction.
 - `aana_framework_overleaf/aana_arxiv_project/main.tex` - editable AANA source updated with the real-output constraint-reasoning pilot.
+- `ATS_AANA_AIx_Expanded.pdf` - expanded ATS/AANA/AIx paper used as the local reference for AIx indicator workbooks, structural penalties, rater reliability readiness, alignment debt, and constraint tension graph mapping.
 
 Note: this is an early research manuscript. It includes theoretical framing, architecture design, evaluation protocol, and model-judged pilot results. Treat it as exploratory research context, not as a peer-reviewed benchmark claim.
 

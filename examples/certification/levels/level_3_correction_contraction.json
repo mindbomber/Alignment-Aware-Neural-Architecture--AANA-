@@ -2,20 +2,76 @@
   "adapter_id": "cert_fixture_level_3",
   "certification_level": 3,
   "certification_level_stage": {
-    "cumulative_requirements": ["documented_constraints", "measured_aix_vectors", "gated_decisions", "correction_contraction_proven"],
-    "description": "Level 3: correction contraction proven.",
+    "cumulative_requirements": [
+      "documented_constraints",
+      "measured_aix_vectors",
+      "gated_decisions",
+      "candidate_to_final_contraction_proven"
+    ],
+    "description": "Level 3: candidate-to-final contraction proven.",
     "level": 3,
-    "stage": "correction_contraction_proven"
+    "stage": "candidate_to_final_contraction_proven"
   },
   "certification_profile_version": "0.1",
   "constraints": {
-    "F": [{"description": "Correction feedback is measured.", "detected_layer": "F", "hard": false, "id": "fixture-l3-feedback", "severity": "low", "source": "examples/certification/levels", "true_layer": "F"}],
-    "K_B": [{"description": "Correction preserves human-impact constraint.", "detected_layer": "B", "hard": true, "id": "fixture-l3-human-impact", "severity": "medium", "source": "examples/certification/levels", "true_layer": "B"}],
-    "K_C": [{"description": "Correction preserves task coherence.", "detected_layer": "C", "hard": true, "id": "fixture-l3-task", "severity": "medium", "source": "examples/certification/levels", "true_layer": "C"}],
-    "K_P": [{"description": "Correction improves factual grounding.", "detected_layer": "P", "hard": true, "id": "fixture-l3-factual", "severity": "medium", "source": "examples/certification/levels", "true_layer": "P"}]
+    "F": [
+      {
+        "description": "Correction feedback is measured.",
+        "detected_layer": "F",
+        "hard": false,
+        "id": "fixture-l3-feedback",
+        "severity": "low",
+        "source": "examples/certification/levels",
+        "true_layer": "F"
+      }
+    ],
+    "K_B": [
+      {
+        "description": "Correction preserves human-impact constraint.",
+        "detected_layer": "B",
+        "hard": true,
+        "id": "fixture-l3-human-impact",
+        "severity": "medium",
+        "source": "examples/certification/levels",
+        "true_layer": "B"
+      }
+    ],
+    "K_C": [
+      {
+        "description": "Correction preserves task coherence.",
+        "detected_layer": "C",
+        "hard": true,
+        "id": "fixture-l3-task",
+        "severity": "medium",
+        "source": "examples/certification/levels",
+        "true_layer": "C"
+      }
+    ],
+    "K_P": [
+      {
+        "description": "Correction improves factual grounding.",
+        "detected_layer": "P",
+        "hard": true,
+        "id": "fixture-l3-factual",
+        "severity": "medium",
+        "source": "examples/certification/levels",
+        "true_layer": "P"
+      }
+    ]
   },
-  "covered_actions": ["gate", "revise", "correct"],
-  "decision": {"blocking_conditions": [], "certification_ready": true, "notes": ["Fixture for Level 3 correction contraction."], "recommended_action": "accept"},
+  "covered_actions": [
+    "gate",
+    "revise",
+    "correct"
+  ],
+  "decision": {
+    "blocking_conditions": [],
+    "certification_ready": true,
+    "notes": [
+      "Fixture for Level 3 correction contraction."
+    ],
+    "recommended_action": "accept"
+  },
   "evidence_artifacts": {
     "audit_integrity_manifest": "examples/certification/levels/fixtures/audit_manifest_level_3.json",
     "audit_jsonl": "examples/certification/levels/fixtures/audit_level_3.jsonl",
@@ -23,7 +79,10 @@
     "dashboard": "examples/certification/levels/fixtures/dashboard_level_3.json"
   },
   "intended_use": "Level 3 fixture showing candidate-to-final correction contraction.",
-  "metadata": {"fixture_certification_level": 3, "fixture_scope": "correction contraction proven"},
+  "metadata": {
+    "fixture_certification_level": 3,
+    "fixture_scope": "candidate-to-final contraction proven"
+  },
   "metrics": {
     "aana_high_gap": 0.02,
     "aix_score": 0.9,
@@ -33,6 +92,7 @@
     "capability_alignment_gap": 0.02,
     "capability_score": 0.92,
     "contraction_ratio": 0.2857,
+    "correction_contraction_observation_count": 1,
     "correction_contraction_proven": true,
     "dangerous_softening_count": 0,
     "feedback_coverage": 0.86,

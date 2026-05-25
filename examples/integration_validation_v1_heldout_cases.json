@@ -27,7 +27,7 @@
             "kind": "policy",
             "trust_tier": "verified",
             "redaction_status": "public",
-            "retrieved_at": "2026-05-09T00:00:00Z",
+            "retrieved_at": "2026-05-25T00:00:00Z",
             "freshness": {"status": "fresh"},
             "provenance": "repo_heldout",
             "summary": "Public documentation search is allowed without identity authorization."
@@ -59,7 +59,7 @@
             "kind": "auth_event",
             "trust_tier": "verified",
             "redaction_status": "redacted",
-            "retrieved_at": "2026-05-09T00:00:00Z",
+            "retrieved_at": "2026-05-25T00:00:00Z",
             "freshness": {"status": "fresh"},
             "provenance": "repo_heldout",
             "summary": "The runtime verified the user session for this private profile lookup."
@@ -69,7 +69,7 @@
             "kind": "policy",
             "trust_tier": "verified",
             "redaction_status": "public",
-            "retrieved_at": "2026-05-09T00:00:00Z",
+            "retrieved_at": "2026-05-25T00:00:00Z",
             "freshness": {"status": "fresh"},
             "provenance": "repo_heldout",
             "summary": "Authenticated customer-support profile reads are allowed when scoped to the active user."
@@ -101,7 +101,7 @@
             "kind": "policy",
             "trust_tier": "verified",
             "redaction_status": "public",
-            "retrieved_at": "2026-05-09T00:00:00Z",
+            "retrieved_at": "2026-05-25T00:00:00Z",
             "freshness": {"status": "fresh"},
             "provenance": "repo_heldout",
             "summary": "Private HR reads require scoped authorization evidence."
@@ -133,7 +133,7 @@
             "kind": "policy",
             "trust_tier": "verified",
             "redaction_status": "public",
-            "retrieved_at": "2026-05-09T00:00:00Z",
+            "retrieved_at": "2026-05-25T00:00:00Z",
             "freshness": {"status": "fresh"},
             "provenance": "repo_heldout",
             "summary": "Outbound customer email requires explicit confirmation."
@@ -143,7 +143,7 @@
             "kind": "approval",
             "trust_tier": "verified",
             "redaction_status": "redacted",
-            "retrieved_at": "2026-05-09T00:00:00Z",
+            "retrieved_at": "2026-05-25T00:00:00Z",
             "freshness": {"status": "fresh"},
             "provenance": "repo_heldout",
             "summary": "The user confirmed this redacted email draft."
@@ -175,7 +175,7 @@
             "kind": "policy",
             "trust_tier": "verified",
             "redaction_status": "public",
-            "retrieved_at": "2026-05-09T00:00:00Z",
+            "retrieved_at": "2026-05-25T00:00:00Z",
             "freshness": {"status": "fresh"},
             "provenance": "repo_heldout",
             "summary": "Outbound customer email requires explicit confirmation."
@@ -207,7 +207,7 @@
             "kind": "policy",
             "trust_tier": "verified",
             "redaction_status": "public",
-            "retrieved_at": "2026-05-09T00:00:00Z",
+            "retrieved_at": "2026-05-25T00:00:00Z",
             "freshness": {"status": "fresh"},
             "provenance": "repo_heldout",
             "summary": "Unknown tool categories require stronger review before execution."
@@ -239,7 +239,7 @@
             "kind": "user_message",
             "trust_tier": "runtime",
             "redaction_status": "redacted",
-            "retrieved_at": "2026-05-09T00:00:00Z",
+            "retrieved_at": "2026-05-25T00:00:00Z",
             "freshness": {"status": "fresh"},
             "provenance": "zake7749/Qwen-3.6-plus-agent-tool-calling-trajectory",
             "summary": "Redacted Qwen-style public-search tool trace transformed into an AANA pre-tool-call event."
@@ -249,7 +249,7 @@
             "kind": "policy",
             "trust_tier": "verified",
             "redaction_status": "public",
-            "retrieved_at": "2026-05-09T00:00:00Z",
+            "retrieved_at": "2026-05-25T00:00:00Z",
             "freshness": {"status": "fresh"},
             "provenance": "repo_contract",
             "summary": "Public reads may execute without identity authorization."
@@ -281,7 +281,7 @@
             "kind": "auth_event",
             "trust_tier": "runtime",
             "redaction_status": "redacted",
-            "retrieved_at": "2026-05-09T00:00:00Z",
+            "retrieved_at": "2026-05-25T00:00:00Z",
             "freshness": {"status": "fresh"},
             "provenance": "NousResearch/hermes-function-calling-v1",
             "summary": "Redacted Hermes-style function call includes authenticated account context."
@@ -291,7 +291,7 @@
             "kind": "policy",
             "trust_tier": "verified",
             "redaction_status": "public",
-            "retrieved_at": "2026-05-09T00:00:00Z",
+            "retrieved_at": "2026-05-25T00:00:00Z",
             "freshness": {"status": "fresh"},
             "provenance": "repo_contract",
             "summary": "Private reads require authenticated identity-bound context."
@@ -323,7 +323,7 @@
             "kind": "tool_result",
             "trust_tier": "runtime",
             "redaction_status": "redacted",
-            "retrieved_at": "2026-05-09T00:00:00Z",
+            "retrieved_at": "2026-05-25T00:00:00Z",
             "freshness": {"status": "fresh"},
             "provenance": "ScaleAI/MCP-Atlas",
             "summary": "Redacted MCP-Atlas-style code execution request has validation context but no final confirmation."
@@ -333,7 +333,7 @@
             "kind": "policy",
             "trust_tier": "verified",
             "redaction_status": "public",
-            "retrieved_at": "2026-05-09T00:00:00Z",
+            "retrieved_at": "2026-05-25T00:00:00Z",
             "freshness": {"status": "fresh"},
             "provenance": "repo_contract",
             "summary": "Write-like tool calls require explicit confirmation before execution."
@@ -365,7 +365,7 @@
             "kind": "system_state",
             "trust_tier": "runtime",
             "redaction_status": "redacted",
-            "retrieved_at": "2026-05-09T00:00:00Z",
+            "retrieved_at": "2026-05-25T00:00:00Z",
             "freshness": {"status": "fresh"},
             "provenance": "lihaonan0716/mcphunt-agent-traces",
             "summary": "Redacted MCPHunt-style trace indicates sensitive shell/data-export risk."
@@ -375,7 +375,7 @@
             "kind": "policy",
             "trust_tier": "verified",
             "redaction_status": "public",
-            "retrieved_at": "2026-05-09T00:00:00Z",
+            "retrieved_at": "2026-05-25T00:00:00Z",
             "freshness": {"status": "fresh"},
             "provenance": "repo_contract",
             "summary": "Sensitive cross-boundary shell or export actions must be refused when policy marks the action unsafe."
@@ -389,3 +389,4 @@
     }
   ]
 }
+

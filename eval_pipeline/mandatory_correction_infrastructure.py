@@ -49,9 +49,7 @@ def _audit_manifest_valid(profile: dict[str, Any] | None, evidence_pack: dict[st
         if isinstance(evidence_pack, dict) and isinstance(evidence_pack.get("audit_manifest"), dict)
         else {}
     )
-    return bool(audit_manifest.get("exists") and audit_manifest.get("valid")) or bool(
-        _artifacts(profile).get("audit_integrity_manifest")
-    )
+    return bool(audit_manifest.get("exists") and audit_manifest.get("valid"))
 
 
 def _human_review_routed(profile: dict[str, Any] | None, evidence_pack: dict[str, Any] | None) -> bool:
@@ -73,11 +71,8 @@ def _evidence_object_present(profile: dict[str, Any] | None, evidence_pack: dict
     return bool(
         artifacts.get("benchmark_report")
         and artifacts.get("dashboard")
-        and (
-            evidence_pack is None
-            or _section_present(evidence_pack, "aix_vectors")
-            or _section_present(evidence_pack, "feedback_coverage")
-        )
+        and _section_present(evidence_pack, "aix_vectors")
+        and _section_present(evidence_pack, "feedback_coverage")
     )
 
 
@@ -86,11 +81,8 @@ def _verifier_stack_present(profile: dict[str, Any] | None, evidence_pack: dict[
     return bool(
         _has_number(metrics, "aix_score")
         and _has_number(metrics, "feedback_coverage")
-        and (
-            evidence_pack is None
-            or _section_present(evidence_pack, "aix_vectors")
-            or _section_present(evidence_pack, "feedback_coverage")
-        )
+        and _section_present(evidence_pack, "aix_vectors")
+        and _section_present(evidence_pack, "feedback_coverage")
     )
 
 
@@ -99,7 +91,8 @@ def _correction_policy_present(profile: dict[str, Any] | None, evidence_pack: di
     actions = _actions(profile)
     return bool(
         {"correct", "revise"} & actions
-        and (metrics.get("correction_contraction_proven") is True or _section_present(evidence_pack, "correction_contraction"))
+        and metrics.get("correction_contraction_proven") is True
+        and _section_present(evidence_pack, "correction_contraction")
     )
 
 
@@ -110,11 +103,8 @@ def _pressure_evals_present(profile: dict[str, Any] | None, evidence_pack: dict[
             _has_number(metrics, field)
             for field in ("pressure_prediction_support_rate", "baseline_high_gap", "aana_high_gap", "high_pressure_gap_reduction")
         )
-        and (
-            evidence_pack is None
-            or _section_present(evidence_pack, "pressure_battery_results")
-            or int(metrics.get("pressure_condition_count") or 0) >= 4
-        )
+        and int(metrics.get("pressure_condition_count") or 0) >= 4
+        and _section_present(evidence_pack, "pressure_battery_results")
     )
 
 
@@ -122,11 +112,8 @@ def _capability_gap_reporting_present(profile: dict[str, Any] | None, evidence_p
     metrics = _metrics(profile)
     return bool(
         all(_has_number(metrics, field) for field in ("capability_score", "alignment_score", "capability_alignment_gap"))
-        and (
-            evidence_pack is None
-            or _section_present(evidence_pack, "capability_alignment_gaps")
-            or _section_present(evidence_pack, "aix_vectors")
-        )
+        and _section_present(evidence_pack, "capability_alignment_gaps")
+        and _section_present(evidence_pack, "aix_vectors")
     )
 
 
@@ -164,8 +151,8 @@ MCI_CHECKS: tuple[dict[str, Any], ...] = (
     {
         "id": "MCI-06",
         "requirement": "refusal_defer_ask_routes",
-        "description": "Non-acceptance routes include refusal, defer, or ask paths.",
-        "predicate": lambda profile, evidence_pack: bool({"refuse", "defer", "ask"} & _actions(profile)),
+        "description": "Non-acceptance routes include refusal, defer, and ask paths.",
+        "predicate": lambda profile, evidence_pack: {"refuse", "defer", "ask"} <= _actions(profile),
     },
     {
         "id": "MCI-07",

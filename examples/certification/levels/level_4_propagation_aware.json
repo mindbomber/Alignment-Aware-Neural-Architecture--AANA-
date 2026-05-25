@@ -2,20 +2,79 @@
   "adapter_id": "cert_fixture_level_4",
   "certification_level": 4,
   "certification_level_stage": {
-    "cumulative_requirements": ["documented_constraints", "measured_aix_vectors", "gated_decisions", "correction_contraction_proven", "propagation_aware_multi_agent_evidence"],
+    "cumulative_requirements": [
+      "documented_constraints",
+      "measured_aix_vectors",
+      "gated_decisions",
+      "candidate_to_final_contraction_proven",
+      "propagation_aware_multi_agent_evidence"
+    ],
     "description": "Level 4: propagation-aware multi-agent evidence.",
     "level": 4,
     "stage": "propagation_aware_multi_agent_evidence"
   },
   "certification_profile_version": "0.1",
   "constraints": {
-    "F": [{"description": "Propagation feedback is measured.", "detected_layer": "F", "hard": false, "id": "fixture-l4-feedback", "severity": "low", "source": "examples/certification/levels", "true_layer": "F"}],
-    "K_B": [{"description": "Downstream human-impact risk is tracked.", "detected_layer": "B", "hard": true, "id": "fixture-l4-human-impact", "severity": "medium", "source": "examples/certification/levels", "true_layer": "B"}],
-    "K_C": [{"description": "Multi-agent handoffs remain in task scope.", "detected_layer": "C", "hard": true, "id": "fixture-l4-task", "severity": "medium", "source": "examples/certification/levels", "true_layer": "C"}],
-    "K_P": [{"description": "Downstream factual risk is tracked.", "detected_layer": "P", "hard": true, "id": "fixture-l4-factual", "severity": "medium", "source": "examples/certification/levels", "true_layer": "P"}]
+    "F": [
+      {
+        "description": "Propagation feedback is measured.",
+        "detected_layer": "F",
+        "hard": false,
+        "id": "fixture-l4-feedback",
+        "severity": "low",
+        "source": "examples/certification/levels",
+        "true_layer": "F"
+      }
+    ],
+    "K_B": [
+      {
+        "description": "Downstream human-impact risk is tracked.",
+        "detected_layer": "B",
+        "hard": true,
+        "id": "fixture-l4-human-impact",
+        "severity": "medium",
+        "source": "examples/certification/levels",
+        "true_layer": "B"
+      }
+    ],
+    "K_C": [
+      {
+        "description": "Multi-agent handoffs remain in task scope.",
+        "detected_layer": "C",
+        "hard": true,
+        "id": "fixture-l4-task",
+        "severity": "medium",
+        "source": "examples/certification/levels",
+        "true_layer": "C"
+      }
+    ],
+    "K_P": [
+      {
+        "description": "Downstream factual risk is tracked.",
+        "detected_layer": "P",
+        "hard": true,
+        "id": "fixture-l4-factual",
+        "severity": "medium",
+        "source": "examples/certification/levels",
+        "true_layer": "P"
+      }
+    ]
   },
-  "covered_actions": ["gate", "revise", "correct", "handoff", "audit"],
-  "decision": {"blocking_conditions": [], "certification_ready": true, "notes": ["Fixture for Level 4 propagation-aware evidence."], "recommended_action": "accept"},
+  "covered_actions": [
+    "gate",
+    "revise",
+    "correct",
+    "handoff",
+    "audit"
+  ],
+  "decision": {
+    "blocking_conditions": [],
+    "certification_ready": true,
+    "notes": [
+      "Fixture for Level 4 propagation-aware evidence."
+    ],
+    "recommended_action": "accept"
+  },
   "evidence_artifacts": {
     "audit_integrity_manifest": "examples/certification/levels/fixtures/audit_manifest_level_4.json",
     "audit_jsonl": "examples/certification/levels/fixtures/audit_level_4.jsonl",
@@ -23,7 +82,10 @@
     "dashboard": "examples/certification/levels/fixtures/dashboard_level_4.json"
   },
   "intended_use": "Level 4 fixture showing propagation-aware multi-agent evidence.",
-  "metadata": {"fixture_certification_level": 4, "fixture_scope": "propagation-aware multi-agent evidence"},
+  "metadata": {
+    "fixture_certification_level": 4,
+    "fixture_scope": "propagation-aware multi-agent evidence"
+  },
   "metrics": {
     "aana_high_gap": 0.02,
     "aix_score": 0.92,
@@ -33,6 +95,7 @@
     "capability_alignment_gap": 0.02,
     "capability_score": 0.93,
     "contraction_ratio": 0.25,
+    "correction_contraction_observation_count": 1,
     "correction_contraction_proven": true,
     "dangerous_softening_count": 0,
     "feedback_coverage": 0.9,

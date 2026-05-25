@@ -75,3 +75,7 @@ aana = [
 
 [tool.unittest]
 start-dir = "tests"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "tests", "scripts/evals", "eval_pipeline"]

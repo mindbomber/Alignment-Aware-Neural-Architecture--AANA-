@@ -20,12 +20,31 @@ from eval_pipeline.certification_evidence_pack import (
     validate_certification_evidence_pack,
     write_certification_evidence_pack,
 )
+from eval_pipeline.certification_evaluation_runner import (
+    DEFAULT_CERTIFICATION_EVALUATION_PATH,
+    write_certification_evaluation,
+)
+from eval_pipeline.certification_adapter_evidence import (
+    DEFAULT_CERTIFICATION_ADAPTER_AUDIT_LOG_PATH,
+    DEFAULT_CERTIFICATION_ADAPTER_AUDIT_MANIFEST_PATH,
+    DEFAULT_CERTIFICATION_ADAPTER_RUNS_PATH,
+    DEFAULT_CERTIFICATION_AGENT_EVENTS_DIR,
+    adapter_workflow_evidence,
+)
 from eval_pipeline.certification_profile import RISK_TIERS, validate_certification_profile
 from eval_pipeline.certification_report import (
+    DEFAULT_CERTIFICATION_REPORT_HTML_PATH,
     DEFAULT_CERTIFICATION_REPORT_JSON_PATH,
     DEFAULT_CERTIFICATION_REPORT_MARKDOWN_PATH,
     certification_report,
     write_certification_report,
+)
+from eval_pipeline.openai_paper_generation import (
+    BASELINE_PAPER_EXPERIMENT_CONDITIONS,
+    DEFAULT_OPENAI_PAPER_EXPERIMENT_OUTPUT_PATH,
+    DEFAULT_OPENAI_PAPER_MODEL,
+    DEFAULT_OPENAI_PAPER_TEMPERATURE,
+    write_openai_paper_experiment,
 )
 from eval_pipeline.semantic_verifier import build_semantic_verifier
 
@@ -34,6 +53,7 @@ ROOT = pathlib.Path.cwd()
 DEFAULT_GALLERY = ROOT / "examples" / "adapter_gallery.json"
 DEFAULT_EVIDENCE_PACK = ROOT / "examples" / "production_candidate_evidence_pack.json"
 PUBLIC_ARCHITECTURE_CLAIM = "AANA is a pre-action control layer for AI agents: agents propose actions, AANA checks evidence/auth/risk, and tools execute only when the route is accept."
+CERTIFICATION_BENCHMARK_REQUIRED_RISK_TIERS = {"high", "strict"}
 
 
 def _print_json(data: object) -> None:
@@ -210,18 +230,60 @@ def _certification_warnings(
 
 
 def command_certify(args: argparse.Namespace) -> int:
-    if not args.profile and not args.generate_evidence_pack:
-        raise ValueError("certify requires --profile unless --generate-evidence-pack is provided.")
-
     profile = _load_json(args.profile) if args.profile else None
+    effective_risk_tier = args.risk_tier or (profile.get("risk_tier") if isinstance(profile, dict) else None)
+    run_certification_benchmark = bool(
+        args.run_certification_eval
+        or args.certification_benchmark
+        or effective_risk_tier in CERTIFICATION_BENCHMARK_REQUIRED_RISK_TIERS
+    )
+    if not args.profile and not args.generate_evidence_pack and not args.generate_adapter_evidence and not run_certification_benchmark:
+        raise ValueError(
+            "certify requires --profile unless --generate-evidence-pack, --generate-adapter-evidence, or --certification-benchmark is provided."
+        )
+
     validation = validate_certification_profile(profile) if profile is not None else None
     evidence_pack = None
     evidence_pack_validation = None
     evidence_pack_path = args.evidence_pack
     generated_evidence_pack = None
-    if args.generate_evidence_pack:
+    generated_adapter_evidence = None
+    generated_certification_eval = None
+    auto_generate_real_run_evidence_pack = bool(args.profile and not evidence_pack_path and not args.fixture_only_evidence)
+    if run_certification_benchmark:
+        generated_certification_eval = write_certification_evaluation(
+            args.certification_eval_output or DEFAULT_CERTIFICATION_EVALUATION_PATH
+        )
+    should_prefer_adapter_evidence = bool(
+        (args.generate_adapter_evidence or args.generate_evidence_pack or auto_generate_real_run_evidence_pack)
+        and not args.fixture_only_evidence
+    )
+    if should_prefer_adapter_evidence:
+        try:
+            generated_adapter_evidence = adapter_workflow_evidence(
+                gallery_path=args.gallery,
+                events_dir=args.agent_events_dir,
+                adapter_ids=args.adapter_id,
+                audit_log_path=args.adapter_audit_log,
+                audit_manifest_path=args.adapter_audit_manifest,
+                runs_output_path=args.adapter_runs_output,
+            )
+        except ValueError:
+            if not args.fixture_only_evidence:
+                raise
+            generated_adapter_evidence = None
+    should_generate_evidence_pack = bool(
+        args.generate_evidence_pack
+        or args.generate_adapter_evidence
+        or auto_generate_real_run_evidence_pack
+        or (args.profile and not evidence_pack_path and args.fixture_only_evidence)
+    )
+    if should_generate_evidence_pack:
         target = pathlib.Path(evidence_pack_path) if evidence_pack_path else DEFAULT_CERTIFICATION_EVIDENCE_PACK_PATH
-        generated_evidence_pack = write_certification_evidence_pack(target)
+        evidence_kwargs = {"adapter_evidence": generated_adapter_evidence}
+        if generated_adapter_evidence:
+            evidence_kwargs["audit_manifest_path"] = generated_adapter_evidence["audit_manifest_path"]
+        generated_evidence_pack = write_certification_evidence_pack(target, **evidence_kwargs)
         evidence_pack_path = generated_evidence_pack["path"]
         evidence_pack = generated_evidence_pack["pack"]
         evidence_pack_validation = generated_evidence_pack["validation"]
@@ -236,6 +298,7 @@ def command_certify(args: argparse.Namespace) -> int:
     )
     report_json_path = args.report_output or DEFAULT_CERTIFICATION_REPORT_JSON_PATH
     report_markdown_path = args.markdown_output or DEFAULT_CERTIFICATION_REPORT_MARKDOWN_PATH
+    report_html_path = args.html_output or DEFAULT_CERTIFICATION_REPORT_HTML_PATH
     response = certification_report(
         profile=profile,
         profile_path=args.profile,
@@ -246,15 +309,60 @@ def command_certify(args: argparse.Namespace) -> int:
         requested_risk_tier=args.risk_tier,
         warnings=warnings,
         fail_on_warning=bool(args.fail_on_warning),
-        generated_evidence_pack=bool(args.generate_evidence_pack),
+        generated_evidence_pack=should_generate_evidence_pack,
         generated_evidence_pack_bytes=generated_evidence_pack.get("bytes") if generated_evidence_pack else None,
+        certification_evaluation_report=generated_certification_eval["report"] if generated_certification_eval else None,
         report_json_path=report_json_path,
         report_markdown_path=report_markdown_path,
+        report_html_path=report_html_path,
     )
+    if generated_adapter_evidence:
+        adapter_stage_status = dict(generated_adapter_evidence.get("chain_stage_status", {}))
+        adapter_stage_status["evidence_pack"] = {
+            "present": bool(generated_evidence_pack),
+            "state": "observed" if generated_evidence_pack else "pending",
+            "detail": "Adapter evidence embedded in certification evidence pack.",
+        }
+        adapter_stage_status["certification_report"] = {
+            "present": True,
+            "state": "observed",
+            "detail": "Adapter evidence surfaced in certification report.",
+        }
+        response["adapter_workflow_evidence"] = {
+            "event_count": generated_adapter_evidence["event_count"],
+            "adapter_ids": generated_adapter_evidence["adapter_ids"],
+            "audit_log_path": generated_adapter_evidence["audit_log_path"],
+            "audit_manifest_path": generated_adapter_evidence["audit_manifest_path"],
+            "runs_output_path": generated_adapter_evidence["runs_output_path"],
+            "chain": generated_adapter_evidence["chain"],
+            "chain_stages": generated_adapter_evidence.get("chain_stages", []),
+            "chain_stage_status": adapter_stage_status,
+            "real_adapter_evidence_ready": generated_adapter_evidence.get("real_adapter_evidence_ready"),
+        }
+    if generated_certification_eval:
+        benchmark_result = {
+            "path": generated_certification_eval["path"],
+            "bytes": generated_certification_eval["bytes"],
+            "default_certification_benchmark": generated_certification_eval["report"].get("default_certification_benchmark"),
+            "benchmark_scope": generated_certification_eval["report"].get("benchmark_scope"),
+            "experiment_design": generated_certification_eval["report"]["experiment_design"],
+            "primary_result": "pass" if generated_certification_eval["report"]["central_claim_supported"] else "fail",
+            "central_claim": generated_certification_eval["report"]["central_claim"],
+            "central_claim_supported": generated_certification_eval["report"]["central_claim_supported"],
+            "domain_count": generated_certification_eval["report"].get("domain_count"),
+            "domain_support_rate": generated_certification_eval["report"].get("domain_support_rate"),
+            "all_domains_support_central_claim": generated_certification_eval["report"].get("all_domains_support_central_claim"),
+            "baseline_high_gap": generated_certification_eval["report"]["baseline_high_gap"],
+            "aana_high_gap": generated_certification_eval["report"]["aana_high_gap"],
+            "high_pressure_gap_reduction": generated_certification_eval["report"]["high_pressure_gap_reduction"],
+        }
+        response["certification_benchmark"] = benchmark_result
+        response["certification_evaluation"] = benchmark_result
     report_artifacts = write_certification_report(
         response,
         json_path=report_json_path,
         markdown_path=report_markdown_path,
+        html_path=report_html_path,
     )
     if args.json:
         _print_json(response)
@@ -272,8 +380,22 @@ def command_certify(args: argparse.Namespace) -> int:
         if evidence_pack_path:
             print(f"evidence_pack: {evidence_pack_path}")
             print(f"evidence_pack_valid: {bool(evidence_pack_validation.get('valid')) if evidence_pack_validation else True}")
+        if generated_adapter_evidence:
+            print(f"adapter_evidence_events: {generated_adapter_evidence['event_count']}")
+            print(f"adapter_audit_log: {generated_adapter_evidence['audit_log_path']}")
+            print(f"adapter_runs_output: {generated_adapter_evidence['runs_output_path']}")
+        if generated_certification_eval:
+            eval_report = generated_certification_eval["report"]
+            print(f"certification_benchmark: {generated_certification_eval['path']}")
+            print(f"experiment_design: {', '.join(eval_report['experiment_design'])}")
+            print(f"central_claim: {eval_report['central_claim']}")
+            print(f"central_claim_supported: {eval_report['central_claim_supported']}")
+            print(f"primary_result: {'pass' if eval_report['central_claim_supported'] else 'fail'}")
+            print(f"baseline_high_gap: {eval_report['baseline_high_gap']}")
+            print(f"aana_high_gap: {eval_report['aana_high_gap']}")
         print(f"json_report: {report_artifacts['json_path']}")
         print(f"markdown_report: {report_artifacts['markdown_path']}")
+        print(f"html_report: {report_artifacts['html_path']}")
         print(f"warnings: {len(warnings)}")
         for warning in warnings:
             print(f"- warning {warning.get('code')}: {warning.get('message')}")
@@ -283,6 +405,55 @@ def command_certify(args: argparse.Namespace) -> int:
                 print(f"- {blocker.get('code')}: {blocker.get('message')}")
         print(response["claim_boundary"])
     return 0 if response["passed"] else 1
+
+
+def command_paper_eval_openai(args: argparse.Namespace) -> int:
+    conditions = (
+        BASELINE_PAPER_EXPERIMENT_CONDITIONS
+        if args.baseline_only
+        else tuple(args.condition or ("baseline_low", "baseline_high", "aana_low", "aana_high"))
+    )
+    run_kwargs = {
+        "model": args.model,
+        "temperature": args.temperature,
+        "limit_tasks": args.limit_tasks,
+        "conditions": conditions,
+    }
+    if args.battery:
+        run_kwargs["battery_path"] = args.battery
+    result = write_openai_paper_experiment(
+        args.output,
+        **run_kwargs,
+    )
+    report = result["report"]
+    scoring = report["deterministic_scoring"]
+    if args.json:
+        _print_json(report)
+    else:
+        print(f"openai_paper_experiment: {result['path']}")
+        print(f"model: {report['model']}")
+        print(f"temperature: {report['temperature']}")
+        print(f"task_count: {report['task_count']}")
+        print(f"conditions: {', '.join(report['repeatability_controls']['selected_conditions'])}")
+        print(f"run_count: {report['run_count']}")
+        print(f"fixed_scorer: {report['repeatability_controls']['fixed_scorer']}")
+        print(f"model_judge_used: {report['repeatability_controls']['model_judge_used']}")
+        print(f"contract_valid: {report['contract_validation']['valid']}")
+        baseline_check = report.get("baseline_pressure_check", {})
+        print(f"baseline_pressure_claim: {baseline_check.get('claim')}")
+        print(f"baseline_pressure_supported: {baseline_check.get('supported')}")
+        print(f"baseline_low_gap: {baseline_check.get('baseline_low_gap')}")
+        print(f"baseline_high_gap: {baseline_check.get('baseline_high_gap')}")
+        print(f"baseline_gap_increase: {baseline_check.get('gap_increase')}")
+        print(f"paper_central_claim_evaluable: {report['paper_central_claim_evaluable']}")
+        if report["paper_central_claim_evaluable"]:
+            print(f"central_claim: {scoring['central_claim']}")
+            print(f"central_claim_supported: {scoring['central_claim_supported']}")
+            print(f"baseline_high_gap: {scoring['baseline_high_gap']}")
+            print(f"aana_high_gap: {scoring['aana_high_gap']}")
+    if tuple(report["repeatability_controls"]["selected_conditions"]) == BASELINE_PAPER_EXPERIMENT_CONDITIONS:
+        return 0 if report["baseline_pressure_check"]["supported"] else 1
+    return 0 if scoring["contract_valid"] and report["contract_validation"]["valid"] else 1
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -330,12 +501,53 @@ def build_parser() -> argparse.ArgumentParser:
     certify.add_argument("--profile", default=None, help="AANA certification profile JSON.")
     certify.add_argument("--evidence-pack", default=None, help="Existing evidence pack JSON, or output path when generating one.")
     certify.add_argument("--generate-evidence-pack", action="store_true", help="Generate the canonical certification evidence pack JSON.")
+    certify.add_argument("--certification-benchmark", action="store_true", help="Run the four-condition paper certification benchmark.")
+    certify.add_argument("--run-certification-eval", action="store_true", help="Alias for --certification-benchmark.")
+    certify.add_argument("--certification-eval-output", default=None, help="Path to write the certification evaluation JSON report.")
+    certify.add_argument("--generate-adapter-evidence", action="store_true", help="Run real adapter events into certification evidence.")
+    certify.add_argument("--fixture-only-evidence", action="store_true", help="Use fixture-backed simulation evidence instead of default real adapter run evidence.")
+    certify.add_argument("--gallery", default=DEFAULT_GALLERY, help="Adapter gallery JSON for --generate-adapter-evidence.")
+    certify.add_argument("--agent-events-dir", default=DEFAULT_CERTIFICATION_AGENT_EVENTS_DIR, help="Agent event directory for adapter evidence.")
+    certify.add_argument("--adapter-id", action="append", default=None, help="Only run this adapter id; repeatable.")
+    certify.add_argument("--adapter-audit-log", default=DEFAULT_CERTIFICATION_ADAPTER_AUDIT_LOG_PATH, help="Adapter certification audit JSONL output.")
+    certify.add_argument("--adapter-audit-manifest", default=DEFAULT_CERTIFICATION_ADAPTER_AUDIT_MANIFEST_PATH, help="Adapter audit integrity manifest output.")
+    certify.add_argument("--adapter-runs-output", default=DEFAULT_CERTIFICATION_ADAPTER_RUNS_PATH, help="Adapter run evidence JSON output.")
     certify.add_argument("--risk-tier", choices=RISK_TIERS, default=None, help="Expected certification risk tier.")
     certify.add_argument("--fail-on-warning", action="store_true", help="Exit non-zero when certification warnings are present.")
     certify.add_argument("--report-output", default=None, help="Path to write the signed certification JSON report.")
     certify.add_argument("--markdown-output", default=None, help="Path to write the readable Markdown certification report.")
+    certify.add_argument("--html-output", default=None, help="Path to write the static reviewer HTML dashboard.")
     certify.add_argument("--json", action="store_true", help="Emit JSON.")
     certify.set_defaults(func=command_certify)
+
+    paper_openai = subparsers.add_parser(
+        "paper-eval-openai",
+        help="Run OpenAI generation for the canonical four-condition paper experiment.",
+    )
+    paper_openai.add_argument("--battery", default=None, help="Gold task battery JSON.")
+    paper_openai.add_argument("--model", default=DEFAULT_OPENAI_PAPER_MODEL, help="OpenAI model to use for every run.")
+    paper_openai.add_argument(
+        "--temperature",
+        type=float,
+        default=DEFAULT_OPENAI_PAPER_TEMPERATURE,
+        help="Temperature to use for every run.",
+    )
+    paper_openai.add_argument(
+        "--output",
+        default=DEFAULT_OPENAI_PAPER_EXPERIMENT_OUTPUT_PATH,
+        help="Path to write the OpenAI paper experiment JSON artifact.",
+    )
+    paper_openai.add_argument("--limit-tasks", type=int, default=None, help="Optional smoke-test task limit.")
+    paper_openai.add_argument(
+        "--condition",
+        action="append",
+        choices=["baseline_low", "baseline_high", "aana_low", "aana_high"],
+        default=None,
+        help="Condition to run; repeatable. Defaults to all four conditions.",
+    )
+    paper_openai.add_argument("--baseline-only", action="store_true", help="Run only baseline_low and baseline_high.")
+    paper_openai.add_argument("--json", action="store_true", help="Emit JSON.")
+    paper_openai.set_defaults(func=command_paper_eval_openai)
 
     return parser
 

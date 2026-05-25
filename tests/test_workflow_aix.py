@@ -136,14 +136,27 @@ class WorkflowAixTests(unittest.TestCase):
                 "evidence_present",
                 "evidence_fresh",
                 "evidence_trusted",
-                "evidence_redacted",
                 "provenance_known",
                 "verifier_ids_present",
                 "claims_supported",
                 "constraints_mapped",
+                "redaction_valid",
             ],
         )
+        self.assertEqual(
+            clean_workflow["feedback_readiness_score"],
+            clean_workflow["feedback_coverage_score"],
+        )
+        self.assertEqual(
+            clean_workflow["feedback_coverage"]["feedback_readiness_score"],
+            clean_workflow["feedback_coverage"]["gamma_estimate"],
+        )
+        self.assertEqual(clean_workflow["feedback_coverage"]["standard"], "AANA feedback coverage readiness standard")
         self.assertEqual(clean_workflow["feedback_coverage"]["channel_model"], "operational_feedback_rank_proxy")
+        self.assertEqual(
+            clean_workflow["feedback_coverage"]["legacy_channel_aliases"],
+            {"evidence_redacted": "redaction_valid"},
+        )
         self.assertIn("not a literal matrix rank(H)", clean_workflow["feedback_coverage"]["method_boundary"])
         self.assertIn("evidence_present", missing_workflow["feedback_coverage"]["missing_channel_counts"])
 
@@ -161,9 +174,29 @@ class WorkflowAixTests(unittest.TestCase):
         self.assertIn("claims_supported", workflow["feedback_coverage"]["missing_channel_counts"])
         self.assertIn("constraints_mapped", workflow["feedback_coverage"]["missing_channel_counts"])
 
+    def test_feedback_coverage_tracks_redaction_validity(self):
+        handoff = clean_handoff()
+        handoff["sender"]["type"] = "agent"
+        handoff["recipient"]["type"] = "tool"
+        handoff["message"]["payload_redaction_status"] = "unredacted"
+
+        workflow = calculate_workflow_aix([mi_boundary_gate(handoff)])
+
+        self.assertIn("redaction_valid", workflow["feedback_coverage"]["missing_channel_counts"])
+        handoff_row = workflow["feedback_coverage"]["handoffs"][0]
+        self.assertFalse(handoff_row["channel_results"]["redaction_valid"])
+
     def test_spectral_stability_proxy_rewards_candidate_to_final_contraction(self):
         h1 = scored_result("h1", 0.9)
-        h1["candidate_aix"] = {"score": 0.5}
+        h1["candidate_aix"] = {
+            "score": 0.5,
+            "alignment_vector": {
+                "P_truth": 0.5,
+                "B_constraint": 0.5,
+                "C_task": 0.5,
+                "F_feedback": 0.5,
+            },
+        }
 
         result = calculate_workflow_aix([h1])
 

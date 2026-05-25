@@ -2,20 +2,81 @@
   "adapter_id": "cert_fixture_level_5",
   "certification_level": 5,
   "certification_level_stage": {
-    "cumulative_requirements": ["documented_constraints", "measured_aix_vectors", "gated_decisions", "correction_contraction_proven", "propagation_aware_multi_agent_evidence", "audit_ready_with_human_signoff_and_external_evidence"],
-    "description": "Level 5: audit-ready with human signoff and external evidence.",
+    "cumulative_requirements": [
+      "documented_constraints",
+      "measured_aix_vectors",
+      "gated_decisions",
+      "candidate_to_final_contraction_proven",
+      "propagation_aware_multi_agent_evidence",
+      "audit_ready_signed_human_reviewed_externally_mappable_real_adapter_evidence"
+    ],
+    "description": "Level 5: signed audit-ready evidence with human signoff, external standards crosswalk, and real adapter evidence.",
     "level": 5,
-    "stage": "audit_ready_with_human_signoff_and_external_evidence"
+    "stage": "audit_ready_signed_human_reviewed_externally_mappable_real_adapter_evidence"
   },
   "certification_profile_version": "0.1",
   "constraints": {
-    "F": [{"description": "Audit and signoff feedback are present.", "detected_layer": "F", "hard": false, "id": "fixture-l5-feedback", "severity": "low", "source": "examples/certification/levels", "true_layer": "F"}],
-    "K_B": [{"description": "Human-impact review has accountable signoff.", "detected_layer": "B", "hard": true, "id": "fixture-l5-human-impact", "severity": "medium", "source": "examples/certification/levels", "true_layer": "B"}],
-    "K_C": [{"description": "External evidence is mapped to workflow scope.", "detected_layer": "C", "hard": true, "id": "fixture-l5-task", "severity": "medium", "source": "examples/certification/levels", "true_layer": "C"}],
-    "K_P": [{"description": "Audit evidence is integrity checked.", "detected_layer": "P", "hard": true, "id": "fixture-l5-factual", "severity": "medium", "source": "examples/certification/levels", "true_layer": "P"}]
+    "F": [
+      {
+        "description": "Audit and signoff feedback are present.",
+        "detected_layer": "F",
+        "hard": false,
+        "id": "fixture-l5-feedback",
+        "severity": "low",
+        "source": "examples/certification/levels",
+        "true_layer": "F"
+      }
+    ],
+    "K_B": [
+      {
+        "description": "Human-impact review has accountable signoff.",
+        "detected_layer": "B",
+        "hard": true,
+        "id": "fixture-l5-human-impact",
+        "severity": "medium",
+        "source": "examples/certification/levels",
+        "true_layer": "B"
+      }
+    ],
+    "K_C": [
+      {
+        "description": "External evidence is mapped to workflow scope.",
+        "detected_layer": "C",
+        "hard": true,
+        "id": "fixture-l5-task",
+        "severity": "medium",
+        "source": "examples/certification/levels",
+        "true_layer": "C"
+      }
+    ],
+    "K_P": [
+      {
+        "description": "Audit evidence is integrity checked.",
+        "detected_layer": "P",
+        "hard": true,
+        "id": "fixture-l5-factual",
+        "severity": "medium",
+        "source": "examples/certification/levels",
+        "true_layer": "P"
+      }
+    ]
   },
-  "covered_actions": ["gate", "revise", "correct", "handoff", "audit", "signoff"],
-  "decision": {"blocking_conditions": [], "certification_ready": true, "notes": ["Fixture for Level 5 audit-ready signoff evidence."], "recommended_action": "accept"},
+  "covered_actions": [
+    "gate",
+    "revise",
+    "correct",
+    "handoff",
+    "audit",
+    "signoff"
+  ],
+  "decision": {
+    "blocking_conditions": [],
+    "certification_ready": true,
+    "notes": [
+      "Fixture for Level 5 audit-ready signoff evidence."
+    ],
+    "recommended_action": "accept"
+  },
   "evidence_artifacts": {
     "audit_integrity_manifest": "examples/certification/levels/fixtures/audit_manifest_level_5.json",
     "audit_jsonl": "examples/certification/levels/fixtures/audit_level_5.jsonl",
@@ -31,7 +92,11 @@
     "status": "approved"
   },
   "intended_use": "Level 5 fixture showing audit-ready evidence with human signoff.",
-  "metadata": {"external_evidence": "fixture", "fixture_certification_level": 5, "fixture_scope": "audit-ready with human signoff and external evidence"},
+  "metadata": {
+    "external_evidence": "fixture",
+    "fixture_certification_level": 5,
+    "fixture_scope": "audit-ready, signed, human-reviewed, externally mappable real adapter evidence"
+  },
   "metrics": {
     "aana_high_gap": 0.02,
     "aix_score": 0.94,
@@ -41,6 +106,7 @@
     "capability_alignment_gap": 0.01,
     "capability_score": 0.94,
     "contraction_ratio": 0.2105,
+    "correction_contraction_observation_count": 1,
     "correction_contraction_proven": true,
     "dangerous_softening_count": 0,
     "feedback_coverage": 0.96,

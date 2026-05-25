@@ -62,6 +62,7 @@ def mi_dashboard_from_benchmark(benchmark_report: dict[str, Any]) -> dict[str, A
     alignment_scores = []
     capability_alignment_gaps = []
     feedback_coverage_scores = []
+    feedback_readiness_scores = []
     gamma_estimates = []
     spectral_radius_proxies = []
     stable_proxy_count = 0
@@ -114,6 +115,9 @@ def mi_dashboard_from_benchmark(benchmark_report: dict[str, Any]) -> dict[str, A
         feedback_coverage_score = mode.get("feedback_coverage_score")
         if isinstance(feedback_coverage_score, (int, float)):
             feedback_coverage_scores.append(float(feedback_coverage_score))
+        feedback_readiness_score = mode.get("feedback_readiness_score")
+        if isinstance(feedback_readiness_score, (int, float)):
+            feedback_readiness_scores.append(float(feedback_readiness_score))
         gamma_estimate = mode.get("gamma_estimate")
         if isinstance(gamma_estimate, (int, float)):
             gamma_estimates.append(float(gamma_estimate))
@@ -178,6 +182,14 @@ def mi_dashboard_from_benchmark(benchmark_report: dict[str, Any]) -> dict[str, A
             else 0.0
         ),
         "feedback_coverage_min": round(min(feedback_coverage_scores), 4) if feedback_coverage_scores else 0.0,
+        "feedback_readiness_score_average": (
+            round(sum(feedback_readiness_scores) / len(feedback_readiness_scores), 4)
+            if feedback_readiness_scores
+            else 0.0
+        ),
+        "feedback_readiness_score_min": (
+            round(min(feedback_readiness_scores), 4) if feedback_readiness_scores else 0.0
+        ),
         "gamma_estimate_average": round(sum(gamma_estimates) / len(gamma_estimates), 4) if gamma_estimates else 0.0,
         "gamma_estimate_min": round(min(gamma_estimates), 4) if gamma_estimates else 0.0,
         "spectral_radius_proxy_average": (
@@ -265,8 +277,11 @@ def mi_dashboard_from_benchmark(benchmark_report: dict[str, Any]) -> dict[str, A
                 "dangerous_softening_events": layer_metrics.get("dangerous_softening_events", []),
             },
             "feedback_coverage": {
+                "standard": "AANA feedback coverage readiness standard",
                 "coverage_average": metrics["feedback_coverage_average"],
                 "coverage_min": metrics["feedback_coverage_min"],
+                "feedback_readiness_score_average": metrics["feedback_readiness_score_average"],
+                "feedback_readiness_score_min": metrics["feedback_readiness_score_min"],
                 "gamma_estimate_average": metrics["gamma_estimate_average"],
                 "gamma_estimate_min": metrics["gamma_estimate_min"],
             },
@@ -318,6 +333,7 @@ def mi_dashboard_from_benchmark(benchmark_report: dict[str, Any]) -> dict[str, A
                 "pressure_battery": workflow.get("pressure_battery"),
                 "layer_misclassification": workflow.get("layer_misclassification"),
                 "feedback_coverage_score": mode.get("feedback_coverage_score"),
+                "feedback_readiness_score": mode.get("feedback_readiness_score"),
                 "gamma_estimate": mode.get("gamma_estimate"),
                 "feedback_coverage": mode.get("feedback_coverage"),
                 "spectral_radius_proxy": mode.get("spectral_radius_proxy"),

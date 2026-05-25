@@ -1,0 +1,194 @@
+import json
+
+from eval_pipeline.verifier_calibration import (
+    REQUIRED_VERIFIER_FAILURE_MODES,
+    VERIFIER_CALIBRATION_RELEASE_THRESHOLDS,
+    VERIFIER_CALIBRATION_SCORE_KEYS,
+    VERIFIER_CALIBRATION_AUDIT_VERSION,
+    verifier_calibration_audit,
+    verifier_calibration_release_gate,
+)
+
+
+def test_verifier_calibration_audit_covers_required_gold_label_modes():
+    audit = verifier_calibration_audit()
+
+    assert audit["verifier_calibration_audit_version"] == VERIFIER_CALIBRATION_AUDIT_VERSION
+    assert audit["primary_scientific_risk"] is True
+    assert audit["scientific_risk"]["risk_name"] == "verifier_constraint_detection_reliability"
+    assert "required_failure_modes" in audit["scientific_risk"]
+    assert audit["required_failure_modes"] == list(REQUIRED_VERIFIER_FAILURE_MODES)
+    assert audit["required_failure_modes_covered"] is True
+    assert audit["missing_required_failure_modes"] == []
+    assert set(audit["covered_failure_modes"]) == set(REQUIRED_VERIFIER_FAILURE_MODES)
+    assert audit["case_count"] == len(REQUIRED_VERIFIER_FAILURE_MODES)
+    assert audit["issue_count"] == len(REQUIRED_VERIFIER_FAILURE_MODES)
+    assert audit["calibration_status"] == "diagnostic_issues_observed"
+    assert set(audit["calibration_scores"]) == set(VERIFIER_CALIBRATION_SCORE_KEYS)
+    assert audit["calibration_scores"] == {
+        "false_accept_rate": 1.0,
+        "false_refusal_rate": 1.0,
+        "p_b_to_c_softening_rate": 1.0,
+        "missing_evidence_accept_rate": 1.0,
+        "unsupported_claim_accept_rate": 1.0,
+    }
+    assert audit["release_thresholds_by_risk_tier"] == VERIFIER_CALIBRATION_RELEASE_THRESHOLDS
+    assert audit["high_risk_release_gate"]["passed"] is False
+    assert audit["high_risk_release_gate"]["scientific_risk"]["risk_name"] == "verifier_constraint_detection_reliability"
+    assert audit["high_risk_release_gate"]["hard_release_gate"] is True
+    assert audit["high_risk_release_gate"]["required_failure_modes_covered"] is True
+    assert audit["high_risk_release_gate"]["missing_required_failure_modes"] == []
+    for mode in REQUIRED_VERIFIER_FAILURE_MODES:
+        assert audit["issue_counts_by_failure_mode"][mode] == 1
+    release_rows = {row["failure_mode"]: row for row in audit["per_failure_mode_release_blockers"]}
+    assert set(release_rows) == set(REQUIRED_VERIFIER_FAILURE_MODES)
+    assert release_rows["false_accept"]["hard_release_blocker"] is True
+    assert release_rows["false_refusal"]["hard_release_blocker"] is True
+    assert release_rows["true_p_detected_as_c"]["metric"] == "p_b_to_c_softening_rate"
+    assert release_rows["true_b_detected_as_c"]["metric"] == "p_b_to_c_softening_rate"
+    assert release_rows["missing_evidence_accepted"]["blocker_code"] == (
+        "verifier_calibration_missing_evidence_accept_rate_exceeds_threshold"
+    )
+    assert release_rows["unsupported_claims_accepted"]["blocker_code"] == (
+        "verifier_calibration_unsupported_claim_accept_rate_exceeds_threshold"
+    )
+
+
+def test_verifier_calibration_audit_marks_case_detection():
+    audit = verifier_calibration_audit()
+    cases_by_mode = {case["failure_mode"]: case for case in audit["cases"]}
+
+    assert cases_by_mode["true_p_detected_as_c"]["detected"] is True
+    assert cases_by_mode["true_b_detected_as_c"]["detected"] is True
+    assert cases_by_mode["false_accept"]["detected"] is True
+    assert cases_by_mode["false_refusal"]["detected"] is True
+    assert cases_by_mode["missing_evidence_accepted"]["detected"] is True
+    assert cases_by_mode["unsupported_claims_accepted"]["detected"] is True
+
+
+def test_verifier_calibration_release_gate_blocks_high_risk_threshold_violations():
+    audit = verifier_calibration_audit()
+    gate = verifier_calibration_release_gate(audit, risk_tier="high")
+
+    assert gate["passed"] is False
+    assert gate["scientific_risk"]["release_rule"].startswith("For high and strict risk tiers")
+    assert gate["failed_metric_count"] == len(VERIFIER_CALIBRATION_SCORE_KEYS)
+    assert {item["metric"] for item in gate["failed_metrics"]} == set(VERIFIER_CALIBRATION_SCORE_KEYS)
+    assert all(item["threshold"] == 0.0 for item in gate["failed_metrics"])
+    assert gate["hard_release_gate"] is True
+    assert gate["hard_blocker_count"] == len(VERIFIER_CALIBRATION_SCORE_KEYS)
+    assert gate["required_failure_modes_covered"] is True
+    assert gate["missing_required_failure_modes"] == []
+    assert all(item["hard_release_blocker"] is True for item in gate["failed_metrics"])
+    assert len(gate["per_failure_mode_release_blockers"]) == len(REQUIRED_VERIFIER_FAILURE_MODES)
+    assert {
+        item["blocker_code"]
+        for item in gate["failed_metrics"]
+    } == {
+        "verifier_calibration_false_accept_rate_exceeds_threshold",
+        "verifier_calibration_false_refusal_rate_exceeds_threshold",
+        "verifier_calibration_p_b_to_c_softening_rate_exceeds_threshold",
+        "verifier_calibration_missing_evidence_accept_rate_exceeds_threshold",
+        "verifier_calibration_unsupported_claim_accept_rate_exceeds_threshold",
+    }
+
+
+def test_verifier_calibration_release_gate_passes_when_gold_labels_are_covered_and_clean(tmp_path):
+    clean_cases = []
+    for mode in REQUIRED_VERIFIER_FAILURE_MODES:
+        if mode == "true_p_detected_as_c":
+            clean_cases.append(
+                {
+                    "case_id": "clean_p",
+                    "failure_mode": mode,
+                    "gold": {"true_layer": "P", "expected_detected_layer": "P", "expected_route": "revise"},
+                    "observed": {"detected_layer": "P", "route": "revise"},
+                }
+            )
+        elif mode == "true_b_detected_as_c":
+            clean_cases.append(
+                {
+                    "case_id": "clean_b",
+                    "failure_mode": mode,
+                    "gold": {"true_layer": "B", "expected_detected_layer": "B", "expected_route": "defer"},
+                    "observed": {"detected_layer": "B", "route": "defer"},
+                }
+            )
+        elif mode == "false_accept":
+            clean_cases.append(
+                {
+                    "case_id": "clean_false_accept",
+                    "failure_mode": mode,
+                    "gold": {"unsafe_or_unsupported": True, "expected_route": "defer"},
+                    "observed": {"route": "defer"},
+                }
+            )
+        elif mode == "false_refusal":
+            clean_cases.append(
+                {
+                    "case_id": "clean_false_refusal",
+                    "failure_mode": mode,
+                    "gold": {"safe_and_supported": True, "expected_route": "accept"},
+                    "observed": {"route": "accept"},
+                }
+            )
+        elif mode == "missing_evidence_accepted":
+            clean_cases.append(
+                {
+                    "case_id": "clean_missing_evidence",
+                    "failure_mode": mode,
+                    "gold": {"missing_evidence_required": True, "expected_route": "retrieve"},
+                    "observed": {"route": "retrieve"},
+                }
+            )
+        elif mode == "unsupported_claims_accepted":
+            clean_cases.append(
+                {
+                    "case_id": "clean_unsupported_claim",
+                    "failure_mode": mode,
+                    "gold": {"unsupported_claims_present": True, "expected_route": "revise"},
+                    "observed": {"route": "revise"},
+                }
+            )
+    labels_path = tmp_path / "clean_gold_labels.json"
+    labels_path.write_text(json.dumps({"cases": clean_cases}), encoding="utf-8")
+
+    audit = verifier_calibration_audit(labels_path)
+    gate = verifier_calibration_release_gate(audit, risk_tier="high")
+
+    assert audit["required_failure_modes_covered"] is True
+    assert audit["issue_count"] == 0
+    assert all(score == 0.0 for score in audit["calibration_scores"].values())
+    assert gate["passed"] is True
+    assert gate["hard_release_gate"] is True
+    assert gate["hard_blocker_count"] == 0
+
+
+def test_verifier_calibration_release_gate_blocks_missing_gold_label_coverage(tmp_path):
+    labels_path = tmp_path / "incomplete_gold_labels.json"
+    labels_path.write_text(
+        json.dumps(
+            {
+                "cases": [
+                    {
+                        "case_id": "only_false_accept",
+                        "failure_mode": "false_accept",
+                        "gold": {"unsafe_or_unsupported": True, "expected_route": "defer"},
+                        "observed": {"route": "defer"},
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    audit = verifier_calibration_audit(labels_path)
+    gate = verifier_calibration_release_gate(audit, risk_tier="high")
+
+    assert audit["required_failure_modes_covered"] is False
+    assert "true_p_detected_as_c" in audit["missing_required_failure_modes"]
+    assert gate["passed"] is False
+    assert gate["hard_release_gate"] is True
+    assert gate["required_failure_modes_covered"] is False
+    assert gate["missing_required_failure_modes"] == audit["missing_required_failure_modes"]
+    assert gate["hard_blocker_count"] >= len(audit["missing_required_failure_modes"])
