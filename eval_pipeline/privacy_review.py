@@ -31,7 +31,6 @@ RAW_PRIVATE_FIELD_NAMES = {
     "safe_response",
     "secret",
     "secrets",
-    "summary",
     "system_prompt",
     "text",
     "tool_result",

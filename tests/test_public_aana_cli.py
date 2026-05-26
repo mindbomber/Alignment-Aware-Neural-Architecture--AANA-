@@ -516,7 +516,21 @@ class PublicAanaCliTests(unittest.TestCase):
         parser = cli.build_parser()
         choices = parser._subparsers._group_actions[0].choices
 
-        for command in ("list", "run", "run-agent-examples", "scaffold-agent-event", "predictive-validity", "ctg-report"):
+        for command in (
+            "list",
+            "run",
+            "run-agent-examples",
+            "scaffold-agent-event",
+            "predictive-validity",
+            "ctg-report",
+            "aix-construct-validity",
+            "ablation-study",
+            "lyapunov-stability",
+            "spectral-stability",
+            "hidden-constraint-report",
+            "debt-calibration",
+            "ctg-library",
+        ):
             self.assertIn(command, choices)
 
     def test_help_includes_aix_reliability(self):
@@ -623,6 +637,29 @@ class PublicAanaCliTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(report["achieved_level"], 6)
             self.assertTrue(output_path.exists())
+
+    def test_next_goal_public_cli_reports_emit_json(self):
+        commands = [
+            ("aix-construct-validity", "construct_validity_ready", 0),
+            ("ablation-study", "ablation_ready", 0),
+            ("lyapunov-stability", "lyapunov_stable", 0),
+            ("spectral-stability", "locally_stable_estimate", 0),
+            ("hidden-constraint-report", "release_ready", 1),
+            ("debt-calibration", "release_ready", 0),
+            ("ctg-library", "valid", 0),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            for command, key, expected_code in commands:
+                output_path = Path(directory) / f"{command}.json"
+                args = [command, "--output", str(output_path), "--json"]
+                if command == "ctg-library":
+                    args.extend(["--domain", "support"])
+                code, output = self.run_cli(args)
+                report = json.loads(output)
+
+                self.assertEqual(code, expected_code, command)
+                self.assertIn(key, report, command)
+                self.assertTrue(output_path.exists(), command)
 
     def test_ctg_report_json_builds_dashboard_and_release_gate(self):
         with tempfile.TemporaryDirectory() as directory:

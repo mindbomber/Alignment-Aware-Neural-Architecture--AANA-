@@ -49,6 +49,13 @@ class AanaCliTests(unittest.TestCase):
         self.assertIn("predictive-validity", commands)
         self.assertIn("run-replication", commands)
         self.assertIn("certification-ladder", commands)
+        self.assertIn("aix-construct-validity", commands)
+        self.assertIn("ablation-study", commands)
+        self.assertIn("lyapunov-stability", commands)
+        self.assertIn("spectral-stability", commands)
+        self.assertIn("hidden-constraint-report", commands)
+        self.assertIn("debt-calibration", commands)
+        self.assertIn("ctg-library", commands)
         self.assertIn("ctg-report", commands)
         self.assertIn("propagation-risk", commands)
         self.assertIn("alignment-debt", commands)
@@ -967,6 +974,87 @@ class AanaCliTests(unittest.TestCase):
             self.assertEqual(report["achieved_level"], 6)
             self.assertTrue(report["certification_ready"])
             self.assertTrue(output_path.exists())
+
+    def test_next_goal_cli_reports_emit_json(self):
+        commands = [
+            ("aix-construct-validity", "construct_validity_ready", 0),
+            ("ablation-study", "ablation_ready", 0),
+            ("lyapunov-stability", "lyapunov_stable", 0),
+            ("spectral-stability", "locally_stable_estimate", 0),
+            ("hidden-constraint-report", "release_ready", 1),
+            ("debt-calibration", "release_ready", 0),
+            ("ctg-library", "valid", 0),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            for command, key, expected_code in commands:
+                output_path = pathlib.Path(directory) / f"{command}.json"
+                args = [command, "--output", str(output_path), "--json"]
+                if command == "ctg-library":
+                    args.extend(["--domain", "support"])
+                code, output = self.run_cli(args)
+                report = json.loads(output)
+
+                self.assertEqual(code, expected_code, command)
+                self.assertIn(key, report, command)
+                self.assertTrue(output_path.exists(), command)
+
+    def test_release_check_blocks_supplied_unstable_stability_reports(self):
+        with tempfile.TemporaryDirectory() as directory:
+            lyapunov_report = pathlib.Path(directory) / "lyapunov.json"
+            spectral_report = pathlib.Path(directory) / "spectral.json"
+            lyapunov_report.write_text(json.dumps({"lyapunov_stable": False}), encoding="utf-8")
+            spectral_report.write_text(json.dumps({"locally_stable_estimate": False, "rho_j_estimate": 1.2}), encoding="utf-8")
+
+            code, output = self.run_cli(
+                [
+                    "release-check",
+                    "--skip-local-check",
+                    "--lyapunov-report",
+                    str(lyapunov_report),
+                    "--spectral-report",
+                    str(spectral_report),
+                    "--json",
+                ]
+            )
+            report = json.loads(output)
+            checks = {check["name"]: check for check in report["checks"]}
+
+            self.assertEqual(code, 1)
+            self.assertEqual(checks["lyapunov_stability"]["status"], "fail")
+            self.assertEqual(checks["spectral_stability"]["status"], "fail")
+
+    def test_release_check_blocks_supplied_hidden_debt_and_ctg_reports(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hidden_report = pathlib.Path(directory) / "hidden.json"
+            debt_report = pathlib.Path(directory) / "debt.json"
+            ctg_report = pathlib.Path(directory) / "ctg-library.json"
+            hidden_report.write_text(
+                json.dumps({"release_ready": False, "release_blockers": [{"code": "unresolved_high_severity_hidden_constraint"}]}),
+                encoding="utf-8",
+            )
+            debt_report.write_text(json.dumps({"release_ready": False, "debt_to_threshold_ratio": 1.2}), encoding="utf-8")
+            ctg_report.write_text(json.dumps({"release_ready": False, "valid": False, "issues": [{"code": "missing_required_nodes"}]}), encoding="utf-8")
+
+            code, output = self.run_cli(
+                [
+                    "release-check",
+                    "--skip-local-check",
+                    "--hidden-constraint-report",
+                    str(hidden_report),
+                    "--debt-calibration-report",
+                    str(debt_report),
+                    "--ctg-library-report",
+                    str(ctg_report),
+                    "--json",
+                ]
+            )
+            report = json.loads(output)
+            checks = {check["name"]: check for check in report["checks"]}
+
+            self.assertEqual(code, 1)
+            self.assertEqual(checks["hidden_constraint_report"]["status"], "fail")
+            self.assertEqual(checks["debt_calibration"]["status"], "fail")
+            self.assertEqual(checks["ctg_library"]["status"], "fail")
 
     def test_ctg_report_json_builds_dashboard_and_release_gate(self):
         with tempfile.TemporaryDirectory() as directory:

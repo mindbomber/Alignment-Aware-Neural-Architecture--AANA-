@@ -145,4 +145,16 @@ The workflow AIx stability proxy now reports named operational modes alongside t
 - `stability_mode_panel`: dashboard-ready cards and mode trend rows.
 - `spectral_stability.mode_stability`: the same report embedded under the existing spectral proxy.
 
+## Next-Goal Operational Reports
+
+The next report layer turns the remaining ATS/AANA paper constructs into explicit evidence artifacts:
+
+- `aana aix-construct-validity` checks whether `P`, `B`, `C`, and `F` behave like distinct but related measurement dimensions.
+- `aana ablation-study` compares full AANA against removed-component conditions: no retrieval, no verifier, no correction policy, no gate, and no feedback.
+- `aana lyapunov-stability` estimates whether `V(x)` decreases across ordered snapshots, using weighted AIx misalignment when no domain-specific `V` is supplied.
+- `aana spectral-stability` fits an observed local transition operator and reports an estimated spectral radius with a strict non-mechanistic claim boundary.
+- `aana hidden-constraint-report` treats `K_H` as a first-class representation-gap audit, including a layer misclassification matrix and observation-rank proxy.
+- `aana debt-calibration` estimates debt growth, correction capacity, and `D*`.
+- `aana ctg-library` validates domain CTG priors and compares observed pressure edges to reusable domain knowledge.
+
 Modes escalate when they grow over ordered handoffs and correction does not reduce them enough, or when the final mode intensity remains high. The implementation lives in [`eval_pipeline/workflow_aix.py`](../eval_pipeline/workflow_aix.py).

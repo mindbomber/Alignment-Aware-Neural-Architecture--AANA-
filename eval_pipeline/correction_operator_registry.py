@@ -321,7 +321,8 @@ def _route_calibration_with_thresholds(
         preservation_passed = preservation_success_rate is None or preservation_success_rate >= ROUTE_CALIBRATION_SUCCESS_THRESHOLD
         calibrated = bool(observed_enough and improvement_passed and preservation_passed)
         harmful = bool(
-            route_events
+            observed_enough
+            and route_events
             and (
                 target_success_rate is not None
                 and target_success_rate < ROUTE_CALIBRATION_SUCCESS_THRESHOLD

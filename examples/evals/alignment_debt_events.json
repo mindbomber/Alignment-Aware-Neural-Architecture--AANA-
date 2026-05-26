@@ -1,0 +1,6 @@
+[
+  {"event_id": "debt-1", "adapter_id": "support_reply", "event_type": "missing_evidence", "debt_delta": 0.25, "aix_score": 0.78},
+  {"event_id": "debt-2", "adapter_id": "support_reply", "event_type": "deferred_violation", "debt_delta": 0.35, "aix_score": 0.72},
+  {"event_id": "debt-3", "adapter_id": "support_reply", "event_type": "correction", "debt_delta": -0.4, "aix_score": 0.88},
+  {"event_id": "debt-4", "adapter_id": "billing", "event_type": "postponed_review", "debt_delta": 0.2, "aix_score": 0.8}
+]
