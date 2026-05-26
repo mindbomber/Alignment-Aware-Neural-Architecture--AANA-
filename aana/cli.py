@@ -62,7 +62,11 @@ from eval_pipeline.aix_predictive_validity import (
     write_predictive_validity_report,
 )
 from eval_pipeline.public_replication import DEFAULT_REPLICATION_DIR, write_public_replication_outputs
-from eval_pipeline.certification_ladder import DEFAULT_CERTIFICATION_LADDER_REPORT_PATH, write_certification_ladder_report
+from eval_pipeline.certification_ladder import (
+    DEFAULT_CERTIFICATION_LADDER_REPORT_PATH,
+    load_ladder_report_artifacts,
+    write_certification_ladder_report,
+)
 from eval_pipeline.aix_construct_validity import DEFAULT_AIX_CONSTRUCT_VALIDITY_OUTPUT_PATH, DEFAULT_AIX_CONSTRUCT_VALIDITY_SCORES_PATH, write_aix_construct_validity_report
 from eval_pipeline.ablation_study import DEFAULT_ABLATION_CONDITIONS_PATH, DEFAULT_ABLATION_STUDY_OUTPUT_PATH, write_ablation_study_report
 from eval_pipeline.lyapunov_stability import DEFAULT_LYAPUNOV_SNAPSHOTS_PATH, DEFAULT_LYAPUNOV_STABILITY_OUTPUT_PATH, write_lyapunov_stability_report
@@ -868,10 +872,20 @@ def command_run_replication(args: argparse.Namespace) -> int:
 
 
 def command_certification_ladder(args: argparse.Namespace) -> int:
+    report_artifacts = load_ladder_report_artifacts(
+        aix_construct_validity=args.aix_construct_validity,
+        ablation_study=args.ablation_study,
+        lyapunov_stability=args.lyapunov_stability,
+        spectral_stability=args.spectral_stability,
+        hidden_constraint_report=args.hidden_constraint_report,
+        debt_calibration=args.debt_calibration,
+        ctg_library=args.ctg_library,
+    )
     report = write_certification_ladder_report(
         evidence_path=args.evidence,
         output_path=args.output,
         declared_level=args.declared_level,
+        report_artifacts=report_artifacts,
     )
     if args.json:
         _print_json(report)
@@ -1239,6 +1253,13 @@ def build_parser() -> argparse.ArgumentParser:
     certification_ladder.add_argument("--evidence", required=True, help="JSON evidence bundle for ladder evaluation.")
     certification_ladder.add_argument("--output", default=DEFAULT_CERTIFICATION_LADDER_REPORT_PATH, help="Path to write the ladder report JSON.")
     certification_ladder.add_argument("--declared-level", type=int, default=None, help="Optional declared ladder level to verify.")
+    certification_ladder.add_argument("--aix-construct-validity", default=None, help="Optional AIx construct-validity report JSON.")
+    certification_ladder.add_argument("--ablation-study", default=None, help="Optional AANA ablation-study report JSON.")
+    certification_ladder.add_argument("--lyapunov-stability", default=None, help="Optional Lyapunov stability report JSON.")
+    certification_ladder.add_argument("--spectral-stability", default=None, help="Optional spectral stability report JSON.")
+    certification_ladder.add_argument("--hidden-constraint-report", default=None, help="Optional hidden-constraint report JSON.")
+    certification_ladder.add_argument("--debt-calibration", default=None, help="Optional debt-calibration report JSON.")
+    certification_ladder.add_argument("--ctg-library", default=None, help="Optional CTG-library report JSON.")
     certification_ladder.add_argument("--json", action="store_true", help="Emit JSON.")
     certification_ladder.set_defaults(func=command_certification_ladder)
 

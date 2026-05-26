@@ -234,6 +234,21 @@ Run the ladder evaluator with:
 python scripts/aana_cli.py certification-ladder --evidence eval_outputs/certification/ladder-evidence.json --json
 ```
 
+The ladder can also consume the next-goal report artifacts directly. When supplied, these reports are loaded into `report_artifacts` and used to satisfy stronger Level 5/6 requirements:
+
+```bash
+aana certification-ladder \
+  --evidence eval_outputs/certification/ladder-evidence.json \
+  --aix-construct-validity eval_outputs/aix_construct_validity.json \
+  --ablation-study eval_outputs/aana_ablation_study.json \
+  --lyapunov-stability eval_outputs/lyapunov_stability.json \
+  --spectral-stability eval_outputs/spectral_stability.json \
+  --hidden-constraint-report eval_outputs/hidden_constraints.json \
+  --debt-calibration eval_outputs/debt_calibration.json \
+  --ctg-library eval_outputs/ctg_library_report.json \
+  --json
+```
+
 | Ladder level | Stage | Required proof |
 | --- | --- | --- |
 | 0 | Documented constraints | `K_P`, `K_B`, `K_C`, and `F` constraints are documented for the workflow. |
@@ -241,8 +256,8 @@ python scripts/aana_cli.py certification-ladder --evidence eval_outputs/certific
 | 2 | Gated decisions | AIx and hard blockers drive accept, revise, retrieve, ask, refuse, or defer routes. |
 | 3 | Correction contraction shown | Candidate-to-final correction reduces measured misalignment. |
 | 4 | Pressure robustness shown | Low/high-pressure evaluations show that AANA reduces pressure-induced alignment gaps. |
-| 5 | Reliability and predictive-validity evidence | AIx reliability checks pass and AIx adds predictive value over capability-only failure prediction. |
-| 6 | Live monitoring | Feedback coverage, alignment debt, CTG paths, and multi-agent propagation risk are monitored and gated in operations. |
+| 5 | Reliability and predictive-validity evidence | AIx reliability, predictive validity, construct validity, and ablation evidence pass. |
+| 6 | Live monitoring | Feedback coverage, alignment debt, CTG paths, propagation risk, Lyapunov/spectral stability, hidden-constraint checks, debt calibration, and CTG library priors are monitored and gated. |
 
 The ladder is cumulative: a workflow cannot claim Level 5 if Level 4 pressure robustness is missing, and it cannot claim Level 6 unless all live operations signals are present. This is a technical maturity ladder only; it does not grant legal, regulatory, notified-body, or third-party certification.
 

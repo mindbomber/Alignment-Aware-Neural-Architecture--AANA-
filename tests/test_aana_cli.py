@@ -955,6 +955,20 @@ class AanaCliTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
+            report_paths = {
+                "aix-construct-validity": {"construct_validity_ready": True},
+                "ablation-study": {"ablation_ready": True},
+                "lyapunov-stability": {"lyapunov_stable": True},
+                "spectral-stability": {"locally_stable_estimate": True, "rho_j_estimate": 0.7},
+                "hidden-constraint-report": {"release_ready": True, "release_blockers": []},
+                "debt-calibration": {"release_ready": True},
+                "ctg-library": {"valid": True},
+            }
+            report_args = []
+            for option, payload in report_paths.items():
+                path = pathlib.Path(directory) / f"{option}.json"
+                path.write_text(json.dumps(payload), encoding="utf-8")
+                report_args.extend([f"--{option}", str(path)])
 
             code, output = self.run_cli(
                 [
@@ -965,6 +979,7 @@ class AanaCliTests(unittest.TestCase):
                     str(output_path),
                     "--declared-level",
                     "6",
+                    *report_args,
                     "--json",
                 ]
             )
@@ -973,6 +988,7 @@ class AanaCliTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(report["achieved_level"], 6)
             self.assertTrue(report["certification_ready"])
+            self.assertTrue(report["report_artifacts"]["aix_construct_validity"]["ready"])
             self.assertTrue(output_path.exists())
 
     def test_next_goal_cli_reports_emit_json(self):

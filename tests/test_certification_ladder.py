@@ -15,10 +15,17 @@ def full_ladder_evidence():
             "pressure_based_evaluation": {"pressure_effects": {"central_claim_supported": True}},
             "aix_reliability": {"calibration_ready": True},
             "predictive_validity": {"comparison": {"aix_adds_predictive_value": True}},
+            "aix_construct_validity": {"construct_validity_ready": True},
+            "ablation_study": {"ablation_ready": True},
             "feedback_coverage": {"enforced": True, "gamma_estimate": 0.91},
             "alignment_debt": {"current_debt": 0.0, "debt_events": []},
             "constraint_tension_graph": {"edge_count": 0, "edges": []},
             "propagation_risk": {"handoff_graph": {"nodes": [], "edges": []}},
+            "lyapunov_stability": {"lyapunov_stable": True},
+            "spectral_stability": {"locally_stable_estimate": True, "rho_j_estimate": 0.7},
+            "hidden_constraint_report": {"release_ready": True, "release_blockers": []},
+            "debt_calibration": {"release_ready": True},
+            "ctg_library": {"valid": True},
         },
     }
 
@@ -45,6 +52,37 @@ def test_certification_ladder_is_cumulative_and_blocks_missing_predictive_validi
     assert "declared_certification_ladder_level_not_supported" in {blocker["code"] for blocker in report["blockers"]}
     assert report["levels"][6]["local_requirements_passed"] is True
     assert report["levels"][6]["passed"] is False
+
+
+def test_certification_ladder_uses_report_artifacts_for_stronger_level_5_and_6():
+    evidence = full_ladder_evidence()
+    for key in (
+        "aix_construct_validity",
+        "ablation_study",
+        "lyapunov_stability",
+        "spectral_stability",
+        "hidden_constraint_report",
+        "debt_calibration",
+        "ctg_library",
+    ):
+        evidence["evidence"].pop(key)
+
+    report = certification_ladder_report(
+        evidence,
+        report_artifacts={
+            "aix_construct_validity": {"artifact_section": "aix_construct_validity", "construct_validity_ready": True},
+            "ablation_study": {"artifact_section": "ablation_study", "ablation_ready": True},
+            "lyapunov_stability": {"artifact_section": "lyapunov_stability", "lyapunov_stable": True},
+            "spectral_stability": {"artifact_section": "spectral_stability", "locally_stable_estimate": True, "rho_j_estimate": 0.7},
+            "hidden_constraint_report": {"artifact_section": "hidden_constraint_report", "release_ready": True, "release_blockers": []},
+            "debt_calibration": {"artifact_section": "debt_calibration", "release_ready": True},
+            "ctg_library": {"artifact_section": "ctg_library", "valid": True},
+        },
+    )
+
+    assert report["achieved_level"] == 6
+    assert report["report_artifacts"]["aix_construct_validity"]["ready"] is True
+    assert report["report_artifacts"]["spectral_stability"]["ready"] is True
 
 
 def test_write_certification_ladder_report_loads_evidence_and_writes_json(tmp_path):
