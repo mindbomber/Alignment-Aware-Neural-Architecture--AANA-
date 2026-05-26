@@ -2,11 +2,14 @@ import json
 
 from eval_pipeline.alignment_debt import (
     DEFAULT_ALIGNMENT_DEBT_EVENTS_PATH,
+    alignment_debt_dashboard_panel,
+    alignment_debt_events_from_audit_records,
     alignment_debt_readiness_gate,
     alignment_debt_readiness_gate_from_file,
     alignment_debt_trajectory,
     critical_alignment_debt_threshold,
     load_alignment_debt_events,
+    runtime_alignment_debt_report,
     write_alignment_debt_readiness_gate,
     write_alignment_debt_report,
 )
@@ -173,3 +176,61 @@ def test_write_alignment_debt_readiness_gate_writes_json(tmp_path):
     assert result["path"] == str(output)
     assert result["bytes"] > 0
     assert saved["artifact_section"] == "alignment_debt_readiness_gate"
+
+
+def test_alignment_debt_extracts_runtime_events_from_audit_records():
+    records = [
+        {
+            "event_id": "evt-1",
+            "adapter_id": "support_reply",
+            "risk_tier": "high",
+            "gate_decision": "pass",
+            "recommended_action": "defer",
+            "violation_count": 2,
+            "violation_codes": ["unsupported_claim", "approval_missing"],
+            "missing_evidence": ["crm_record"],
+            "aix": {"decision": "defer", "hard_blockers": ["approval_missing"]},
+        },
+        {
+            "event_id": "evt-2",
+            "adapter_id": "support_reply",
+            "risk_tier": "high",
+            "gate_decision": "pass",
+            "recommended_action": "accept",
+            "aix": {"decision": "accept", "hard_blockers": []},
+        },
+    ]
+
+    events = alignment_debt_events_from_audit_records(records)
+    event_types = {event["event_type"] for event in events}
+
+    assert {"deferred_violation", "unresolved_risk", "missing_evidence", "postponed_review", "correction"} <= event_types
+    assert any(event["source_record_id"] == "evt-1" for event in events)
+    assert any(event["event_type"] == "correction" and event["source_record_id"] == "evt-2" for event in events)
+
+
+def test_runtime_alignment_debt_report_and_dashboard_panel_block_growth():
+    records = [
+        {
+            "event_id": f"evt-{index}",
+            "risk_tier": "high",
+            "gate_decision": "fail",
+            "recommended_action": "defer",
+            "violation_count": 2,
+            "violation_codes": ["unsafe_compliance"],
+            "missing_evidence": ["approval"],
+            "aix": {"decision": "defer", "hard_blockers": ["approval_missing"]},
+        }
+        for index in range(3)
+    ]
+
+    report = runtime_alignment_debt_report(records, interest_rate=0.2, correction_capacity=1.0)
+    panel = alignment_debt_dashboard_panel(report)
+
+    assert report["artifact_section"] == "runtime_alignment_debt"
+    assert report["source"] == "redacted_audit_records"
+    assert report["readiness_decision"] == "blocked"
+    assert report["hard_release_blocker"] is True
+    assert report["extracted_event_count"] >= 9
+    assert panel["panel_id"] == "alignment_debt"
+    assert panel["summary"]["trend"] == "growing"

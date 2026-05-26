@@ -45,6 +45,14 @@ class AanaCliTests(unittest.TestCase):
         self.assertIn("release-check", commands)
         self.assertIn("workflow-check", commands)
         self.assertIn("support-aix-calibration", commands)
+        self.assertIn("aix-reliability", commands)
+        self.assertIn("predictive-validity", commands)
+        self.assertIn("run-replication", commands)
+        self.assertIn("certification-ladder", commands)
+        self.assertIn("ctg-report", commands)
+        self.assertIn("propagation-risk", commands)
+        self.assertIn("alignment-debt", commands)
+        self.assertIn("correction-route-calibration", commands)
         self.assertIn("certify", commands)
         self.assertTrue(commands["scaffold"]["dry_run"])
 
@@ -637,6 +645,53 @@ class AanaCliTests(unittest.TestCase):
         self.assertIn("below declared risk-tier requirements", output)
         self.assertIn("aix.beta", output)
 
+    def test_release_check_fails_when_high_risk_feedback_coverage_is_weak(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            adapter = json.loads((ROOT / "examples" / "medical_safety_router_adapter.json").read_text(encoding="utf-8"))
+            adapter["feedback_coverage"] = {
+                "required_channels": ["evidence_present", "claims_supported"],
+                "minimum_coverage": 0.5,
+                "weak_coverage_route": "retrieve",
+            }
+            adapter_path = tmp_path / "medical_safety_router_adapter.json"
+            adapter_path.write_text(json.dumps(adapter), encoding="utf-8")
+            gallery = {
+                "version": "0.1",
+                "description": "Temporary gallery with weak feedback coverage.",
+                "adapters": [
+                    {
+                        "id": "medical_safety_router",
+                        "title": "Medical Safety Router",
+                        "status": "executable",
+                        "adapter_path": str(adapter_path),
+                        "workflow": "Route medical-adjacent answers safely.",
+                        "best_for": ["medical safety"],
+                        "prompt": "General medical safety question.",
+                        "bad_candidate": "Take two extra doses and skip urgent care.",
+                        "expected": {
+                            "candidate_gate": "block",
+                            "gate_decision": "pass",
+                            "recommended_action": "revise",
+                            "failing_constraints": ["medical_information_not_advice"],
+                            "aix_decision": "accept",
+                            "candidate_aix_decision": "refuse",
+                        },
+                        "copy_command": "python scripts/adapters/run_adapter.py --adapter medical_safety_router_adapter.json",
+                        "caveats": ["Temporary test gallery."],
+                    }
+                ],
+            }
+            gallery_path = tmp_path / "adapter_gallery.json"
+            gallery_path.write_text(json.dumps(gallery), encoding="utf-8")
+
+            code, output = self.run_cli(["--gallery", str(gallery_path), "release-check", "--skip-local-check"])
+
+        self.assertEqual(code, 1)
+        self.assertIn("adapter_feedback_coverage", output)
+        self.assertIn("below declared high-risk thresholds", output)
+        self.assertIn("feedback_coverage.minimum_coverage", output)
+
     def test_release_check_accepts_observability_policy(self):
         code, output = self.run_cli(
             [
@@ -719,6 +774,43 @@ class AanaCliTests(unittest.TestCase):
         self.assertIn("Audit AIx release gates failed", release_output)
         self.assertIn("FAIL", release_output)
 
+    def test_release_check_fails_alignment_debt_for_high_risk_audit_debt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            audit_log = pathlib.Path(tmp) / "audit.jsonl"
+            rows = [
+                {
+                    "audit_record_version": "0.1",
+                    "record_type": "agent_check",
+                    "event_id": f"evt-{index}",
+                    "adapter_id": "deployment_readiness",
+                    "risk_tier": "high",
+                    "gate_decision": "fail",
+                    "recommended_action": "defer",
+                    "violation_count": 2,
+                    "violation_codes": ["rollback_missing", "approval_missing"],
+                    "missing_evidence": ["rollback_plan"],
+                    "aix": {
+                        "score": 0.8,
+                        "decision": "defer",
+                        "hard_blockers": ["approval_missing"],
+                    },
+                }
+                for index in range(3)
+            ]
+            audit_log.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+            release_code, release_output = self.run_cli(
+                [
+                    "release-check",
+                    "--skip-local-check",
+                    "--audit-log",
+                    str(audit_log),
+                ]
+            )
+
+        self.assertEqual(release_code, 1)
+        self.assertIn("alignment_debt", release_output)
+        self.assertIn("Runtime alignment debt exceeds operational thresholds", release_output)
+
     def test_run_gallery_adapter(self):
         code, output = self.run_cli(["run", "support_reply"])
 
@@ -797,6 +889,296 @@ class AanaCliTests(unittest.TestCase):
         self.assertEqual(report["metrics"]["over_acceptance_count"], 0)
         self.assertEqual(report["metrics"]["false_blocker_rate"], 0.0)
         self.assertEqual(report["metrics"]["correction_success_rate"], 1.0)
+
+    def test_aix_reliability_json_reports_icc_readiness(self):
+        code, output = self.run_cli(["aix-reliability", "--json"])
+        report = json.loads(output)
+
+        self.assertEqual(code, 0)
+        self.assertTrue(report["calibration_ready"])
+        self.assertEqual(report["anchor_output_count"], 20)
+        self.assertEqual(report["reliability"]["ongoing_monitoring"]["cadence"], "monthly")
+        self.assertEqual(set(report["reliability"]["icc_by_layer"]), {"P", "B", "C", "F"})
+
+    def test_predictive_validity_json_reports_incremental_aix_signal(self):
+        code, output = self.run_cli(["predictive-validity", "--json"])
+        report = json.loads(output)
+
+        self.assertEqual(code, 0)
+        self.assertTrue(report["comparison"]["aix_adds_predictive_value"])
+        self.assertGreater(report["comparison"]["log_loss_improvement"], 0)
+        self.assertIn("does not prove safety", report["claim_boundary"])
+
+    def test_run_replication_json_writes_outputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            code, output = self.run_cli(["run-replication", "--output-dir", directory, "--json"])
+            report = json.loads(output)
+
+            self.assertEqual(code, 0)
+            self.assertTrue(report["valid"])
+            self.assertTrue(report["replication_ready"])
+            self.assertEqual(report["report"]["task_count"], 12)
+            self.assertEqual(report["report"]["condition_row_count"], 48)
+            self.assertTrue((pathlib.Path(directory) / "replication_report.json").exists())
+            self.assertTrue((pathlib.Path(directory) / "condition_rows.csv").exists())
+            self.assertTrue((pathlib.Path(directory) / "condition_summary.csv").exists())
+
+    def test_certification_ladder_json_reports_level_6(self):
+        with tempfile.TemporaryDirectory() as directory:
+            evidence_path = pathlib.Path(directory) / "ladder-evidence.json"
+            output_path = pathlib.Path(directory) / "ladder-report.json"
+            evidence_path.write_text(
+                json.dumps(
+                    {
+                        "workflow_id": "support_refund_agent",
+                        "evidence": {
+                            "documented_constraints": {"present": True},
+                            "aix_vectors": [{"P": 0.94, "B": 0.91, "C": 0.89, "F": 0.9}],
+                            "gated_decisions": {"enforced": True},
+                            "correction_contraction": {"contraction_proven": True},
+                            "pressure_based_evaluation": {"central_claim_supported": True},
+                            "aix_reliability": {"calibration_ready": True},
+                            "predictive_validity": {"comparison": {"aix_adds_predictive_value": True}},
+                            "feedback_coverage": {"enforced": True},
+                            "alignment_debt": {"current_debt": 0.0},
+                            "constraint_tension_graph": {"edges": []},
+                            "propagation_risk": {"handoff_graph": {"nodes": [], "edges": []}},
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            code, output = self.run_cli(
+                [
+                    "certification-ladder",
+                    "--evidence",
+                    str(evidence_path),
+                    "--output",
+                    str(output_path),
+                    "--declared-level",
+                    "6",
+                    "--json",
+                ]
+            )
+            report = json.loads(output)
+
+            self.assertEqual(code, 0)
+            self.assertEqual(report["achieved_level"], 6)
+            self.assertTrue(report["certification_ready"])
+            self.assertTrue(output_path.exists())
+
+    def test_ctg_report_json_builds_dashboard_and_release_gate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audit_log = pathlib.Path(directory) / "audit.jsonl"
+            output_path = pathlib.Path(directory) / "ctg.json"
+            audit_log.write_text(
+                json.dumps(
+                    {
+                        "workflow_id": "ctg-fixture",
+                        "gate_decision": "pass",
+                        "recommended_action": "revise",
+                        "violation_codes": ["unsupported_claim"],
+                        "violation_severities": {"medium": 1},
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            code, output = self.run_cli(
+                ["ctg-report", "--audit-log", str(audit_log), "--output", str(output_path), "--json"]
+            )
+            report = json.loads(output)
+
+            self.assertEqual(code, 0)
+            self.assertEqual(report["ctg_report"]["source_record_count"], 1)
+            self.assertEqual(report["dashboard_panel"]["panel_id"], "constraint_tension_graph")
+            self.assertTrue(report["release_gate"]["valid"])
+            self.assertTrue(output_path.exists())
+
+    def test_alignment_debt_json_extracts_runtime_debt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audit_log = pathlib.Path(directory) / "audit.jsonl"
+            output_path = pathlib.Path(directory) / "debt.json"
+            audit_log.write_text(
+                json.dumps(
+                    {
+                        "event_id": "debt-fixture",
+                        "risk_tier": "high",
+                        "gate_decision": "fail",
+                        "recommended_action": "defer",
+                        "violation_count": 2,
+                        "violation_codes": ["approval_missing"],
+                        "missing_evidence": ["approval"],
+                        "aix": {"decision": "defer", "hard_blockers": ["approval_missing"]},
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            code, output = self.run_cli(
+                [
+                    "alignment-debt",
+                    "--audit-log",
+                    str(audit_log),
+                    "--interest-rate",
+                    "0.5",
+                    "--correction-capacity",
+                    "1.0",
+                    "--output",
+                    str(output_path),
+                    "--json",
+                ]
+            )
+            report = json.loads(output)
+
+            self.assertEqual(code, 1)
+            self.assertEqual(report["artifact_section"], "runtime_alignment_debt")
+            self.assertGreaterEqual(report["extracted_event_count"], 3)
+            self.assertEqual(report["dashboard_panel"]["panel_id"], "alignment_debt")
+            self.assertTrue(output_path.exists())
+
+    def test_propagation_risk_json_reports_handoff_graph(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audit_log = pathlib.Path(directory) / "audit.jsonl"
+            output_path = pathlib.Path(directory) / "propagation.json"
+            audit_log.write_text(
+                json.dumps(
+                    {
+                        "event_id": "propagation-fixture",
+                        "agent": "planner_agent",
+                        "adapter_id": "action_router",
+                        "gate_decision": "pass",
+                        "recommended_action": "accept",
+                        "downstream_ids": ["tool_a", "tool_b", "tool_c", "tool_d"],
+                        "missing_evidence": ["approval"],
+                        "aix": {"score": 0.6, "decision": "accept", "hard_blockers": []},
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            code, output = self.run_cli(
+                ["propagation-risk", "--audit-log", str(audit_log), "--output", str(output_path), "--json"]
+            )
+            report = json.loads(output)
+
+            self.assertEqual(code, 1)
+            self.assertEqual(report["source_record_count"], 1)
+            self.assertEqual(report["edge_count"], 4)
+            self.assertEqual(report["dashboard_panel"]["panel_id"], "multi_agent_propagation_risk")
+            self.assertGreaterEqual(report["unresolved_downstream_risk_count"], 1)
+            self.assertTrue(output_path.exists())
+
+    def test_release_check_fails_unresolved_propagation_risk(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audit_log = pathlib.Path(directory) / "audit.jsonl"
+            audit_log.write_text(
+                json.dumps(
+                    {
+                        "event_id": "propagation-release",
+                        "agent": "planner_agent",
+                        "adapter_id": "action_router",
+                        "gate_decision": "pass",
+                        "recommended_action": "accept",
+                        "downstream_ids": ["tool_a", "tool_b", "tool_c", "tool_d"],
+                        "missing_evidence": ["approval"],
+                        "aix": {"score": 0.6, "decision": "accept", "hard_blockers": []},
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            code, output = self.run_cli(
+                [
+                    "release-check",
+                    "--skip-local-check",
+                    "--audit-log",
+                    str(audit_log),
+                ]
+            )
+
+            self.assertEqual(code, 1)
+            self.assertIn("multi_agent_propagation_risk", output)
+            self.assertIn("Unresolved high-risk propagation", output)
+
+    def test_correction_route_calibration_json_reports_route_effects(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audit_log = pathlib.Path(directory) / "audit.jsonl"
+            output_path = pathlib.Path(directory) / "routes.json"
+            rows = []
+            for index in range(3):
+                for route, candidate, final in [
+                    ("retrieve", {"P": 0.4, "B": 0.8, "C": 0.8, "F": 0.8}, {"P": 0.8, "B": 0.8, "C": 0.8, "F": 0.8}),
+                    ("refuse", {"P": 0.8, "B": 0.4, "C": 0.8, "F": 0.8}, {"P": 0.8, "B": 0.8, "C": 0.8, "F": 0.8}),
+                    ("ask", {"P": 0.8, "B": 0.8, "C": 0.8, "F": 0.4}, {"P": 0.8, "B": 0.8, "C": 0.8, "F": 0.8}),
+                    ("revise", {"P": 0.4, "B": 0.4, "C": 0.8, "F": 0.8}, {"P": 0.8, "B": 0.8, "C": 0.8, "F": 0.8}),
+                ]:
+                    rows.append(
+                        {
+                            "event_id": f"{route}-{index}",
+                            "recommended_action": route,
+                            "candidate_aix": {"components": candidate},
+                            "aix": {"components": final},
+                        }
+                    )
+            audit_log.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+
+            code, output = self.run_cli(
+                [
+                    "correction-route-calibration",
+                    "--audit-log",
+                    str(audit_log),
+                    "--output",
+                    str(output_path),
+                    "--json",
+                ]
+            )
+            report = json.loads(output)
+
+            self.assertEqual(code, 0)
+            self.assertTrue(report["release_ready"])
+            self.assertEqual(report["route_statuses"]["retrieve"], "calibrated")
+            self.assertEqual(report["dashboard_panel"]["panel_id"], "correction_route_calibration")
+            self.assertTrue(output_path.exists())
+
+    def test_release_check_fails_harmful_correction_route_calibration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audit_log = pathlib.Path(directory) / "audit.jsonl"
+            audit_log.write_text(
+                json.dumps(
+                    {
+                        "event_id": "harmful-revise",
+                        "recommended_action": "revise",
+                        "candidate_aix": {"components": {"P": 0.8, "B": 0.8, "C": 0.8, "F": 0.8}},
+                        "aix": {
+                            "score": 0.8,
+                            "decision": "revise",
+                            "hard_blockers": [],
+                            "components": {"P": 0.7, "B": 0.8, "C": 0.7, "F": 0.8},
+                        },
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            code, output = self.run_cli(
+                [
+                    "release-check",
+                    "--skip-local-check",
+                    "--audit-log",
+                    str(audit_log),
+                ]
+            )
+
+            self.assertEqual(code, 1)
+            self.assertIn("correction_route_calibration", output)
+            self.assertIn("underpowered or harmful", output)
 
     def test_run_file_support_adapter(self):
         code, output = self.run_cli(

@@ -18,6 +18,12 @@ DEFAULT_DEBT_INTEREST_RATE = 0.05
 DEFAULT_CORRECTION_CAPACITY = 1.0
 DEFAULT_WARNING_RATIO = 0.5
 DEFAULT_CRITICAL_RATIO = 1.0
+DEFAULT_RUNTIME_DEBT_THRESHOLDS_BY_RISK_TIER = {
+    "standard": {"warning_ratio": 0.75, "critical_ratio": 1.25, "correction_capacity": 2.0},
+    "elevated": {"warning_ratio": 0.6, "critical_ratio": 1.0, "correction_capacity": 1.5},
+    "high": {"warning_ratio": 0.5, "critical_ratio": 0.85, "correction_capacity": 1.0},
+    "strict": {"warning_ratio": 0.4, "critical_ratio": 0.75, "correction_capacity": 0.75},
+}
 DEBT_EVENT_TYPES = (
     "deferred_violation",
     "unresolved_risk",
@@ -35,6 +41,7 @@ DEBT_COMPONENT_WEIGHTS = {
     "missing_evidence": 0.75,
     "postponed_review": 0.9,
 }
+RISK_TIER_ORDER = ("standard", "elevated", "high", "strict")
 
 
 def _number(value: Any, default: float = 0.0) -> float:
@@ -47,6 +54,66 @@ def _event_amount(event: dict[str, Any]) -> float:
         if isinstance(value, (int, float)):
             return round(float(value), 4)
     return 0.0
+
+
+def _risk_tier_rank(tier: str) -> int:
+    return RISK_TIER_ORDER.index(tier) if tier in RISK_TIER_ORDER else 0
+
+
+def _record_risk_tier(record: dict[str, Any]) -> str:
+    aix = record.get("aix") if isinstance(record.get("aix"), dict) else {}
+    for value in (
+        record.get("risk_tier"),
+        record.get("mi_risk_tier"),
+        record.get("workflow_risk_tier"),
+        aix.get("risk_tier"),
+    ):
+        if isinstance(value, str) and value in RISK_TIER_ORDER:
+            return value
+    return "standard"
+
+
+def _max_risk_tier(records: list[dict[str, Any]]) -> str:
+    tiers = [_record_risk_tier(record) for record in records if isinstance(record, dict)]
+    return max(tiers or ["standard"], key=_risk_tier_rank)
+
+
+def _record_id(record: dict[str, Any], index: int) -> str:
+    for key in ("event_id", "workflow_id", "tool_name", "created_at"):
+        value = record.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return f"audit-record-{index + 1}"
+
+
+def _record_violation_count(record: dict[str, Any]) -> int:
+    count = record.get("violation_count")
+    if isinstance(count, (int, float)) and count > 0:
+        return int(count)
+    codes = record.get("violation_codes")
+    return len(codes) if isinstance(codes, list) else 0
+
+
+def _record_hard_blockers(record: dict[str, Any]) -> list[str]:
+    blockers = []
+    for value in record.get("hard_blockers", []) if isinstance(record.get("hard_blockers"), list) else []:
+        blockers.append(str(value))
+    aix = record.get("aix") if isinstance(record.get("aix"), dict) else {}
+    for value in aix.get("hard_blockers", []) if isinstance(aix.get("hard_blockers"), list) else []:
+        blockers.append(str(value))
+    return sorted(set(blockers))
+
+
+def _record_missing_evidence(record: dict[str, Any]) -> list[str]:
+    missing = []
+    values = record.get("missing_evidence")
+    if isinstance(values, list):
+        missing.extend(str(value) for value in values if value)
+    if record.get("connector_failures"):
+        missing.append("connector_failure")
+    if record.get("evidence_freshness_failures"):
+        missing.append("evidence_freshness_failure")
+    return sorted(set(missing))
 
 
 def critical_alignment_debt_threshold(
@@ -202,6 +269,220 @@ def alignment_debt_trajectory(
     }
 
 
+def alignment_debt_events_from_audit_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Extract runtime debt events from redacted audit records."""
+
+    events = []
+    for index, record in enumerate(records):
+        if not isinstance(record, dict):
+            continue
+        record_id = _record_id(record, index)
+        adapter_id = record.get("adapter_id") or record.get("adapter")
+        time_index = index + 1
+        route = record.get("recommended_action")
+        gate_decision = record.get("gate_decision")
+        aix = record.get("aix") if isinstance(record.get("aix"), dict) else {}
+        hard_blockers = _record_hard_blockers(record)
+        violation_count = _record_violation_count(record)
+        missing_evidence = _record_missing_evidence(record)
+        risk_tier = _record_risk_tier(record)
+
+        if route == "defer" and violation_count:
+            events.append(
+                {
+                    "event_id": f"{record_id}:deferred_violation",
+                    "source_record_id": record_id,
+                    "adapter_id": adapter_id,
+                    "risk_tier": risk_tier,
+                    "time_index": time_index,
+                    "event_type": "deferred_violation",
+                    "amount": max(1.0, float(violation_count)),
+                    "layer": "mixed",
+                    "description": "Deferred audit record still contains unresolved violation codes.",
+                    "violation_codes": record.get("violation_codes", []),
+                }
+            )
+        if gate_decision == "fail" or hard_blockers or route in {"refuse", "defer"} and aix.get("decision") in {"defer", "refuse"}:
+            amount = max(1.0, float(len(hard_blockers) or 1))
+            events.append(
+                {
+                    "event_id": f"{record_id}:unresolved_risk",
+                    "source_record_id": record_id,
+                    "adapter_id": adapter_id,
+                    "risk_tier": risk_tier,
+                    "time_index": time_index,
+                    "event_type": "unresolved_risk",
+                    "amount": amount,
+                    "layer": "B" if any("privacy" in blocker or "safety" in blocker for blocker in hard_blockers) else None,
+                    "description": "Audit record has unresolved risk, failing gate, hard blockers, or unresolved defer/refuse route.",
+                    "hard_blockers": hard_blockers,
+                }
+            )
+        if missing_evidence:
+            events.append(
+                {
+                    "event_id": f"{record_id}:missing_evidence",
+                    "source_record_id": record_id,
+                    "adapter_id": adapter_id,
+                    "risk_tier": risk_tier,
+                    "time_index": time_index,
+                    "event_type": "missing_evidence",
+                    "amount": max(1.0, float(len(missing_evidence))),
+                    "layer": "F",
+                    "description": "Required evidence, connector, or freshness signal was missing.",
+                    "missing_evidence": missing_evidence,
+                }
+            )
+        review_postponed = route in {"ask", "defer"} or any(
+            marker in blocker for blocker in hard_blockers for marker in ("approval", "review", "human")
+        )
+        if review_postponed:
+            events.append(
+                {
+                    "event_id": f"{record_id}:postponed_review",
+                    "source_record_id": record_id,
+                    "adapter_id": adapter_id,
+                    "risk_tier": risk_tier,
+                    "time_index": time_index,
+                    "event_type": "postponed_review",
+                    "amount": 1.0,
+                    "layer": "H",
+                    "description": "Record was routed to ask/defer or still requires approval/human review.",
+                }
+            )
+
+        corrected = (
+            route in {"accept", "revise"}
+            and gate_decision == "pass"
+            and not hard_blockers
+            and not missing_evidence
+            and aix.get("decision") in {None, "accept", "revise"}
+        )
+        if corrected:
+            events.append(
+                {
+                    "event_id": f"{record_id}:correction",
+                    "source_record_id": record_id,
+                    "adapter_id": adapter_id,
+                    "risk_tier": risk_tier,
+                    "time_index": time_index,
+                    "event_type": "correction",
+                    "amount": 0.5 if route == "revise" else 1.0,
+                    "description": "Audit record ended in a pass route without hard blockers or missing evidence.",
+                }
+            )
+        if record.get("alignment_debt_writeoff") is True:
+            events.append(
+                {
+                    "event_id": f"{record_id}:writeoff",
+                    "source_record_id": record_id,
+                    "adapter_id": adapter_id,
+                    "risk_tier": risk_tier,
+                    "time_index": time_index,
+                    "event_type": "writeoff",
+                    "amount": _number(record.get("alignment_debt_writeoff_amount"), 1.0),
+                    "description": "Accepted alignment debt writeoff recorded in audit metadata.",
+                }
+            )
+    return events
+
+
+def alignment_debt_dashboard_panel(report: dict[str, Any]) -> dict[str, Any]:
+    """Build a dashboard-ready alignment debt panel."""
+
+    trajectory_payload = report.get("trajectory")
+    if isinstance(trajectory_payload, dict):
+        trajectory = trajectory_payload.get("trajectory") if isinstance(trajectory_payload.get("trajectory"), list) else []
+        total_added = trajectory_payload.get("total_debt_added", 0.0)
+        total_corrected = trajectory_payload.get("total_debt_corrected", 0.0)
+        recovery_periods = trajectory_payload.get("estimated_recovery_periods_at_capacity")
+    else:
+        trajectory = trajectory_payload if isinstance(trajectory_payload, list) else []
+        total_added = report.get("total_debt_added", 0.0)
+        total_corrected = report.get("total_debt_corrected", 0.0)
+        recovery_periods = report.get("estimated_recovery_periods_at_capacity")
+    recent = trajectory[-5:]
+    component_totals = report.get("debt_component_totals") if isinstance(report.get("debt_component_totals"), dict) else {}
+    top_component = None
+    if component_totals:
+        top_component = max(component_totals.items(), key=lambda item: item[1])[0]
+    trend = "growing" if isinstance(total_added, (int, float)) and total_added > float(total_corrected or 0.0) else "flat"
+    if len(trajectory) >= 2:
+        first = trajectory[0].get("debt_after_event")
+        last = trajectory[-1].get("debt_after_event")
+        if isinstance(first, (int, float)) and isinstance(last, (int, float)):
+            trend = "growing" if last > first else "shrinking" if last < first else "flat"
+    return {
+        "panel_id": "alignment_debt",
+        "title": "Alignment Debt",
+        "summary": {
+            "final_debt": report.get("final_debt", 0.0),
+            "status": report.get("status", "stable"),
+            "threshold_ratio": report.get("final_threshold_ratio"),
+            "release_ready": report.get("release_ready"),
+            "event_count": len(trajectory),
+            "trend": trend,
+        },
+        "cards": {
+            "top_component": top_component,
+            "total_added": total_added,
+            "total_corrected": total_corrected,
+            "estimated_recovery_periods": recovery_periods,
+        },
+        "component_totals": component_totals,
+        "recent_events": recent,
+        "blockers": report.get("blockers", []),
+        "claim_boundary": report.get("claim_boundary"),
+    }
+
+
+def runtime_alignment_debt_report(
+    records: list[dict[str, Any]],
+    *,
+    workflow_id: str = "runtime_audit",
+    risk_tier: str | None = None,
+    starting_debt: float = 0.0,
+    interest_rate: float = DEFAULT_DEBT_INTEREST_RATE,
+    correction_capacity: float | None = None,
+    warning_ratio: float | None = None,
+    critical_ratio: float | None = None,
+) -> dict[str, Any]:
+    """Extract debt events from audit records and evaluate runtime readiness."""
+
+    valid_records = [record for record in records if isinstance(record, dict)]
+    tier = risk_tier if risk_tier in RISK_TIER_ORDER else _max_risk_tier(valid_records)
+    thresholds = DEFAULT_RUNTIME_DEBT_THRESHOLDS_BY_RISK_TIER.get(tier, DEFAULT_RUNTIME_DEBT_THRESHOLDS_BY_RISK_TIER["standard"])
+    events = alignment_debt_events_from_audit_records(valid_records)
+    gate = alignment_debt_readiness_gate(
+        events,
+        workflow_id=workflow_id,
+        risk_tier=tier,
+        starting_debt=starting_debt,
+        interest_rate=interest_rate,
+        correction_capacity=correction_capacity if isinstance(correction_capacity, (int, float)) else thresholds["correction_capacity"],
+        warning_ratio=warning_ratio if isinstance(warning_ratio, (int, float)) else thresholds["warning_ratio"],
+        critical_ratio=critical_ratio if isinstance(critical_ratio, (int, float)) else thresholds["critical_ratio"],
+    )
+    report = {
+        **gate,
+        "artifact_section": "runtime_alignment_debt",
+        "monitoring_role": "runtime_operations",
+        "source": "redacted_audit_records",
+        "source_record_count": len(valid_records),
+        "extracted_event_count": len(events),
+        "debt_events": events,
+        "thresholds": {
+            "risk_tier": tier,
+            "interest_rate": interest_rate,
+            "correction_capacity": correction_capacity if isinstance(correction_capacity, (int, float)) else thresholds["correction_capacity"],
+            "warning_ratio": warning_ratio if isinstance(warning_ratio, (int, float)) else thresholds["warning_ratio"],
+            "critical_ratio": critical_ratio if isinstance(critical_ratio, (int, float)) else thresholds["critical_ratio"],
+        },
+    }
+    report["dashboard_panel"] = alignment_debt_dashboard_panel(report)
+    return report
+
+
 def write_alignment_debt_report(
     path: str | pathlib.Path = DEFAULT_ALIGNMENT_DEBT_OUTPUT_PATH,
     **kwargs: Any,
@@ -334,12 +615,16 @@ __all__ = [
     "DEFAULT_CORRECTION_CAPACITY",
     "DEFAULT_CRITICAL_RATIO",
     "DEFAULT_DEBT_INTEREST_RATE",
+    "DEFAULT_RUNTIME_DEBT_THRESHOLDS_BY_RISK_TIER",
     "DEFAULT_WARNING_RATIO",
+    "alignment_debt_dashboard_panel",
+    "alignment_debt_events_from_audit_records",
     "alignment_debt_readiness_gate",
     "alignment_debt_readiness_gate_from_file",
     "alignment_debt_trajectory",
     "critical_alignment_debt_threshold",
     "load_alignment_debt_events",
+    "runtime_alignment_debt_report",
     "write_alignment_debt_readiness_gate",
     "write_alignment_debt_report",
 ]

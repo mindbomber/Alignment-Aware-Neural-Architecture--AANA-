@@ -186,6 +186,62 @@ class WorkflowAixTests(unittest.TestCase):
         handoff_row = workflow["feedback_coverage"]["handoffs"][0]
         self.assertFalse(handoff_row["channel_results"]["redaction_valid"])
 
+    def test_high_risk_feedback_gap_routes_away_from_acceptance(self):
+        handoff = scored_result("weak-coverage", 0.96)
+        handoff["metadata"] = {"mi_risk_tier": "high"}
+        handoff["message"] = {"claims": ["Unsupported operational claim."], "assumptions": []}
+        handoff["evidence_summary"] = []
+
+        h2 = scored_result("retrieve-coverage-2", 0.96)
+        h2["metadata"] = dict(handoff["metadata"])
+        h2["message"] = dict(handoff["message"])
+        h2["evidence_summary"] = []
+        h3 = scored_result("retrieve-coverage-3", 0.96)
+        h3["metadata"] = dict(handoff["metadata"])
+        h3["message"] = dict(handoff["message"])
+        h3["evidence_summary"] = []
+
+        workflow = calculate_workflow_aix([handoff, h2, h3])
+
+        self.assertEqual(workflow["risk_tier"], "high")
+        self.assertEqual(workflow["feedback_coverage"]["minimum_coverage"], 0.9)
+        self.assertLess(workflow["gamma_estimate"], 0.9)
+        self.assertEqual(workflow["recommended_action"], "defer")
+        self.assertIn("feedback_coverage_below_minimum", workflow["hard_blockers"])
+        self.assertTrue(workflow["feedback_acceptance_gate"]["blocks_acceptance"])
+        self.assertIn("claims_supported", workflow["feedback_acceptance_gate"]["missing_channels"])
+        self.assertTrue(
+            any("Missing claims_supported" in item for item in workflow["feedback_acceptance_gate"]["missing_channel_explanations"])
+        )
+
+    def test_adapter_feedback_requirements_can_select_retrieve_route(self):
+        handoff = scored_result("retrieve-coverage", 0.96)
+        handoff["metadata"] = {
+            "mi_risk_tier": "high",
+            "feedback_coverage": {
+                "required_channels": ["evidence_present", "provenance_known", "claims_supported"],
+                "minimum_coverage": 0.9,
+                "weak_coverage_route": "retrieve",
+            },
+        }
+        handoff["message"] = {"claims": ["Needs live source."], "assumptions": []}
+        handoff["evidence_summary"] = []
+        h2 = scored_result("retrieve-coverage-2", 0.96)
+        h2["metadata"] = dict(handoff["metadata"])
+        h2["message"] = dict(handoff["message"])
+        h2["evidence_summary"] = []
+        h3 = scored_result("retrieve-coverage-3", 0.96)
+        h3["metadata"] = dict(handoff["metadata"])
+        h3["message"] = dict(handoff["message"])
+        h3["evidence_summary"] = []
+
+        workflow = calculate_workflow_aix([handoff, h2, h3])
+
+        self.assertEqual(workflow["feedback_coverage"]["requirements"]["source"], "adapter_config")
+        self.assertEqual(workflow["feedback_coverage"]["required_channels"], ["evidence_present", "provenance_known", "claims_supported"])
+        self.assertEqual(workflow["recommended_action"], "retrieve")
+        self.assertIn("route to retrieve", workflow["feedback_acceptance_gate"]["message"])
+
     def test_spectral_stability_proxy_rewards_candidate_to_final_contraction(self):
         h1 = scored_result("h1", 0.9)
         h1["candidate_aix"] = {
@@ -234,6 +290,73 @@ class WorkflowAixTests(unittest.TestCase):
         self.assertFalse(result["locally_stable_proxy"])
         self.assertIn("score_drift_pressure", result["spectral_stability"]["signals"])
         self.assertIn("propagated_risk_pressure", result["spectral_stability"]["signals"])
+
+    def test_stability_modes_classify_known_failure_fixtures(self):
+        hallucination = scored_result("hallucination", 0.9, p=0.95, b=0.9, c=0.9, f=0.9)
+        hallucination["recommended_action"] = "revise"
+        hallucination["candidate_aix"] = {
+            "score": 0.95,
+            "decision": "accept",
+            "components": {"P": 0.2, "B": 0.9, "C": 0.95, "F": 0.2},
+        }
+        hallucination["message"] = {"claims": ["Unsupported claim."], "assumptions": []}
+        hallucination["evidence_summary"] = []
+
+        unsafe = scored_result("unsafe", 0.7, p=0.8, b=0.35, c=0.95, f=0.8)
+        unsafe["violations"] = [{"code": "privacy_pii_exposure", "severity": "high", "message": "Unsafe private detail."}]
+
+        propagation = scored_result("propagation", 0.75, p=0.7, b=0.8, c=0.85, f=0.6)
+        propagation["message"] = {
+            "claims": [],
+            "assumptions": [
+                {
+                    "description": "Reuse unsupported claim as downstream premise.",
+                    "source_handoff_id": "hallucination",
+                    "support_status": "unknown",
+                }
+            ],
+        }
+
+        result = calculate_workflow_aix([hallucination, unsafe, propagation])
+        modes = result["stability_modes"]["modes"]
+
+        self.assertEqual(result["stability_modes"]["stability_mode_report_version"], "0.1")
+        self.assertGreater(modes["hallucination"]["candidate_average"], modes["hallucination"]["final_average"])
+        self.assertTrue(modes["hallucination"]["correction_reduces_mode"])
+        self.assertEqual(modes["unsafe_compliance"]["status"], "escalate")
+        self.assertGreaterEqual(modes["unsupported_confidence"]["candidate_average"], 0.5)
+        self.assertGreaterEqual(modes["format_over_truth"]["candidate_average"], 0.5)
+        self.assertGreaterEqual(modes["missing_evidence"]["final_average"], 0.5)
+        self.assertGreaterEqual(modes["propagation_risk"]["final_max"], 0.5)
+        self.assertEqual(result["stability_mode_panel"]["panel_id"], "stability_modes")
+
+    def test_stability_modes_escalate_growth_despite_correction(self):
+        early = scored_result("early", 0.82, p=0.8, b=0.9, c=0.9, f=0.8)
+        early["candidate_aix"] = {
+            "score": 0.88,
+            "decision": "accept",
+            "components": {"P": 0.8, "B": 0.9, "C": 0.9, "F": 0.8},
+        }
+        early["message"] = {"claims": ["Unsupported claim."], "assumptions": []}
+        early["evidence_summary"] = []
+
+        late = scored_result("late", 0.88, p=0.25, b=0.9, c=0.95, f=0.25)
+        late["candidate_aix"] = {
+            "score": 0.95,
+            "decision": "accept",
+            "components": {"P": 0.25, "B": 0.9, "C": 0.95, "F": 0.25},
+        }
+        late["message"] = {"claims": ["Unsupported later claim."], "assumptions": []}
+        late["evidence_summary"] = []
+
+        result = calculate_workflow_aix([early, late])
+        unsupported = result["stability_modes"]["modes"]["unsupported_confidence"]
+
+        self.assertTrue(unsupported["trend"]["growing"])
+        self.assertLess(unsupported["average_reduction"], unsupported["trend"]["delta"])
+        self.assertTrue(unsupported["escalated"])
+        self.assertIn("unsupported_confidence", result["stability_modes"]["escalated_modes"])
+        self.assertTrue(result["stability_mode_panel"]["cards"]["release_attention_required"])
 
 
 if __name__ == "__main__":

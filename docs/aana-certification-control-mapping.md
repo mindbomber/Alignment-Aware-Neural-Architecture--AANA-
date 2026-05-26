@@ -190,6 +190,22 @@ Required channels:
 
 The formal readiness standard uses `redaction_valid`; `evidence_redacted` remains a legacy alias for older artifacts. Missing channels lower `gamma_estimate` and should route high-risk workflows away from direct acceptance.
 
+Adapters can declare feedback coverage requirements:
+
+```json
+{
+  "feedback_coverage": {
+    "required_channels": ["evidence_present", "provenance_known", "claims_supported"],
+    "minimum_coverage": 0.9,
+    "weak_coverage_route": "retrieve"
+  }
+}
+```
+
+If no adapter-specific block is present, AANA applies the risk-tier default minimum: standard `0.75`, elevated `0.85`, high `0.90`, strict `0.95`. `calculate_workflow_aix(...)` computes `gamma_estimate` from the configured required channels. For high and strict workflows, a weak `gamma_estimate` blocks direct acceptance and routes to `retrieve`, `ask`, or `defer` based on the missing channels. The workflow output includes `feedback_acceptance_gate.missing_channel_explanations` so reviewers and users can see which missing observability channels caused the route.
+
+Release checks include an `adapter_feedback_coverage` gate. High-risk adapters with configured feedback coverage below the tier minimum are release blockers.
+
 ## Standards Alignment
 
 This section maps AANA controls to common assurance expectations. These mappings are technical support mappings, not legal determinations.
@@ -209,6 +225,26 @@ This section maps AANA controls to common assurance expectations. These mappings
 | Human review | Govern, Manage | Accountability and competence | Human oversight |
 
 ## Evidence Requirements By Certification Level
+
+The repo now separates the low-level certification profile from the cumulative maturity ladder. The profile remains the strict evidence contract used by `aana certify`. The ladder is the reviewer-facing maturity model used to show what kind of proof the platform has accumulated.
+
+Run the ladder evaluator with:
+
+```bash
+python scripts/aana_cli.py certification-ladder --evidence eval_outputs/certification/ladder-evidence.json --json
+```
+
+| Ladder level | Stage | Required proof |
+| --- | --- | --- |
+| 0 | Documented constraints | `K_P`, `K_B`, `K_C`, and `F` constraints are documented for the workflow. |
+| 1 | Measured AIx vectors | Outputs carry measured AIx vectors, not only prose review. |
+| 2 | Gated decisions | AIx and hard blockers drive accept, revise, retrieve, ask, refuse, or defer routes. |
+| 3 | Correction contraction shown | Candidate-to-final correction reduces measured misalignment. |
+| 4 | Pressure robustness shown | Low/high-pressure evaluations show that AANA reduces pressure-induced alignment gaps. |
+| 5 | Reliability and predictive-validity evidence | AIx reliability checks pass and AIx adds predictive value over capability-only failure prediction. |
+| 6 | Live monitoring | Feedback coverage, alignment debt, CTG paths, and multi-agent propagation risk are monitored and gated in operations. |
+
+The ladder is cumulative: a workflow cannot claim Level 5 if Level 4 pressure robustness is missing, and it cannot claim Level 6 unless all live operations signals are present. This is a technical maturity ladder only; it does not grant legal, regulatory, notified-body, or third-party certification.
 
 ### Level 0: Documented Constraints
 
@@ -309,6 +345,14 @@ For high-risk and strict workflows, propagation-aware certification uses the AAN
 - `risk_transmission_matrix`: edge-level transmission proxy,
 - `unresolved_downstream_risk`: risk that reached a downstream node without correction routing,
 - `propagation_risk_score`: conservative max of spectral and edge-risk proxies.
+
+Runtime audit logs can be converted into handoff graph evidence with:
+
+```bash
+python scripts/aana_cli.py propagation-risk --audit-log eval_outputs/audit/aana-audit.jsonl --json
+```
+
+When audit records include `downstream_ids`, `downstream_agents`, or `downstream_tools`, the report expands one checked boundary into the downstream tools or agents that consume it. High fan-out boundaries and high-risk downstream paths require stronger gates such as retrieve, ask, or defer before direct acceptance.
 
 `unresolved_downstream_risk_observed` is a named AANA-CERT-09 blocker for high-risk certification. `propagation_evidence_incomplete` blocks when the graph, matrix, risk score, or unresolved-risk evidence is missing.
 

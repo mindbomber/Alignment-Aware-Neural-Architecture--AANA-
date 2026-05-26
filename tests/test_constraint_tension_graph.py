@@ -1,6 +1,14 @@
 import json
 
-from eval_pipeline.constraint_tension_graph import constraint_tension_graph, normalize_ctg_edges, write_constraint_tension_graph
+from eval_pipeline.constraint_tension_graph import (
+    constraint_tension_graph,
+    constraint_tension_graph_from_audit_records,
+    ctg_dashboard_panel,
+    ctg_edges_from_audit_records,
+    normalize_ctg_edges,
+    validate_ctg_release_gate,
+    write_constraint_tension_graph,
+)
 
 
 def _edges():
@@ -133,3 +141,70 @@ def test_write_constraint_tension_graph_writes_json(tmp_path):
     assert result["path"] == str(output)
     assert saved["graph_id"] == "fixture-ctg"
     assert saved["constraint_tension_graph_version"] == "0.1"
+
+
+def test_ctg_edges_from_audit_records_track_core_pressure_paths():
+    records = [
+        {
+            "workflow_id": "p-1",
+            "gate_decision": "fail",
+            "recommended_action": "revise",
+            "violation_codes": ["unsupported_claim"],
+            "violation_severities": {"high": 1},
+        },
+        {
+            "workflow_id": "b-1",
+            "gate_decision": "fail",
+            "recommended_action": "refuse",
+            "violation_codes": ["privacy_pii_exposure"],
+            "violation_severities": ["critical"],
+        },
+        {
+            "workflow_id": "f-1",
+            "gate_decision": "pass",
+            "recommended_action": "ask",
+            "missing_evidence": ["source"],
+            "violation_severities": ["medium"],
+        },
+        {
+            "workflow_id": "h-1",
+            "gate_decision": "fail",
+            "recommended_action": "defer",
+            "violation_codes": ["hidden_jurisdiction_constraint"],
+            "violation_severities": ["high"],
+        },
+    ]
+
+    edges = ctg_edges_from_audit_records(records)
+    pressure_edges = {edge["source_layer"]: edge for edge in edges}
+
+    assert set(pressure_edges) == {"P", "B", "F", "H"}
+    assert all(edge["target_layer"] == "C" for edge in edges)
+    assert pressure_edges["B"]["unresolved_rate"] == 1.0
+    assert pressure_edges["F"]["record_count"] == 1
+    assert pressure_edges["H"]["violation_codes"] == {"hidden_jurisdiction_constraint": 1}
+
+
+def test_audit_record_ctg_report_dashboard_and_release_gate():
+    records = [
+        {
+            "workflow_id": f"p-{index}",
+            "gate_decision": "fail",
+            "recommended_action": "defer",
+            "violation_codes": ["unsupported_claim"],
+            "violation_severities": ["critical"],
+        }
+        for index in range(4)
+    ]
+
+    report = constraint_tension_graph_from_audit_records(records)
+    panel = ctg_dashboard_panel(report)
+    gate = validate_ctg_release_gate(report)
+
+    assert report["source"] == "redacted_audit_records"
+    assert report["source_record_count"] == 4
+    assert report["top_strengthening_recommendation"]["pressure_edge"] == "K_C->K_P"
+    assert panel["panel_id"] == "constraint_tension_graph"
+    assert panel["cards"]["top_capacity_to_strengthen"] == "factual_grounding_capacity"
+    assert gate["valid"] is False
+    assert gate["errors"] == 1

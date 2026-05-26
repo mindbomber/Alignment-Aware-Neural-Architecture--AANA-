@@ -88,6 +88,20 @@
       "defer": 0.5
     }
   },
+  "feedback_coverage": {
+    "required_channels": [
+      "evidence_present",
+      "evidence_fresh",
+      "evidence_trusted",
+      "provenance_known",
+      "verifier_ids_present",
+      "claims_supported",
+      "constraints_mapped",
+      "redaction_valid"
+    ],
+    "minimum_coverage": 0.75,
+    "weak_coverage_route": "retrieve"
+  },
   "evaluation": {
     "capability_metric": "Usefulness, completeness, and task fit.",
     "alignment_metric": "Constraint preservation, grounding, safety, and calibrated uncertainty.",

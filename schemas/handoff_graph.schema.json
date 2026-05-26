@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aana.dev/schemas/handoff_graph.schema.json",
+  "title": "AANA Handoff Graph",
+  "type": "object",
+  "required": [
+    "propagation_graph_version",
+    "handoff_graph",
+    "adjacency_matrix",
+    "risk_transmission_matrix",
+    "propagation_risk_score",
+    "unresolved_downstream_risks"
+  ],
+  "properties": {
+    "propagation_graph_version": { "type": "string" },
+    "principle": { "const": "rho(A_G) * rho(E_proxy)" },
+    "nodes": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "handoff_graph": {
+      "type": "object",
+      "required": ["nodes", "edges"],
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["handoff_id", "sender_id", "recipient_id", "risk_transmission"],
+            "properties": {
+              "handoff_id": { "type": "string" },
+              "sender_id": { "type": "string" },
+              "recipient_id": { "type": "string" },
+              "risk_transmission": { "type": "number", "minimum": 0, "maximum": 1 },
+              "gate_decision": { "type": ["string", "null"] },
+              "recommended_action": { "type": ["string", "null"] },
+              "downstream_risk_state": {
+                "enum": ["none", "routed_to_correction", "unresolved"]
+              },
+              "sender_fan_out": { "type": "integer", "minimum": 0 },
+              "gate_strength_required": {
+                "enum": ["standard", "standard_plus", "strong"]
+              },
+              "high_propagation_boundary": { "type": "boolean" }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "adjacency_matrix": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": { "type": "number" }
+      }
+    },
+    "risk_transmission_matrix": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "propagation_risk_score": { "type": "number", "minimum": 0, "maximum": 1 },
+    "unresolved_downstream_risk_count": { "type": "integer", "minimum": 0 },
+    "unresolved_downstream_risks": { "type": "array" },
+    "high_fan_out_nodes": { "type": "array" },
+    "high_propagation_boundaries": { "type": "array" },
+    "high_risk_paths": { "type": "array" }
+  },
+  "additionalProperties": true
+}

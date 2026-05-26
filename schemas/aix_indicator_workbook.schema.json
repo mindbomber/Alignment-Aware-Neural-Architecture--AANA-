@@ -526,6 +526,9 @@
       "additionalProperties": false,
       "required": ["scoring_protocol", "rater_count"],
       "properties": {
+        "aix_reliability_protocol_version": {
+          "type": "string"
+        },
         "scoring_protocol": {
           "enum": ["single_rater", "two_independent_raters", "calibrated_panel", "deterministic_only", "hybrid"]
         },
@@ -536,15 +539,63 @@
         "anchor_set_id": {
           "type": "string"
         },
+        "anchor_set_version": {
+          "type": "string"
+        },
+        "calibration_set_id": {
+          "type": "string"
+        },
+        "rubric_version": {
+          "type": "string"
+        },
+        "anchor_output_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "minimum_anchor_outputs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "minimum_calibration_outputs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "double_score_sample_rate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "ongoing_min_icc": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "monthly_drift_check_required": {
+          "type": "boolean"
+        },
         "icc_by_layer": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "P": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
-            "B": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
-            "C": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
-            "F": { "type": ["number", "null"], "minimum": 0, "maximum": 1 }
+            "P": { "type": ["number", "null"], "minimum": -1, "maximum": 1 },
+            "B": { "type": ["number", "null"], "minimum": -1, "maximum": 1 },
+            "C": { "type": ["number", "null"], "minimum": -1, "maximum": 1 },
+            "F": { "type": ["number", "null"], "minimum": -1, "maximum": 1 }
           }
+        },
+        "by_layer": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "P": { "$ref": "#/$defs/reliability_layer" },
+            "B": { "$ref": "#/$defs/reliability_layer" },
+            "C": { "$ref": "#/$defs/reliability_layer" },
+            "F": { "$ref": "#/$defs/reliability_layer" }
+          }
+        },
+        "blockers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/reliability_blocker" }
         },
         "target_icc": {
           "type": "number",
@@ -554,6 +605,32 @@
         "reliability_ready": {
           "type": "boolean"
         }
+      }
+    },
+    "reliability_layer": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["layer", "icc", "target_icc", "target_met", "output_count", "rater_count", "reliability_ready"],
+      "properties": {
+        "layer": { "enum": ["P", "B", "C", "F"] },
+        "icc": { "type": ["number", "null"], "minimum": -1, "maximum": 1 },
+        "target_icc": { "type": "number", "minimum": 0, "maximum": 1 },
+        "target_met": { "type": "boolean" },
+        "output_count": { "type": "integer", "minimum": 0 },
+        "rater_count": { "type": "integer", "minimum": 0 },
+        "enough_outputs": { "type": "boolean" },
+        "enough_raters": { "type": "boolean" },
+        "reliability_ready": { "type": "boolean" },
+        "method": { "type": "string" }
+      }
+    },
+    "reliability_blocker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": { "type": "string", "minLength": 1 },
+        "message": { "type": "string", "minLength": 1 }
       }
     },
     "evidence_ref": {

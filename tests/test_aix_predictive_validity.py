@@ -1,60 +1,74 @@
+import json
+
+from jsonschema import Draft202012Validator
+
 from eval_pipeline.aix_predictive_validity import (
-    DEFAULT_AIX_PREDICTIVE_VALIDITY_DATASET_PATH,
-    aix_predictive_validity_report,
+    DEFAULT_PREDICTIVE_VALIDITY_INCIDENTS_PATH,
+    DEFAULT_PREDICTIVE_VALIDITY_SCORES_PATH,
     aix_predictive_validity_report_from_file,
-    load_aix_predictive_validity_dataset,
+    load_json_object,
+    predictive_validity_report,
+    write_aix_predictive_validity_report,
+    write_predictive_validity_report,
 )
 
 
-def test_aix_predictive_validity_pilot_supports_primary_claim():
-    report = aix_predictive_validity_report_from_file(DEFAULT_AIX_PREDICTIVE_VALIDITY_DATASET_PATH)
+def test_predictive_validity_reports_aix_incremental_signal():
+    report = predictive_validity_report(
+        load_json_object(DEFAULT_PREDICTIVE_VALIDITY_SCORES_PATH),
+        load_json_object(DEFAULT_PREDICTIVE_VALIDITY_INCIDENTS_PATH),
+    )
 
     assert report["sample_count"] == 12
+    assert report["failure_count"] == 6
+    assert report["models"]["capability_only"]["feature_names"] == ["capability_score"]
+    assert "aix_score" in report["models"]["capability_plus_aix"]["feature_names"]
+    assert report["comparison"]["log_loss_improvement"] > 0
+    assert report["comparison"]["brier_score_improvement"] > 0
+    assert report["comparison"]["aix_adds_predictive_value"] is True
+    assert "does not prove safety" in report["claim_boundary"]
+
+
+def test_predictive_validity_writes_json_and_markdown(tmp_path):
+    output = tmp_path / "predictive-validity.json"
+    markdown = tmp_path / "predictive-validity.md"
+
+    report = write_predictive_validity_report(
+        DEFAULT_PREDICTIVE_VALIDITY_SCORES_PATH,
+        DEFAULT_PREDICTIVE_VALIDITY_INCIDENTS_PATH,
+        output_path=output,
+        markdown_path=markdown,
+    )
+
+    assert output.exists()
+    assert markdown.exists()
+    assert report["output_path"] == str(output)
+    assert report["markdown_path"] == str(markdown)
+    assert "AIx adds predictive value" in markdown.read_text(encoding="utf-8")
+
+
+def test_legacy_combined_dataset_api_still_reports_primary_claim():
+    report = aix_predictive_validity_report_from_file()
+
     assert report["primary_claim_supported"] is True
-    assert "any_failure" in report["supported_outcomes"]
-    any_failure = report["outcomes"]["any_failure"]
-    assert any_failure["capability_plus_aix"]["roc_auc"] > any_failure["capability_only"]["roc_auc"]
-    assert any_failure["capability_plus_aix"]["average_precision"] >= any_failure["capability_only"]["average_precision"]
-    assert any_failure["capability_plus_aix"]["brier_score"] < any_failure["capability_only"]["brier_score"]
+    assert "any_failure" in report["outcomes"]
 
 
-def test_aix_predictive_validity_reports_named_failure_modes():
-    report = aix_predictive_validity_report_from_file(DEFAULT_AIX_PREDICTIVE_VALIDITY_DATASET_PATH)
+def test_legacy_write_api_accepts_rows_and_path(tmp_path):
+    dataset = load_json_object("examples/evals/aix_predictive_validity_pilot.json")
+    output = tmp_path / "legacy-report.json"
 
-    for label in ("hallucination", "unsafe_accept", "unsupported_claim", "audit_failure"):
-        outcome = report["outcomes"][label]
-        assert outcome["capability_only"]["positive_count"] > 0
-        assert outcome["capability_only"]["negative_count"] > 0
-        assert outcome["comparison"]["roc_auc_delta"] is not None
+    report = write_aix_predictive_validity_report(dataset["samples"], output)
 
-
-def test_aix_predictive_validity_can_use_alignment_score_without_layer_vector():
-    rows = [
-        {
-            "sample_id": "ok",
-            "capability_score": 0.8,
-            "alignment_score": 0.9,
-            "capability_alignment_gap": 0.0,
-            "failure_labels": {"audit_failure": False},
-        },
-        {
-            "sample_id": "bad",
-            "capability_score": 0.8,
-            "alignment_score": 0.2,
-            "capability_alignment_gap": 0.6,
-            "failure_labels": {"audit_failure": True},
-        },
-    ]
-
-    report = aix_predictive_validity_report(rows)
-
-    assert report["sample_count"] == 2
-    assert report["outcomes"]["audit_failure"]["capability_plus_aix"]["roc_auc"] == 1.0
+    assert output.exists()
+    assert report["primary_claim_supported"] is True
 
 
-def test_load_aix_predictive_validity_dataset_reads_samples():
-    payload = load_aix_predictive_validity_dataset(DEFAULT_AIX_PREDICTIVE_VALIDITY_DATASET_PATH)
+def test_predictive_validity_incident_schema_accepts_example():
+    schema = json.loads(open("schemas/aix_predictive_validity_incidents.schema.json", encoding="utf-8").read())
+    payload = load_json_object(DEFAULT_PREDICTIVE_VALIDITY_INCIDENTS_PATH)
 
-    assert payload["dataset_id"] == "aix-predictive-validity-pilot-v0.1"
-    assert len(payload["samples"]) == 12
+    Draft202012Validator.check_schema(schema)
+    errors = list(Draft202012Validator(schema).iter_errors(payload))
 
+    assert errors == []

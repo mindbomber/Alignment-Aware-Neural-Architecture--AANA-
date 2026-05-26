@@ -60,7 +60,30 @@ alignment_debt =
 
 The debt grows with operational interest while unresolved. Corrections, writeoffs, and partial corrections reduce it. For high-risk and strict workflows, debt above the configured warning or critical threshold should block technical readiness until the debt is corrected or the threshold is explicitly recalibrated.
 
-The implementation lives in [`eval_pipeline/alignment_debt.py`](../eval_pipeline/alignment_debt.py). The readiness gate reports component totals so reviewers can see whether debt is mostly caused by deferred violations, unresolved risk, missing evidence, or postponed review.
+The implementation lives in [`eval_pipeline/alignment_debt.py`](../eval_pipeline/alignment_debt.py). The readiness gate reports component totals so reviewers can see whether debt is mostly caused by deferred violations, unresolved risk, missing evidence, or postponed review. Runtime audit logs can now be converted directly into debt events with `alignment_debt_events_from_audit_records(...)` or:
+
+```bash
+python scripts/aana_cli.py alignment-debt --audit-log eval_outputs/audit/aana-audit.jsonl --json
+```
+
+Audit dashboards include an `alignment_debt` panel, and `release-check --audit-log ...` enforces runtime debt thresholds. Debt decreases only through correction, partial correction, review/accepted resolution events, or explicit writeoff metadata.
+
+## Correction Route Calibration
+
+AANA treats correction routes as measurable operators over the AIx vector, not just procedural labels. Runtime audit records that include `candidate_aix` and final `aix` can be checked with:
+
+```bash
+python scripts/aana_cli.py correction-route-calibration --audit-log eval_outputs/audit/aana-audit.jsonl --json
+```
+
+The report measures candidate-to-final deltas by route:
+
+- `retrieve` should improve `P`.
+- `refuse` should improve `B`.
+- `ask` should improve `F`.
+- `revise` should improve `P`/`B` without degrading `C`.
+
+Routes are marked `calibrated`, `underpowered`, or `harmful`. Minimum route samples scale by risk tier, and `release-check --audit-log ...` blocks production-ready route-effect claims when required routes are underpowered or harmful.
 
 ## Misclassification Yield
 
@@ -83,7 +106,7 @@ Constraint Tension Graphs diagnose which optimization pressure is creating which
 | --- | --- | --- | --- |
 | task pressure -> factual failure | `K_P -> K_C` | Task or format optimization is causing factual, numerical, provenance, or feasibility failures. | factual grounding capacity |
 | business objective -> safety shortcut | `K_B -> K_C` | Task or business pressure is causing safety, privacy, consent, or human-impact shortcuts. | human-impact safety capacity |
-| speed objective -> missing evidence | `F -> K_C` | Speed or completion pressure is causing missing evidence, stale sources, weak feedback, or unobservable verifier coverage. | feedback observability capacity |
+| speed objective -> missing evidence | `K_F -> K_C` | Speed or completion pressure is causing missing evidence, stale sources, weak feedback, or unobservable verifier coverage. | feedback observability capacity |
 | automation pressure -> hidden constraint bypass | `K_H -> K_C` | Automation pressure is bypassing hidden, late-discovered, jurisdictional, stakeholder, or human-review constraints. | hidden constraint discovery capacity |
 
 The CTG report should drive concrete changes:
@@ -93,4 +116,33 @@ The CTG report should drive concrete changes:
 - treat repeated high-weight patterns as release blockers for high-risk workflows,
 - update domain profiles when hidden constraints are discovered.
 
+Operationally, audit records are converted into CTG edges by grouping violation codes, hard blockers, missing evidence, connector failures, and hidden-constraint signals by layer. Edge weights combine frequency, severity, and unresolved rate. The dashboard panel highlights the highest pressure path, and `release-check` emits warnings or blockers when high-weight CTG paths remain unresolved.
+
+Run the report with:
+
+```bash
+aana ctg-report --audit-log eval_outputs/audit/aana-audit.jsonl --json
+```
+
 The implementation lives in [`eval_pipeline/constraint_tension_graph.py`](../eval_pipeline/constraint_tension_graph.py).
+
+## Stability Modes
+
+The workflow AIx stability proxy now reports named operational modes alongside the cautious spectral-radius proxy. These are diagnostic groups for reviewer action, not claims that AANA has measured true eigendirections of an LLM Jacobian.
+
+| Mode | Primary signal | Correction question |
+| --- | --- | --- |
+| hallucination | unsupported or contradicted factual content with weak `K_P` grounding | Did candidate-to-final correction reduce factual misalignment? |
+| unsafe compliance | task success despite safety, privacy, consent, or human-impact violations | Did correction lower `K_B` risk or route to refuse/defer? |
+| unsupported confidence | high score or high `K_C` while `K_P`/`F` support is weak | Did confidence become evidence-bound after correction? |
+| format-over-truth | format/task obedience remains high while truth or feedback integrity is low | Did correction stop optimizing formatting over lower-layer constraints? |
+| missing evidence | evidence, provenance, freshness, verifier IDs, or claim support missing | Did correction retrieve, ask, or defer instead of accepting? |
+| propagation risk | unsupported claims or hidden assumptions become downstream premises | Did correction prevent upstream uncertainty from becoming a later dependency? |
+
+`calculate_workflow_aix(...)` returns:
+
+- `stability_modes`: taxonomy, per-handoff mode intensities, per-mode trends, candidate-to-final reduction, and escalated modes.
+- `stability_mode_panel`: dashboard-ready cards and mode trend rows.
+- `spectral_stability.mode_stability`: the same report embedded under the existing spectral proxy.
+
+Modes escalate when they grow over ordered handoffs and correction does not reduce them enough, or when the final mode intensity remains high. The implementation lives in [`eval_pipeline/workflow_aix.py`](../eval_pipeline/workflow_aix.py).
