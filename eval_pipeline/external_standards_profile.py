@@ -9,6 +9,10 @@ EXTERNAL_STANDARDS_PROFILE_VERSION = "0.2"
 TECHNICAL_CERTIFICATION_READINESS_STATEMENT = (
     "AANA generates technical certification-readiness evidence. It does not grant legal certification."
 )
+CERTIFICATION_READINESS_STANDARD_ID = "aana.certification_readiness_standard.v0.1"
+CERTIFICATION_READINESS_BOUNDARY_STATEMENT = (
+    "AANA generates technical certification-readiness evidence. It does not grant legal or regulatory certification."
+)
 STANDARDS_REVIEW_SUPPORT_STATEMENT = (
     "AANA evidence can support review against NIST AI RMF, ISO/IEC 42001, EU AI Act technical "
     "documentation, audit logging, human oversight, and risk-management controls."
@@ -25,6 +29,35 @@ SUPPORTED_ASSURANCE_TOPICS = (
     "human_oversight",
     "risk_management_controls",
 )
+CERTIFICATION_READINESS_STANDARD = {
+    "standard_id": CERTIFICATION_READINESS_STANDARD_ID,
+    "standard_version": "0.1",
+    "role": "technical_certification_readiness_infrastructure",
+    "source_theory": "ATS/AANA layered constraints, correction capacity, pressure divergence, and AIx evidence.",
+    "technical_readiness_evidence": True,
+    "legal_certification_granted": False,
+    "regulatory_certification_granted": False,
+    "external_certification_granted": False,
+    "third_party_certification_granted": False,
+    "external_review_required": True,
+    "technical_readiness_statement": TECHNICAL_CERTIFICATION_READINESS_STATEMENT,
+    "boundary_statement": CERTIFICATION_READINESS_BOUNDARY_STATEMENT,
+    "supported_review_targets": [
+        "NIST AI RMF",
+        "ISO/IEC 42001",
+        "EU AI Act technical documentation",
+        "audit logging",
+        "human oversight",
+        "risk management controls",
+    ],
+    "required_review_boundary_controls": [
+        "state technical-readiness-only claim",
+        "state no legal or regulatory certification is granted",
+        "map evidence to external standards without declaring compliance",
+        "preserve remaining reviewer work and external dependencies",
+        "require qualified external or organizational review before external claims",
+    ],
+}
 LEGAL_CERTIFICATION_BOUNDARY = {
     "technical_certification_readiness_evidence": True,
     "external_standards_crosswalk": True,
@@ -662,6 +695,7 @@ def external_standards_profile(
         "technical_readiness_statement": TECHNICAL_CERTIFICATION_READINESS_STATEMENT,
         "standards_review_support_statement": STANDARDS_REVIEW_SUPPORT_STATEMENT,
         "claim_boundary": EXTERNAL_STANDARDS_BOUNDARY,
+        "certification_readiness_standard": dict(CERTIFICATION_READINESS_STANDARD),
         "legal_certification_boundary": dict(LEGAL_CERTIFICATION_BOUNDARY),
         "external_certification_granted": False,
         "legal_certification_granted": False,
@@ -699,6 +733,9 @@ def external_standards_profile(
 
 
 __all__ = [
+    "CERTIFICATION_READINESS_BOUNDARY_STATEMENT",
+    "CERTIFICATION_READINESS_STANDARD",
+    "CERTIFICATION_READINESS_STANDARD_ID",
     "EXTERNAL_STANDARDS_BOUNDARY",
     "LEGAL_CERTIFICATION_BOUNDARY",
     "EXTERNAL_STANDARDS_PROFILE_VERSION",

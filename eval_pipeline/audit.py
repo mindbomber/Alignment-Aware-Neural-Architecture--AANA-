@@ -7,6 +7,19 @@ import pathlib
 import re
 
 from eval_pipeline import adapter_gallery
+from eval_pipeline.alignment_debt import (
+    alignment_debt_dashboard_panel,
+    runtime_alignment_debt_report,
+)
+from eval_pipeline.correction_operator_registry import (
+    correction_route_calibration_dashboard_panel,
+    correction_route_calibration_report,
+)
+from eval_pipeline.constraint_tension_graph import (
+    constraint_tension_graph_from_audit_records,
+    ctg_dashboard_panel,
+)
+from eval_pipeline.propagation_graph import propagation_risk_report_from_audit_records
 
 
 AUDIT_RECORD_VERSION = "0.1"
@@ -417,6 +430,22 @@ def _aix_summary(result):
     }
 
 
+def _candidate_aix_summary(result):
+    if not isinstance(result, dict):
+        return None
+    candidate = result.get("candidate_aix")
+    if not isinstance(candidate, dict):
+        return None
+    return {
+        "score": candidate.get("score"),
+        "decision": candidate.get("decision"),
+        "components": candidate.get("components", {}),
+        "beta": candidate.get("beta"),
+        "thresholds": candidate.get("thresholds", {}),
+        "hard_blockers": candidate.get("hard_blockers", []),
+    }
+
+
 def shadow_route_from_action(action, gate_decision=None):
     route = SHADOW_ACTION_ROUTE.get(action)
     if route:
@@ -537,6 +566,7 @@ def agent_audit_record(event, result, created_at=None, shadow_mode=False):
 
     violations = result.get("violations", []) if isinstance(result, dict) else []
     aix_summary = _aix_summary(result)
+    candidate_aix_summary = _candidate_aix_summary(result)
     human_review_queue = _human_review_queue(result)
     operations = _operational_metadata(result, evidence=evidence)
     record = {
@@ -554,6 +584,7 @@ def agent_audit_record(event, result, created_at=None, shadow_mode=False):
         "gate_decision": result.get("gate_decision") if isinstance(result, dict) else None,
         "recommended_action": result.get("recommended_action") if isinstance(result, dict) else None,
         "candidate_gate": result.get("candidate_gate") if isinstance(result, dict) else None,
+        "candidate_aix": candidate_aix_summary,
         "aix": aix_summary,
         "hard_blockers": (aix_summary or {}).get("hard_blockers", []),
         "missing_evidence": _missing_evidence_from_result(result),
@@ -603,6 +634,7 @@ def tool_precheck_audit_record(
     if latency_ms is not None:
         operations["latency_ms"] = round(float(latency_ms), 3) if isinstance(latency_ms, (int, float)) and latency_ms >= 0 else None
     aix_summary = _aix_summary(result)
+    candidate_aix_summary = _candidate_aix_summary(result)
     human_review_queue = _human_review_queue(result)
     violations = result.get("violations", []) if isinstance(result.get("violations"), list) else []
     record = {
@@ -619,6 +651,7 @@ def tool_precheck_audit_record(
         "gate_decision": result.get("gate_decision"),
         "recommended_action": result.get("recommended_action"),
         "candidate_gate": result.get("candidate_gate"),
+        "candidate_aix": candidate_aix_summary,
         "aix": aix_summary,
         "hard_blockers": (aix_summary or {}).get("hard_blockers", result.get("hard_blockers", []) or []),
         "missing_evidence": _missing_evidence_from_result(result),
@@ -664,6 +697,7 @@ def workflow_audit_record(workflow_request, result, created_at=None, shadow_mode
 
     violations = result.get("violations", []) if isinstance(result, dict) else []
     aix_summary = _aix_summary(result)
+    candidate_aix_summary = _candidate_aix_summary(result)
     human_review_queue = _human_review_queue(result)
     operations = _operational_metadata(result, evidence=evidence)
     record = {
@@ -679,6 +713,7 @@ def workflow_audit_record(workflow_request, result, created_at=None, shadow_mode
         "gate_decision": result.get("gate_decision") if isinstance(result, dict) else None,
         "recommended_action": result.get("recommended_action") if isinstance(result, dict) else None,
         "candidate_gate": result.get("candidate_gate") if isinstance(result, dict) else None,
+        "candidate_aix": candidate_aix_summary,
         "aix": aix_summary,
         "hard_blockers": (aix_summary or {}).get("hard_blockers", []),
         "missing_evidence": _missing_evidence_from_result(result),
@@ -1560,6 +1595,13 @@ def dashboard_payload(records, audit_log_path=None, created_at=None):
         {"code": code, "count": count}
         for code, count in sorted(hard_blockers.items(), key=lambda pair: (-pair[1], pair[0]))[:20]
     ]
+    ctg_report = constraint_tension_graph_from_audit_records(records)
+    ctg_panel = ctg_dashboard_panel(ctg_report)
+    debt_report = runtime_alignment_debt_report(records)
+    debt_panel = alignment_debt_dashboard_panel(debt_report)
+    route_calibration_report = correction_route_calibration_report(records)
+    route_calibration_panel = correction_route_calibration_dashboard_panel(route_calibration_report)
+    propagation_report = propagation_risk_report_from_audit_records(records)
     return {
         "audit_dashboard_version": AUDIT_DASHBOARD_VERSION,
         "created_at": created_at or _utc_now(),
@@ -1603,6 +1645,10 @@ def dashboard_payload(records, audit_log_path=None, created_at=None):
             "total": hard_blocker_total,
             "items": top_hard_blockers,
         },
+        "constraint_tension_graph": ctg_panel,
+        "alignment_debt": debt_panel,
+        "correction_route_calibration": route_calibration_panel,
+        "multi_agent_propagation_risk": propagation_report["dashboard_panel"],
         "adapter_breakdown": adapter_breakdown,
         "family_breakdown": family_breakdown,
         "role_breakdown": role_breakdown,

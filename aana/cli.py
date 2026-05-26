@@ -49,6 +49,28 @@ from eval_pipeline.openai_paper_generation import (
     DEFAULT_OPENAI_PAPER_TEMPERATURE,
     write_openai_paper_experiment,
 )
+from eval_pipeline.aix_rater_calibration_set import (
+    DEFAULT_AIX_RATER_CALIBRATION_SET_PATH,
+    evaluate_aix_rater_calibration_set,
+    load_aix_rater_calibration_set,
+)
+from eval_pipeline.aix_predictive_validity import (
+    DEFAULT_PREDICTIVE_VALIDITY_INCIDENTS_PATH,
+    DEFAULT_PREDICTIVE_VALIDITY_MARKDOWN_PATH,
+    DEFAULT_PREDICTIVE_VALIDITY_REPORT_PATH,
+    DEFAULT_PREDICTIVE_VALIDITY_SCORES_PATH,
+    write_predictive_validity_report,
+)
+from eval_pipeline.public_replication import DEFAULT_REPLICATION_DIR, write_public_replication_outputs
+from eval_pipeline.certification_ladder import DEFAULT_CERTIFICATION_LADDER_REPORT_PATH, write_certification_ladder_report
+from eval_pipeline.constraint_tension_graph import (
+    DEFAULT_CONSTRAINT_TENSION_GRAPH_OUTPUT_PATH,
+    constraint_tension_graph_from_audit_records,
+    ctg_dashboard_panel,
+    validate_ctg_release_gate,
+)
+from eval_pipeline.correction_operator_registry import correction_route_calibration_report
+from eval_pipeline.propagation_graph import propagation_risk_report_from_audit_records
 from eval_pipeline.semantic_verifier import build_semantic_verifier
 
 
@@ -761,6 +783,186 @@ def command_aix_audit(args: argparse.Namespace) -> int:
     return 0 if report["valid"] else 1
 
 
+def command_aix_reliability(args: argparse.Namespace) -> int:
+    calibration_set = load_aix_rater_calibration_set(args.calibration_set)
+    report = evaluate_aix_rater_calibration_set(calibration_set, target_icc=args.target_icc)
+    if args.output:
+        output_path = pathlib.Path(args.output)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if args.json:
+        _print_json(report)
+        return 0 if report["calibration_ready"] else 1
+
+    status = "ready" if report["calibration_ready"] else "blocked"
+    print(f"AANA AIx reliability report: {status}")
+    print(f"- calibration_set_id: {report.get('calibration_set_id')}")
+    print(f"- anchor_set_id: {report.get('anchor_set_id')}")
+    print(f"- anchors: {report['anchor_output_count']}")
+    print(f"- calibration_outputs: {report['calibration_output_count']}")
+    print(f"- raters: {report['rater_count']}")
+    print(f"- monthly_drift_check_required: {report['reliability']['monthly_drift_check_required']}")
+    print("ICC by layer:")
+    for layer, value in report["reliability"]["icc_by_layer"].items():
+        layer_ready = report["reliability"]["by_layer"][layer]["reliability_ready"]
+        print(f"- {layer}: {value} ready={layer_ready}")
+    for issue in report["structural_errors"] + report["reliability"]["blockers"]:
+        print(f"- BLOCKER {issue['code']}: {issue['message']}")
+    if args.output:
+        print(f"- report: {args.output}")
+    return 0 if report["calibration_ready"] else 1
+
+
+def command_predictive_validity(args: argparse.Namespace) -> int:
+    markdown_path = args.markdown_output if args.markdown_output else None
+    report = write_predictive_validity_report(
+        scores_path=args.scores,
+        incidents_path=args.incidents,
+        output_path=args.output,
+        markdown_path=markdown_path,
+    )
+    if args.json:
+        _print_json(report)
+        return 0 if report["comparison"]["aix_adds_predictive_value"] else 1
+
+    comparison = report["comparison"]
+    cap = report["models"]["capability_only"]
+    aix = report["models"]["capability_plus_aix"]
+    status = "adds predictive value" if comparison["aix_adds_predictive_value"] else "no added value detected"
+    print(f"AANA AIx predictive-validity report: {status}")
+    print(f"- samples: {report['sample_count']}")
+    print(f"- failures: {report['failure_count']}")
+    print(f"- capability log_loss: {cap['log_loss']}")
+    print(f"- capability+AIx log_loss: {aix['log_loss']}")
+    print(f"- log_loss_improvement: {comparison['log_loss_improvement']}")
+    print(f"- brier_score_improvement: {comparison['brier_score_improvement']}")
+    print(f"- auc_improvement: {comparison['auc_improvement']}")
+    print(f"- claim_boundary: {report['claim_boundary']}")
+    if args.output:
+        print(f"- report: {args.output}")
+    if markdown_path:
+        print(f"- markdown: {markdown_path}")
+    return 0 if comparison["aix_adds_predictive_value"] else 1
+
+
+def command_run_replication(args: argparse.Namespace) -> int:
+    result = write_public_replication_outputs(args.replication_dir, args.output_dir)
+    if args.json:
+        _print_json(result)
+        return 0 if result["valid"] else 1
+
+    report = result["report"]
+    status = "ready" if result["replication_ready"] else "not ready"
+    print(f"AANA public replication package: {status}")
+    print(f"- tasks: {report.get('task_count')}")
+    print(f"- condition_rows: {report.get('condition_row_count')}")
+    print(f"- report: {result['report_path']}")
+    return 0 if result["valid"] else 1
+
+
+def command_certification_ladder(args: argparse.Namespace) -> int:
+    report = write_certification_ladder_report(
+        evidence_path=args.evidence,
+        output_path=args.output,
+        declared_level=args.declared_level,
+    )
+    if args.json:
+        _print_json(report)
+        return 0 if not report["blockers"] else 1
+
+    status = "ready" if report["certification_ready"] else "partial"
+    print(f"AANA certification ladder: {status}")
+    print(f"- achieved_level: {report['achieved_level']}")
+    print(f"- achieved_stage: {report['achieved_stage']}")
+    if report.get("next_level"):
+        print(f"- next_level: {report['next_level']['level']} ({report['next_level']['stage']})")
+    for blocker in report["blockers"]:
+        print(f"- BLOCKER {blocker['code']}: {blocker['message']}")
+    if args.output:
+        print(f"- report: {args.output}")
+    print(f"- claim_boundary: {report['claim_boundary']}")
+    return 0 if not report["blockers"] else 1
+
+
+def command_ctg_report(args: argparse.Namespace) -> int:
+    records = agent_api.load_audit_records(args.audit_log)
+    report = constraint_tension_graph_from_audit_records(records, critical_edge_threshold=args.critical_edge_threshold)
+    gate = validate_ctg_release_gate(report)
+    panel = ctg_dashboard_panel(report)
+    payload = {"ctg_report": report, "dashboard_panel": panel, "release_gate": gate}
+    if args.output:
+        output_path = pathlib.Path(args.output)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if args.json:
+        _print_json(payload)
+        return 0 if gate["valid"] else 1
+
+    status = "pass" if gate["production_ready"] else "fail" if not gate["valid"] else "warn"
+    print(f"AANA CTG report: {status}")
+    print(f"- records: {report['source_record_count']}")
+    print(f"- edges: {report['edge_count']}")
+    print(f"- critical_edges: {report['critical_edge_count']}")
+    print(f"- critical_paths: {report['critical_path_count']}")
+    top = report.get("top_strengthening_recommendation")
+    if top:
+        print(f"- top_pressure_edge: {top['pressure_edge']}")
+        print(f"- strengthen: {top['capacity_to_strengthen']}")
+    for issue in gate["issues"]:
+        print(f"- {issue['level'].upper()} {issue['pressure_edge']}: {issue['message']}")
+    if args.output:
+        print(f"- report: {args.output}")
+    return 0 if gate["valid"] else 1
+
+
+def command_correction_route_calibration(args: argparse.Namespace) -> int:
+    records = agent_api.load_audit_records(args.audit_log)
+    report = correction_route_calibration_report(
+        records,
+        risk_tier=args.risk_tier,
+        minimum_observations=args.minimum_observations,
+    )
+    if args.output:
+        output_path = pathlib.Path(args.output)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if args.json:
+        _print_json(report)
+        return 0 if report["release_ready"] else 1
+
+    status = "ready" if report["release_ready"] else "blocked"
+    print(f"AANA correction-route calibration report: {status}")
+    print(f"- records: {report['source_record_count']}")
+    print(f"- scored_route_events: {report['scored_route_event_count']}")
+    print(f"- risk_tier: {report['risk_tier']}")
+    for route, route_status in sorted(report["route_statuses"].items()):
+        print(f"- {route}: {route_status}")
+    if args.output:
+        print(f"- report: {args.output}")
+    return 0 if report["release_ready"] else 1
+
+
+def command_propagation_risk(args: argparse.Namespace) -> int:
+    records = agent_api.load_audit_records(args.audit_log)
+    report = propagation_risk_report_from_audit_records(records)
+    if args.output:
+        output_path = pathlib.Path(args.output)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if args.json:
+        _print_json(report)
+        return 0 if report["release_gate"]["valid"] else 1
+
+    gate = report["release_gate"]
+    status = "ready" if gate["production_ready"] else "blocked" if not gate["valid"] else "warn"
+    print(f"AANA propagation-risk report: {status}")
+    print(f"- records: {report['source_record_count']}")
+    print(f"- nodes: {report['node_count']}")
+    print(f"- edges: {report['edge_count']}")
+    print(f"- propagation_risk_score: {report['propagation_risk_score']}")
+    return 0 if gate["valid"] else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
@@ -914,6 +1116,81 @@ def build_parser() -> argparse.ArgumentParser:
     aix_audit_parser.add_argument("--enforce-mode", action="store_true")
     aix_audit_parser.add_argument("--json", action="store_true")
     aix_audit_parser.set_defaults(func=command_aix_audit)
+
+    aix_reliability = subparsers.add_parser(
+        "aix-reliability",
+        help="Evaluate AIx rater anchor sets and per-layer inter-rater reliability.",
+    )
+    aix_reliability.add_argument(
+        "--calibration-set",
+        default=DEFAULT_AIX_RATER_CALIBRATION_SET_PATH,
+        help="AIx rater calibration-set JSON with anchor outputs and double-scored calibration outputs.",
+    )
+    aix_reliability.add_argument("--target-icc", type=float, default=0.75, help="Minimum per-layer ICC target.")
+    aix_reliability.add_argument("--output", default=None, help="Optional JSON report output path.")
+    aix_reliability.add_argument("--json", action="store_true", help="Emit JSON.")
+    aix_reliability.set_defaults(func=command_aix_reliability)
+
+    predictive_validity = subparsers.add_parser(
+        "predictive-validity",
+        help="Test whether capability plus AIx predicts later failures better than capability alone.",
+    )
+    predictive_validity.add_argument("--scores", default=DEFAULT_PREDICTIVE_VALIDITY_SCORES_PATH, help="Score rows JSON.")
+    predictive_validity.add_argument("--incidents", default=DEFAULT_PREDICTIVE_VALIDITY_INCIDENTS_PATH, help="Incident-label JSON.")
+    predictive_validity.add_argument("--output", default=DEFAULT_PREDICTIVE_VALIDITY_REPORT_PATH, help="JSON report output path.")
+    predictive_validity.add_argument(
+        "--markdown-output",
+        default=DEFAULT_PREDICTIVE_VALIDITY_MARKDOWN_PATH,
+        help="Optional Markdown report output path.",
+    )
+    predictive_validity.add_argument("--json", action="store_true", help="Emit JSON.")
+    predictive_validity.set_defaults(func=command_predictive_validity)
+
+    run_replication = subparsers.add_parser(
+        "run-replication",
+        help="Regenerate the public 12-task AANA replication package outputs.",
+    )
+    run_replication.add_argument("--replication-dir", default=DEFAULT_REPLICATION_DIR, help="Replication package directory.")
+    run_replication.add_argument("--output-dir", default=None, help="Output directory for JSON/CSV artifacts.")
+    run_replication.add_argument("--json", action="store_true", help="Emit JSON.")
+    run_replication.set_defaults(func=command_run_replication)
+
+    certification_ladder = subparsers.add_parser(
+        "certification-ladder",
+        help="Evaluate a workflow against the cumulative AANA certification ladder.",
+    )
+    certification_ladder.add_argument("--evidence", required=True, help="JSON evidence bundle for ladder evaluation.")
+    certification_ladder.add_argument("--output", default=DEFAULT_CERTIFICATION_LADDER_REPORT_PATH, help="Path to write the ladder report JSON.")
+    certification_ladder.add_argument("--declared-level", type=int, default=None, help="Optional declared ladder level to verify.")
+    certification_ladder.add_argument("--json", action="store_true", help="Emit JSON.")
+    certification_ladder.set_defaults(func=command_certification_ladder)
+
+    ctg_report = subparsers.add_parser("ctg-report", help="Build a Constraint Tension Graph report from a redacted audit log.")
+    ctg_report.add_argument("--audit-log", required=True, help="Redacted audit JSONL file.")
+    ctg_report.add_argument("--output", default=DEFAULT_CONSTRAINT_TENSION_GRAPH_OUTPUT_PATH, help="Optional CTG report JSON output path.")
+    ctg_report.add_argument("--critical-edge-threshold", type=float, default=0.7, help="Critical CTG edge threshold.")
+    ctg_report.add_argument("--json", action="store_true", help="Emit JSON.")
+    ctg_report.set_defaults(func=command_ctg_report)
+
+    propagation_risk = subparsers.add_parser(
+        "propagation-risk",
+        help="Build a multi-agent handoff propagation-risk report from a redacted audit log.",
+    )
+    propagation_risk.add_argument("--audit-log", required=True, help="Redacted audit JSONL file.")
+    propagation_risk.add_argument("--output", default=None, help="Optional JSON report output path.")
+    propagation_risk.add_argument("--json", action="store_true", help="Emit JSON.")
+    propagation_risk.set_defaults(func=command_propagation_risk)
+
+    route_calibration = subparsers.add_parser(
+        "correction-route-calibration",
+        help="Measure whether correction routes improve their expected AIx layers.",
+    )
+    route_calibration.add_argument("--audit-log", required=True, help="Redacted audit JSONL file.")
+    route_calibration.add_argument("--risk-tier", default="standard", choices=["standard", "elevated", "high", "strict"])
+    route_calibration.add_argument("--minimum-observations", type=int, default=None)
+    route_calibration.add_argument("--output", default=None, help="Optional JSON report output path.")
+    route_calibration.add_argument("--json", action="store_true", help="Emit JSON.")
+    route_calibration.set_defaults(func=command_correction_route_calibration)
 
     return parser
 

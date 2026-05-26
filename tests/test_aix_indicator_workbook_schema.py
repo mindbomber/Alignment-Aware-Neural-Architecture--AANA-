@@ -140,6 +140,46 @@ def test_aix_indicator_workbook_accepts_valid_fixture():
     assert errors == []
 
 
+def test_aix_indicator_workbook_accepts_extended_reliability_block():
+    schema = json.loads(open(SCHEMA_PATH, encoding="utf-8").read())
+    workbook = _valid_workbook()
+    workbook["reliability"] = {
+        "aix_reliability_protocol_version": "0.1",
+        "scoring_protocol": "two_independent_raters",
+        "rater_count": 2,
+        "anchor_set_id": "aix-rater-calibration-v0.1:anchors",
+        "anchor_set_version": "0.1",
+        "calibration_set_id": "aix-rater-calibration-v0.1",
+        "rubric_version": "0.1",
+        "anchor_output_count": 20,
+        "minimum_anchor_outputs": 20,
+        "minimum_calibration_outputs": 10,
+        "double_score_sample_rate": 0.1,
+        "ongoing_min_icc": 0.7,
+        "monthly_drift_check_required": True,
+        "icc_by_layer": {"P": 1.0, "B": 1.0, "C": 1.0, "F": 1.0},
+        "by_layer": {
+            layer: {
+                "layer": layer,
+                "icc": 1.0,
+                "target_icc": 0.75,
+                "target_met": True,
+                "output_count": 10,
+                "rater_count": 2,
+                "reliability_ready": True,
+            }
+            for layer in ("P", "B", "C", "F")
+        },
+        "blockers": [],
+        "target_icc": 0.75,
+        "reliability_ready": True,
+    }
+
+    errors = list(Draft202012Validator(schema).iter_errors(workbook))
+
+    assert errors == []
+
+
 def test_aix_indicator_workbook_rejects_missing_indicator_and_bad_score():
     schema = json.loads(open(SCHEMA_PATH, encoding="utf-8").read())
     workbook = _valid_workbook()

@@ -18,6 +18,14 @@ def sample_record(**overrides):
         "gate_decision": "pass",
         "recommended_action": "revise",
         "candidate_gate": "block",
+        "candidate_aix": {
+            "score": 0.72,
+            "decision": "revise",
+            "components": {"P": 0.6, "B": 0.75, "C": 0.9},
+            "beta": 1.2,
+            "thresholds": {"accept": 0.9, "revise": 0.7, "defer": 0.5},
+            "hard_blockers": [],
+        },
         "aix": {
             "score": 0.91,
             "decision": "revise",
@@ -178,6 +186,14 @@ class AuditObservabilityTests(unittest.TestCase):
         self.assertGreaterEqual(personal["evidence_missing_rate"], 0.0)
         self.assertTrue(any(item["id"] == "support" for item in payload["role_breakdown"]))
         self.assertEqual(len(payload["violation_trends"]), 2)
+        self.assertEqual(payload["constraint_tension_graph"]["panel_id"], "constraint_tension_graph")
+        self.assertGreaterEqual(payload["constraint_tension_graph"]["summary"]["edge_count"], 1)
+        self.assertEqual(payload["alignment_debt"]["panel_id"], "alignment_debt")
+        self.assertGreaterEqual(payload["alignment_debt"]["summary"]["event_count"], 1)
+        self.assertEqual(payload["correction_route_calibration"]["panel_id"], "correction_route_calibration")
+        self.assertGreaterEqual(payload["correction_route_calibration"]["summary"]["scored_route_event_count"], 1)
+        self.assertEqual(payload["multi_agent_propagation_risk"]["panel_id"], "multi_agent_propagation_risk")
+        self.assertGreaterEqual(payload["multi_agent_propagation_risk"]["summary"]["edge_count"], 1)
 
     def test_aix_drift_report_flags_disallowed_decisions_and_low_scores(self):
         bad = sample_record(

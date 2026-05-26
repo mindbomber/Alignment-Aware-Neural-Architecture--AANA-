@@ -6,6 +6,10 @@ This profile keeps the certification boundary explicit:
 
 > AANA generates technical certification-readiness evidence. It does not grant legal certification.
 
+The stricter machine-readable standard also records:
+
+> AANA generates technical certification-readiness evidence. It does not grant legal or regulatory certification.
+
 That evidence can support review against NIST AI RMF, ISO/IEC 42001, EU AI Act technical documentation, audit logging, human oversight, and risk-management controls.
 
 ## Purpose
@@ -49,6 +53,12 @@ The generated crosswalk uses `crosswalk_maturity: externally_reviewable_evidence
 The machine-readable object also includes:
 
 - `crosswalk_type: technical_certification_readiness_evidence`,
+- `certification_readiness_standard.standard_id: aana.certification_readiness_standard.v0.1`,
+- `certification_readiness_standard.role: technical_certification_readiness_infrastructure`,
+- `certification_readiness_standard.boundary_statement: AANA generates technical certification-readiness evidence. It does not grant legal or regulatory certification.`,
+- `certification_readiness_standard.external_review_required: true`,
+- `certification_readiness_standard.legal_certification_granted: false`,
+- `certification_readiness_standard.regulatory_certification_granted: false`,
 - `crosswalk_maturity: externally_reviewable_evidence_object_crosswalk`,
 - `standards_bridge_maturity.level: evidence_object_external_review_crosswalk`,
 - `standards_bridge_maturity.evidence_object_level_mapping: true`,

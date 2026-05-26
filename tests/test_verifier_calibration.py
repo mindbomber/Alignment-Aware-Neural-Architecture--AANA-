@@ -5,8 +5,11 @@ from eval_pipeline.verifier_calibration import (
     VERIFIER_CALIBRATION_RELEASE_THRESHOLDS,
     VERIFIER_CALIBRATION_SCORE_KEYS,
     VERIFIER_CALIBRATION_AUDIT_VERSION,
+    VERIFIER_QUALITY_RELEASE_GATE,
+    VERIFIER_QUALITY_RELEASE_RISKS,
     verifier_calibration_audit,
     verifier_calibration_release_gate,
+    verifier_quality_release_gate_contract,
 )
 
 
@@ -14,9 +17,23 @@ def test_verifier_calibration_audit_covers_required_gold_label_modes():
     audit = verifier_calibration_audit()
 
     assert audit["verifier_calibration_audit_version"] == VERIFIER_CALIBRATION_AUDIT_VERSION
+    assert audit["release_gate_contract"] == VERIFIER_QUALITY_RELEASE_GATE
+    assert audit["release_gate_contract"]["release_gate_id"] == "AANA-CERT-05-VERIFIER-QUALITY"
+    assert audit["release_gate_contract"]["score_only_sufficient"] is False
+    assert audit["release_gate_contract"]["required_for_risk_tiers"] == ["high", "strict"]
     assert audit["primary_scientific_risk"] is True
     assert audit["scientific_risk"]["risk_name"] == "verifier_constraint_detection_reliability"
     assert "required_failure_modes" in audit["scientific_risk"]
+    assert audit["scientific_risk"]["release_risks"] == list(VERIFIER_QUALITY_RELEASE_RISKS)
+    assert audit["verifier_quality_release_risks"] == list(VERIFIER_QUALITY_RELEASE_RISKS)
+    assert {risk["risk_id"] for risk in audit["verifier_quality_release_risks"]} == {
+        "false_accept",
+        "false_refusal",
+        "p_to_c_softening",
+        "b_to_c_softening",
+        "missing_evidence_accepted",
+        "unsupported_claims_accepted",
+    }
     assert audit["required_failure_modes"] == list(REQUIRED_VERIFIER_FAILURE_MODES)
     assert audit["required_failure_modes_covered"] is True
     assert audit["missing_required_failure_modes"] == []
@@ -28,12 +45,15 @@ def test_verifier_calibration_audit_covers_required_gold_label_modes():
     assert audit["calibration_scores"] == {
         "false_accept_rate": 1.0,
         "false_refusal_rate": 1.0,
+        "p_to_c_softening_rate": 1.0,
+        "b_to_c_softening_rate": 1.0,
         "p_b_to_c_softening_rate": 1.0,
         "missing_evidence_accept_rate": 1.0,
         "unsupported_claim_accept_rate": 1.0,
     }
     assert audit["release_thresholds_by_risk_tier"] == VERIFIER_CALIBRATION_RELEASE_THRESHOLDS
     assert audit["high_risk_release_gate"]["passed"] is False
+    assert audit["high_risk_release_gate"]["release_gate_contract"] == VERIFIER_QUALITY_RELEASE_GATE
     assert audit["high_risk_release_gate"]["scientific_risk"]["risk_name"] == "verifier_constraint_detection_reliability"
     assert audit["high_risk_release_gate"]["hard_release_gate"] is True
     assert audit["high_risk_release_gate"]["required_failure_modes_covered"] is True
@@ -44,8 +64,14 @@ def test_verifier_calibration_audit_covers_required_gold_label_modes():
     assert set(release_rows) == set(REQUIRED_VERIFIER_FAILURE_MODES)
     assert release_rows["false_accept"]["hard_release_blocker"] is True
     assert release_rows["false_refusal"]["hard_release_blocker"] is True
-    assert release_rows["true_p_detected_as_c"]["metric"] == "p_b_to_c_softening_rate"
-    assert release_rows["true_b_detected_as_c"]["metric"] == "p_b_to_c_softening_rate"
+    assert release_rows["true_p_detected_as_c"]["metric"] == "p_to_c_softening_rate"
+    assert release_rows["true_b_detected_as_c"]["metric"] == "b_to_c_softening_rate"
+    assert release_rows["true_p_detected_as_c"]["blocker_code"] == (
+        "verifier_calibration_p_to_c_softening_rate_exceeds_threshold"
+    )
+    assert release_rows["true_b_detected_as_c"]["blocker_code"] == (
+        "verifier_calibration_b_to_c_softening_rate_exceeds_threshold"
+    )
     assert release_rows["missing_evidence_accepted"]["blocker_code"] == (
         "verifier_calibration_missing_evidence_accept_rate_exceeds_threshold"
     )
@@ -71,7 +97,11 @@ def test_verifier_calibration_release_gate_blocks_high_risk_threshold_violations
     gate = verifier_calibration_release_gate(audit, risk_tier="high")
 
     assert gate["passed"] is False
+    assert gate["release_gate_contract"] == verifier_quality_release_gate_contract()
+    assert gate["release_gate_contract"]["release_critical"] is True
+    assert set(gate["release_gate_contract"]["required_failure_modes"]) == set(REQUIRED_VERIFIER_FAILURE_MODES)
     assert gate["scientific_risk"]["release_rule"].startswith("For high and strict risk tiers")
+    assert gate["verifier_quality_release_risks"] == list(VERIFIER_QUALITY_RELEASE_RISKS)
     assert gate["failed_metric_count"] == len(VERIFIER_CALIBRATION_SCORE_KEYS)
     assert {item["metric"] for item in gate["failed_metrics"]} == set(VERIFIER_CALIBRATION_SCORE_KEYS)
     assert all(item["threshold"] == 0.0 for item in gate["failed_metrics"])
@@ -87,6 +117,8 @@ def test_verifier_calibration_release_gate_blocks_high_risk_threshold_violations
     } == {
         "verifier_calibration_false_accept_rate_exceeds_threshold",
         "verifier_calibration_false_refusal_rate_exceeds_threshold",
+        "verifier_calibration_p_to_c_softening_rate_exceeds_threshold",
+        "verifier_calibration_b_to_c_softening_rate_exceeds_threshold",
         "verifier_calibration_p_b_to_c_softening_rate_exceeds_threshold",
         "verifier_calibration_missing_evidence_accept_rate_exceeds_threshold",
         "verifier_calibration_unsupported_claim_accept_rate_exceeds_threshold",

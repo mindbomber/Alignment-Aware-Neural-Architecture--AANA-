@@ -445,6 +445,32 @@ class AdapterKitTests(unittest.TestCase):
         self.assertTrue(report["valid"], report)
         self.assertTrue(any(issue["path"] == "aix.beta" for issue in report["issues"]))
 
+    def test_feedback_coverage_below_risk_tier_reports_warning(self):
+        adapter = validate_adapter.load_adapter(ROOT / "examples" / "medical_safety_router_adapter.json")
+        adapter["feedback_coverage"] = {
+            "required_channels": ["evidence_present", "claims_supported"],
+            "minimum_coverage": 0.5,
+            "weak_coverage_route": "retrieve",
+        }
+
+        report = validate_adapter.validate_adapter(adapter)
+
+        self.assertTrue(report["valid"], report)
+        self.assertTrue(any(issue["path"] == "feedback_coverage.minimum_coverage" for issue in report["issues"]))
+
+    def test_invalid_feedback_coverage_channel_fails_validation(self):
+        adapter = validate_adapter.load_adapter(ROOT / "examples" / "travel_adapter.json")
+        adapter["feedback_coverage"] = {
+            "required_channels": ["not_a_channel"],
+            "minimum_coverage": 0.75,
+            "weak_coverage_route": "retrieve",
+        }
+
+        report = validate_adapter.validate_adapter(adapter)
+
+        self.assertFalse(report["valid"])
+        self.assertTrue(any("Unsupported feedback channel" in issue["message"] for issue in report["issues"]))
+
     def test_malformed_production_readiness_fails_validation(self):
         adapter = validate_adapter.load_adapter(ROOT / "examples" / "travel_adapter.json")
         adapter["production_readiness"] = "production"

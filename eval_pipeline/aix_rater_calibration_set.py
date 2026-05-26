@@ -119,18 +119,51 @@ def evaluate_aix_rater_calibration_set(
         anchor_output_count=anchor_output_count,
         target_icc=target_icc,
     )
+    calibration_set_id = calibration_set.get("calibration_set_id")
+    anchor_set_id = calibration_set.get("anchor_set_id") or (
+        f"{calibration_set_id}:anchors" if isinstance(calibration_set_id, str) and calibration_set_id else None
+    )
+    reliability.update(
+        {
+            "anchor_set_id": anchor_set_id,
+            "anchor_set_version": calibration_set.get(
+                "anchor_set_version",
+                calibration_set.get("aix_rater_calibration_set_version"),
+            ),
+            "calibration_set_id": calibration_set_id,
+            "rubric_version": calibration_set.get(
+                "rubric_version",
+                calibration_set.get("aix_rater_calibration_set_version"),
+            ),
+            "monthly_drift_check_required": True,
+            "ongoing_monitoring": {
+                "cadence": "monthly",
+                "double_score_sample_rate": reliability["double_score_sample_rate"],
+                "minimum_icc": reliability["ongoing_min_icc"],
+                "action_if_below_minimum": "revise_rubric_or_anchor_set_before_claiming_aix_reliability",
+            },
+        }
+    )
     return {
         "aix_rater_calibration_set_version": AIX_RATER_CALIBRATION_SET_VERSION,
-        "calibration_set_id": calibration_set.get("calibration_set_id"),
+        "calibration_set_id": calibration_set_id,
+        "anchor_set_id": anchor_set_id,
+        "anchor_set_version": reliability["anchor_set_version"],
+        "rubric_version": reliability["rubric_version"],
         "paper_mapping": calibration_set.get(
             "paper_mapping",
             "AIx anchor outputs, calibration outputs, and per-layer rater agreement.",
+        ),
+        "claim_boundary": calibration_set.get(
+            "claim_boundary",
+            "AIx reliability evidence supports technical readiness review; it is not external certification.",
         ),
         "anchor_output_count": anchor_output_count,
         "calibration_output_count": len(calibration_set.get("calibration_outputs", []))
         if isinstance(calibration_set.get("calibration_outputs"), list)
         else 0,
         "rater_count": len({row["rater_id"] for row in rows}),
+        "rater_ids": sorted({row["rater_id"] for row in rows}),
         "rating_row_count": len(rows),
         "structural_errors": structural_errors,
         "reliability": reliability,
@@ -150,4 +183,3 @@ __all__ = [
     "rating_rows_from_calibration_set",
     "validate_aix_rater_calibration_set",
 ]
-

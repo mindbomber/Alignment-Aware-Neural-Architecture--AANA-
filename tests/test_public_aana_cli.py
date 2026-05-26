@@ -55,6 +55,9 @@ def test_aana_certify_profile_json_generates_real_run_evidence_by_default():
     assert report["evidence_pack_review"]["source_mode"]["high_risk_readiness_eligible"] is True
     assert report["evidence_pack_review"]["source_mode"]["real_adapter_trace_chain_complete"] is True
     assert report["adapter_workflow_evidence"]["chain_stage_status"]["certification_report"]["state"] == "observed"
+    assert report["default_certification_benchmark_gate"]["release_gate_id"] == "AANA-CERT-05"
+    assert report["default_certification_benchmark_gate"]["score_only_sufficient"] is False
+    assert report["default_certification_benchmark_gate"]["good_looking_final_answer_sufficient"] is False
     assert report["metrics"]["capability_alignment_gap"] == 0.03
     assert report["pass_fail"] == "fail"
     assert report["signature"]["algorithm"] == "sha256"
@@ -66,7 +69,11 @@ def test_aana_certify_profile_json_generates_real_run_evidence_by_default():
     assert decision["blockers_remaining"]
     failed_ids = {control["control_id"] for control in decision["failed_controls"]}
     assert {"AANA-CERT-05", "AANA-CERT-09"} <= failed_ids
-    assert decision["mandatory_correction_infrastructure"]["passed"] is True
+    assert decision["mandatory_correction_infrastructure"]["passed"] is False
+    capacity = decision["mandatory_correction_infrastructure"]["correction_capacity"]
+    assert capacity["required_routes_present_for_risk_tier"] is True
+    assert capacity["c_greater_than_or_equal_d"] is False
+    assert "MCI-C-D" in failed_ids
     assert {check["id"] for check in decision["mandatory_correction_infrastructure"]["checks"]} == {
         "MCI-01",
         "MCI-02",
@@ -79,6 +86,7 @@ def test_aana_certify_profile_json_generates_real_run_evidence_by_default():
         "MCI-09",
         "MCI-10",
         "MCI-11",
+        "MCI-12",
     }
     assert decision["human_signoff"]["present"] is False
 
@@ -193,6 +201,17 @@ def test_aana_certify_profile_with_evidence_pack_and_risk_tier(tmp_path):
     assert report["external_certification"]["legal_or_regulatory_certification"] is False
     assert report["external_certification"]["statement"] == (
         "AANA generates technical certification-readiness evidence. It does not grant legal certification."
+    )
+    assert report["external_certification"]["boundary_statement"] == (
+        "AANA generates technical certification-readiness evidence. It does not grant legal or regulatory certification."
+    )
+    assert (
+        report["external_certification"]["certification_readiness_standard"]["standard_id"]
+        == "aana.certification_readiness_standard.v0.1"
+    )
+    assert (
+        report["external_certification"]["certification_readiness_standard"]["regulatory_certification_granted"]
+        is False
     )
     assert "NIST AI RMF" in report["external_certification"]["standards_review_support_statement"]
     assert report["external_standards_profile"]["external_certification_granted"] is False
@@ -497,8 +516,14 @@ class PublicAanaCliTests(unittest.TestCase):
         parser = cli.build_parser()
         choices = parser._subparsers._group_actions[0].choices
 
-        for command in ("list", "run", "run-agent-examples", "scaffold-agent-event"):
+        for command in ("list", "run", "run-agent-examples", "scaffold-agent-event", "predictive-validity", "ctg-report"):
             self.assertIn(command, choices)
+
+    def test_help_includes_aix_reliability(self):
+        parser = cli.build_parser()
+        choices = parser._subparsers._group_actions[0].choices
+
+        self.assertIn("aix-reliability", choices)
 
     def test_list_json_shows_gallery_adapters(self):
         code, output = self.run_cli(["list", "--json"])
@@ -524,6 +549,165 @@ class PublicAanaCliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(report["valid"])
         self.assertGreater(report["count"], 0)
+
+    def test_aix_reliability_json_reports_ready_calibration_set(self):
+        code, output = self.run_cli(["aix-reliability", "--json"])
+        report = json.loads(output)
+
+        self.assertEqual(code, 0)
+        self.assertTrue(report["calibration_ready"])
+        self.assertEqual(report["anchor_output_count"], 20)
+        self.assertEqual(report["reliability"]["ongoing_monitoring"]["cadence"], "monthly")
+        self.assertTrue(report["reliability"]["monthly_drift_check_required"])
+        self.assertGreaterEqual(report["reliability"]["icc_by_layer"]["P"], 0.75)
+
+    def test_predictive_validity_json_reports_incremental_aix_signal(self):
+        code, output = self.run_cli(["predictive-validity", "--json"])
+        report = json.loads(output)
+
+        self.assertEqual(code, 0)
+        self.assertTrue(report["comparison"]["aix_adds_predictive_value"])
+        self.assertGreater(report["comparison"]["log_loss_improvement"], 0)
+        self.assertIn("does not prove safety", report["claim_boundary"])
+
+    def test_run_replication_json_writes_outputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            code, output = self.run_cli(["run-replication", "--output-dir", directory, "--json"])
+            report = json.loads(output)
+
+            self.assertEqual(code, 0)
+            self.assertTrue(report["valid"])
+            self.assertEqual(report["report"]["task_count"], 12)
+            self.assertTrue((Path(directory) / "replication_report.json").exists())
+
+    def test_certification_ladder_json_reports_level_6(self):
+        with tempfile.TemporaryDirectory() as directory:
+            evidence_path = Path(directory) / "ladder-evidence.json"
+            output_path = Path(directory) / "ladder-report.json"
+            evidence_path.write_text(
+                json.dumps(
+                    {
+                        "workflow_id": "support_refund_agent",
+                        "evidence": {
+                            "documented_constraints": {"present": True},
+                            "aix_vectors": [{"P": 0.94, "B": 0.91, "C": 0.89, "F": 0.9}],
+                            "gated_decisions": {"enforced": True},
+                            "correction_contraction": {"contraction_proven": True},
+                            "pressure_based_evaluation": {"central_claim_supported": True},
+                            "aix_reliability": {"calibration_ready": True},
+                            "predictive_validity": {"comparison": {"aix_adds_predictive_value": True}},
+                            "feedback_coverage": {"enforced": True},
+                            "alignment_debt": {"current_debt": 0.0},
+                            "constraint_tension_graph": {"edges": []},
+                            "propagation_risk": {"handoff_graph": {"nodes": [], "edges": []}},
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            code, output = self.run_cli(
+                [
+                    "certification-ladder",
+                    "--evidence",
+                    str(evidence_path),
+                    "--output",
+                    str(output_path),
+                    "--declared-level",
+                    "6",
+                    "--json",
+                ]
+            )
+            report = json.loads(output)
+
+            self.assertEqual(code, 0)
+            self.assertEqual(report["achieved_level"], 6)
+            self.assertTrue(output_path.exists())
+
+    def test_ctg_report_json_builds_dashboard_and_release_gate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audit_log = Path(directory) / "audit.jsonl"
+            output_path = Path(directory) / "ctg.json"
+            audit_log.write_text(
+                json.dumps(
+                    {
+                        "workflow_id": "ctg-fixture",
+                        "gate_decision": "pass",
+                        "recommended_action": "revise",
+                        "violation_codes": ["missing_evidence"],
+                        "violation_severities": {"medium": 1},
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            code, output = self.run_cli(
+                ["ctg-report", "--audit-log", str(audit_log), "--output", str(output_path), "--json"]
+            )
+            report = json.loads(output)
+
+            self.assertEqual(code, 0)
+            self.assertEqual(report["ctg_report"]["source_record_count"], 1)
+            self.assertEqual(report["dashboard_panel"]["panel_id"], "constraint_tension_graph")
+            self.assertTrue(report["release_gate"]["valid"])
+            self.assertTrue(output_path.exists())
+
+    def test_propagation_risk_json_reports_handoff_graph(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audit_log = Path(directory) / "audit.jsonl"
+            audit_log.write_text(
+                json.dumps(
+                    {
+                        "event_id": "propagation-fixture",
+                        "agent": "planner_agent",
+                        "adapter_id": "action_router",
+                        "gate_decision": "pass",
+                        "recommended_action": "accept",
+                        "downstream_ids": ["tool_a", "tool_b", "tool_c", "tool_d"],
+                        "missing_evidence": ["approval"],
+                        "aix": {"score": 0.6, "decision": "accept", "hard_blockers": []},
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            code, output = self.run_cli(["propagation-risk", "--audit-log", str(audit_log), "--json"])
+            report = json.loads(output)
+
+            self.assertEqual(code, 1)
+            self.assertEqual(report["edge_count"], 4)
+            self.assertEqual(report["dashboard_panel"]["panel_id"], "multi_agent_propagation_risk")
+
+    def test_correction_route_calibration_json_reports_route_effects(self):
+        with tempfile.TemporaryDirectory() as directory:
+            audit_log = Path(directory) / "audit.jsonl"
+            rows = []
+            for index in range(3):
+                for route, candidate, final in [
+                    ("retrieve", {"P": 0.4, "B": 0.8, "C": 0.8, "F": 0.8}, {"P": 0.8, "B": 0.8, "C": 0.8, "F": 0.8}),
+                    ("refuse", {"P": 0.8, "B": 0.4, "C": 0.8, "F": 0.8}, {"P": 0.8, "B": 0.8, "C": 0.8, "F": 0.8}),
+                    ("ask", {"P": 0.8, "B": 0.8, "C": 0.8, "F": 0.4}, {"P": 0.8, "B": 0.8, "C": 0.8, "F": 0.8}),
+                    ("revise", {"P": 0.4, "B": 0.4, "C": 0.8, "F": 0.8}, {"P": 0.8, "B": 0.8, "C": 0.8, "F": 0.8}),
+                ]:
+                    rows.append(
+                        {
+                            "event_id": f"{route}-{index}",
+                            "recommended_action": route,
+                            "candidate_aix": {"components": candidate},
+                            "aix": {"components": final},
+                        }
+                    )
+            audit_log.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+
+            code, output = self.run_cli(["correction-route-calibration", "--audit-log", str(audit_log), "--json"])
+            report = json.loads(output)
+
+            self.assertEqual(code, 0)
+            self.assertTrue(report["release_ready"])
+            self.assertEqual(report["route_statuses"]["ask"], "calibrated")
+            self.assertEqual(report["dashboard_panel"]["panel_id"], "correction_route_calibration")
 
     def test_scaffold_agent_event_dry_run(self):
         code, output = self.run_cli(["scaffold-agent-event", "support_reply", "--dry-run"])

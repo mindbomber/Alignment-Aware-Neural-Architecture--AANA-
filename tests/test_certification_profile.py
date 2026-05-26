@@ -97,6 +97,7 @@ def test_certification_profile_from_benchmark_metrics_validates_against_schema()
 def test_certification_profile_schema_is_certified_workflow_contract():
     schema = load_certification_profile_schema()
     contract = schema["x-aana-contract"]
+    constraint_map = schema["$defs"]["constraint_map"]
 
     assert schema["$id"] == CERTIFICATION_PROFILE_SCHEMA_ID
     assert schema["required"] == list(CERTIFICATION_PROFILE_REQUIRED_FIELDS)
@@ -108,6 +109,9 @@ def test_certification_profile_schema_is_certified_workflow_contract():
     assert schema["x-aana-certification-levels"]["5"]["stage"] == (
         "audit_ready_signed_human_reviewed_externally_mappable_real_adapter_evidence"
     )
+    assert constraint_map["x-aana-constraint-ontology"]["layers"]["K_H"].startswith("hidden")
+    assert set(constraint_map["properties"]) >= {"K_P", "K_B", "K_C", "K_H", "F"}
+    assert schema["$defs"]["aix_layer"]["enum"] == ["P", "B", "C", "H", "F"]
 
 
 def test_certification_profile_schema_catalog_exposes_contract_name():

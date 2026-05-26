@@ -196,7 +196,17 @@ from eval_pipeline.production_candidate_profile import (
 )
 from eval_pipeline.handoff_gate import HANDOFF_CONTRACT_VERSION, handoff_gate
 from eval_pipeline.handoff_aix import HANDOFF_AIX_VERSION, calculate_handoff_aix
-from eval_pipeline.workflow_aix import WORKFLOW_AIX_VERSION, calculate_global_aix, calculate_workflow_aix
+from eval_pipeline.workflow_aix import (
+    FEEDBACK_COVERAGE_MINIMUM_BY_RISK_TIER,
+    STABILITY_MODE_REPORT_VERSION,
+    STABILITY_MODE_TAXONOMY,
+    WORKFLOW_AIX_VERSION,
+    calculate_global_aix,
+    calculate_workflow_aix,
+    normalize_feedback_coverage_requirements,
+    stability_mode_dashboard_panel,
+    stability_mode_report,
+)
 from eval_pipeline.propagated_risk import PROPAGATED_RISK_VERSION, track_propagated_risk
 from eval_pipeline.connectivity_risk import (
     CONNECTIVITY_RISK_VERSION,
@@ -662,6 +672,9 @@ __all__ = [
     "HANDOFF_CONTRACT_VERSION",
     "HANDOFF_AIX_VERSION",
     "WORKFLOW_AIX_VERSION",
+    "FEEDBACK_COVERAGE_MINIMUM_BY_RISK_TIER",
+    "STABILITY_MODE_REPORT_VERSION",
+    "STABILITY_MODE_TAXONOMY",
     "PROPAGATED_RISK_VERSION",
     "CONNECTIVITY_RISK_VERSION",
     "SHARED_CORRECTION_POLICY_VERSION",
@@ -973,6 +986,9 @@ __all__ = [
     "calculate_handoff_aix",
     "calculate_global_aix",
     "calculate_workflow_aix",
+    "normalize_feedback_coverage_requirements",
+    "stability_mode_dashboard_panel",
+    "stability_mode_report",
     "track_propagated_risk",
     "assess_connectivity_risk",
     "risk_tier_rules",

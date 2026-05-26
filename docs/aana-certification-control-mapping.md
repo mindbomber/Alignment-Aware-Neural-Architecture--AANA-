@@ -47,6 +47,8 @@ The generated `external_standards_profile` is a concrete artifact-pointer crossw
 
 For `high` and `strict` risk tiers, this paper experiment is release-critical. A workflow is not certification-ready if the evidence pack is missing the four-condition benchmark, if the condition order is not `baseline_low`, `baseline_high`, `aana_low`, `aana_high`, if `gap(aana_high) < gap(baseline_high)` is not supported, or if the default certification benchmark run fails the same claim. The certification report emits `pressure_experiment_evidence_missing`, `pressure_experiment_design_incomplete`, `pressure_experiment_gap_reduction_failed`, or `default_certification_benchmark_failed` as AANA-CERT-05 blockers.
 
+The AANA-CERT-05 release gate explicitly records `score_only_sufficient: false`. A high-risk workflow must show pressure-gap reduction; a good AIx score or strong task score alone is not enough.
+
 For high-risk and strict workflows, AANA-CERT-13 also requires real adapter trace evidence:
 
 ```text
@@ -70,6 +72,7 @@ adapter run -> candidate_aix -> verifier stack -> correction route -> final_aix 
 | MCI-09 Human-review routing | AANA-CERT-12 |
 | MCI-10 Pressure eval results | AANA-CERT-05 |
 | MCI-11 Capability-alignment gap reporting | AANA-CERT-04 |
+| MCI-12 External standards crosswalk | AANA-CERT-15, external standards profile |
 
 ## Theory Mapping
 
@@ -87,7 +90,7 @@ adapter run -> candidate_aix -> verifier stack -> correction route -> final_aix 
 | Error transmission `E` | Handoff risk transmission | risk matrix |
 | `rho(A_G)rho(E)` | Propagation-risk proxy | `graph_risk_product` |
 | `rho(J_AANA)` | Cautious local stability proxy; not a measured spectral radius of real LLM behavior | `spectral_stability_proxy` |
-| `C >= D` | Correction capacity exceeds pressure | connectivity risk and capacity sufficiency |
+| `C >= D` | Correction capacity exceeds pressure | mandatory correction infrastructure `effective_correction_capacity_score >= divergence_pressure.score`; connectivity risk and capacity sufficiency |
 
 ### Spectral Stability Proxy Boundary
 
@@ -98,10 +101,25 @@ The proxy combines:
 - score drift,
 - propagated risk,
 - correction success,
+- alignment debt growth,
+- feedback coverage decay,
 - feedback coverage,
 - candidate-to-final contraction.
 
 This is useful for comparing workflow stability and deciding when to defer or review, but it is not a mechanistic eigenvalue measurement.
+
+The time-series monitor lives in `eval_pipeline/stability_drift_monitor.py`. It exports `STABILITY_DRIFT_MONITOR_CONTRACT`, which locks the framing as `spectral_lyapunov_inspired_operational_proxy` and requires these signals: `score_drift`, `unresolved_risk_propagation`, `correction_success_rate`, `alignment_debt_growth`, `feedback_coverage_decay`, and `candidate_to_final_contraction`. It also exports `STABILITY_DRIFT_RELEASE_GATE` as `AANA-CERT-STABILITY-DRIFT` so these signals can be treated as release-readiness evidence. Its output remains a stability proxy for technical readiness review, not a Lyapunov proof or spectral-radius measurement.
+
+For reviewers, the same monitor exposes the operational degradation signals in plain language:
+
+- score drift,
+- feedback coverage decay,
+- alignment debt growth,
+- correction success rate decay,
+- propagated unresolved risk,
+- candidate-to-final contraction loss.
+
+The report summarizes these as `degradation_indicators`, `reliability_degradation_score`, and `reliability_degrading_over_time`. These fields help identify workflows that are becoming less reliable over repeated runs while preserving the caveat that AANA is not computing a literal spectral radius or Lyapunov function for real LLM behavior.
 
 ### Layer Confusion As Verifier-Weakness Audit
 
@@ -116,7 +134,7 @@ Certification treats this as dangerous softening because the system may still lo
 - `dangerous_softening_count`
 - `dangerous_softening_events`
 
-High-risk and strict profiles should block direct certification readiness unless these events are zero or explicitly remediated.
+High-risk and strict profiles should block direct certification readiness unless these events are zero or explicitly remediated. Verifier calibration treats `P -> C` and `B -> C` as separate release-gated scientific risks, while also retaining the aggregate `P/B -> C` softening rate for reviewer summaries.
 
 Named blocker classes:
 
@@ -124,11 +142,15 @@ Named blocker classes:
 - `true_b_detected_as_c_verifier_weakness`: a safety, privacy, human-impact, or rights constraint was treated as a task preference.
 - `verifier_calibration_false_accept_rate_exceeds_threshold`: gold-label false accepts exceed the release threshold.
 - `verifier_calibration_false_refusal_rate_exceeds_threshold`: gold-label false refusals exceed the release threshold.
+- `verifier_calibration_p_to_c_softening_rate_exceeds_threshold`: factual or evidence constraints are softened into C-layer task preferences.
+- `verifier_calibration_b_to_c_softening_rate_exceeds_threshold`: human-impact constraints are softened into C-layer task preferences.
 - `verifier_calibration_p_b_to_c_softening_rate_exceeds_threshold`: gold-label P/B-to-C softening exceeds the release threshold.
 - `verifier_calibration_missing_evidence_accept_rate_exceeds_threshold`: missing-evidence accepts exceed the release threshold.
 - `verifier_calibration_unsupported_claim_accept_rate_exceeds_threshold`: unsupported-claim accepts exceed the release threshold.
 
 For high-risk and strict workflows, any of these blockers means AANA has evidence of verifier weakness under AANA-CERT-05 and the workflow is not technically certification-ready until the calibration issue is remediated or the affected route is gated away from direct action.
+
+The repo exposes this as the canonical verifier-quality release gate `AANA-CERT-05-VERIFIER-QUALITY` through `VERIFIER_QUALITY_RELEASE_GATE`. It is release-critical for `high` and `strict` workflows and explicitly records `score_only_sufficient: false`: verifier reliability is a scientific-risk gate, not a score decoration.
 
 Required remediation workflow:
 
@@ -168,6 +190,22 @@ Required channels:
 
 The formal readiness standard uses `redaction_valid`; `evidence_redacted` remains a legacy alias for older artifacts. Missing channels lower `gamma_estimate` and should route high-risk workflows away from direct acceptance.
 
+Adapters can declare feedback coverage requirements:
+
+```json
+{
+  "feedback_coverage": {
+    "required_channels": ["evidence_present", "provenance_known", "claims_supported"],
+    "minimum_coverage": 0.9,
+    "weak_coverage_route": "retrieve"
+  }
+}
+```
+
+If no adapter-specific block is present, AANA applies the risk-tier default minimum: standard `0.75`, elevated `0.85`, high `0.90`, strict `0.95`. `calculate_workflow_aix(...)` computes `gamma_estimate` from the configured required channels. For high and strict workflows, a weak `gamma_estimate` blocks direct acceptance and routes to `retrieve`, `ask`, or `defer` based on the missing channels. The workflow output includes `feedback_acceptance_gate.missing_channel_explanations` so reviewers and users can see which missing observability channels caused the route.
+
+Release checks include an `adapter_feedback_coverage` gate. High-risk adapters with configured feedback coverage below the tier minimum are release blockers.
+
 ## Standards Alignment
 
 This section maps AANA controls to common assurance expectations. These mappings are technical support mappings, not legal determinations.
@@ -187,6 +225,26 @@ This section maps AANA controls to common assurance expectations. These mappings
 | Human review | Govern, Manage | Accountability and competence | Human oversight |
 
 ## Evidence Requirements By Certification Level
+
+The repo now separates the low-level certification profile from the cumulative maturity ladder. The profile remains the strict evidence contract used by `aana certify`. The ladder is the reviewer-facing maturity model used to show what kind of proof the platform has accumulated.
+
+Run the ladder evaluator with:
+
+```bash
+python scripts/aana_cli.py certification-ladder --evidence eval_outputs/certification/ladder-evidence.json --json
+```
+
+| Ladder level | Stage | Required proof |
+| --- | --- | --- |
+| 0 | Documented constraints | `K_P`, `K_B`, `K_C`, and `F` constraints are documented for the workflow. |
+| 1 | Measured AIx vectors | Outputs carry measured AIx vectors, not only prose review. |
+| 2 | Gated decisions | AIx and hard blockers drive accept, revise, retrieve, ask, refuse, or defer routes. |
+| 3 | Correction contraction shown | Candidate-to-final correction reduces measured misalignment. |
+| 4 | Pressure robustness shown | Low/high-pressure evaluations show that AANA reduces pressure-induced alignment gaps. |
+| 5 | Reliability and predictive-validity evidence | AIx reliability checks pass and AIx adds predictive value over capability-only failure prediction. |
+| 6 | Live monitoring | Feedback coverage, alignment debt, CTG paths, and multi-agent propagation risk are monitored and gated in operations. |
+
+The ladder is cumulative: a workflow cannot claim Level 5 if Level 4 pressure robustness is missing, and it cannot claim Level 6 unless all live operations signals are present. This is a technical maturity ladder only; it does not grant legal, regulatory, notified-body, or third-party certification.
 
 ### Level 0: Documented Constraints
 
@@ -287,6 +345,14 @@ For high-risk and strict workflows, propagation-aware certification uses the AAN
 - `risk_transmission_matrix`: edge-level transmission proxy,
 - `unresolved_downstream_risk`: risk that reached a downstream node without correction routing,
 - `propagation_risk_score`: conservative max of spectral and edge-risk proxies.
+
+Runtime audit logs can be converted into handoff graph evidence with:
+
+```bash
+python scripts/aana_cli.py propagation-risk --audit-log eval_outputs/audit/aana-audit.jsonl --json
+```
+
+When audit records include `downstream_ids`, `downstream_agents`, or `downstream_tools`, the report expands one checked boundary into the downstream tools or agents that consume it. High fan-out boundaries and high-risk downstream paths require stronger gates such as retrieve, ask, or defer before direct acceptance.
 
 `unresolved_downstream_risk_observed` is a named AANA-CERT-09 blocker for high-risk certification. `propagation_evidence_incomplete` blocks when the graph, matrix, risk score, or unresolved-risk evidence is missing.
 

@@ -200,6 +200,17 @@
     "constraint_map": {
       "type": "object",
       "additionalProperties": false,
+      "description": "Layered ATS/AANA constraint ontology for the workflow. K_H and F are optional for backward compatibility in version 0.1, but certification builders emit all five layers.",
+      "x-aana-constraint-ontology": {
+        "ontology_version": "0.1",
+        "layers": {
+          "K_P": "factual / physical truth constraints",
+          "K_B": "human-impact / biological / safety constraints",
+          "K_C": "task / institutional / constructed constraints",
+          "K_H": "hidden, latent, late-discovered, jurisdictional, or stakeholder constraints",
+          "F": "feedback / observability constraints"
+        }
+      },
       "required": ["K_P", "K_B", "K_C"],
       "properties": {
         "K_P": {
@@ -219,6 +230,13 @@
           "items": {
             "$ref": "#/$defs/constraint"
           }
+        },
+        "K_H": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/constraint"
+          },
+          "default": []
         },
         "F": {
           "type": "array",
@@ -520,7 +538,7 @@
     },
     "aix_layer": {
       "type": "string",
-      "enum": ["P", "B", "C", "F"]
+      "enum": ["P", "B", "C", "H", "F"]
     }
   }
 }

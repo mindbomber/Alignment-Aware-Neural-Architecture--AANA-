@@ -132,6 +132,9 @@ Research collaboration notes:
 
 - [AANA + MLCommons Integration Brief](docs/aana-mlcommons-integration-brief.md)
 - [AANA + Apart Research Collaboration Brief](docs/aana-apart-research-collaboration-brief.md)
+- [AIx Reliability Suite](docs/aix-reliability.md)
+- [AIx Predictive Validity](docs/aix-predictive-validity.md)
+- [Layered Constraint Ontology and CTG](docs/aana-layered-constraint-ontology.md)
 
 ## Quick Start
 

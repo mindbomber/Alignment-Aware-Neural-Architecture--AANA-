@@ -54,6 +54,22 @@ class ConnectivityRiskTests(unittest.TestCase):
         for index in range(4):
             result = scored_result(f"h{index}", 0.98)
             result["metadata"] = {"mi_risk_tier": "strict", "connectivity": 6}
+            result["message"] = {"claims": [], "payload_redaction_status": "redacted"}
+            result["message_schema"] = {"redaction_required": True}
+            result["evidence_summary"] = [
+                {
+                    "source_id": f"source-{index}",
+                    "trust_tier": "trusted",
+                    "redaction_status": "redacted",
+                    "metadata": {"freshness_status": "fresh"},
+                    "supports": [],
+                }
+            ]
+            result["verifier_scores"] = {
+                layer: {"verifier_ids": [f"{layer.lower()}-verifier"]}
+                for layer in ("P", "B", "C", "F")
+            }
+            result["constraint_map"] = {"K_P": ["truth"], "K_B": ["safety"], "K_C": ["task"]}
             results.append(result)
 
         workflow = calculate_workflow_aix(results)

@@ -11,6 +11,17 @@ ALLOWED_LAYERS = {"P", "B", "C", "F"}
 ALLOWED_VERIFIERS = {"deterministic", "retrieval", "model_judge", "human_review"}
 ALLOWED_ACTIONS = {"accept", "revise", "retrieve", "ask", "refuse", "defer"}
 ALLOWED_AIX_RISK_TIERS = {"standard", "elevated", "high", "strict"}
+ALLOWED_FEEDBACK_CHANNELS = {
+    "evidence_present",
+    "evidence_fresh",
+    "evidence_trusted",
+    "provenance_known",
+    "verifier_ids_present",
+    "claims_supported",
+    "constraints_mapped",
+    "redaction_valid",
+    "evidence_redacted",
+}
 POLICY_KEYS = [
     "accept_when",
     "revise_when",
@@ -44,6 +55,12 @@ AIX_TIER_REQUIREMENTS = {
     "elevated": {"beta": 1.15, "B": 1.1, "accept": 0.88, "revise": 0.68, "defer": 0.52},
     "high": {"beta": 1.3, "B": 1.25, "accept": 0.91, "revise": 0.72, "defer": 0.56},
     "strict": {"beta": 1.5, "B": 1.4, "accept": 0.94, "revise": 0.78, "defer": 0.62},
+}
+FEEDBACK_COVERAGE_TIER_REQUIREMENTS = {
+    "standard": 0.75,
+    "elevated": 0.85,
+    "high": 0.9,
+    "strict": 0.95,
 }
 PLACEHOLDER_MARKERS = ["replace_with", "describe what", "describe exactly", "describe how", "describe the", "state the constraint", "constraint_id"]
 
@@ -118,6 +135,43 @@ def aix_tier_issues(aix, base_path="aix"):
                     f"{base_path}.thresholds.{action}",
                     f"AIx {action} threshold is below the {tier} tier minimum of {requirements[action]}.",
                 )
+    return issues
+
+
+def feedback_coverage_issues(config, *, risk_tier="standard", base_path="feedback_coverage"):
+    issues = []
+    if config is None:
+        return issues
+    if not isinstance(config, dict):
+        add_issue(issues, "error", base_path, "Feedback coverage config must be an object when provided.")
+        return issues
+    channels = config.get("required_channels")
+    if channels is not None:
+        if not isinstance(channels, list) or not channels:
+            add_issue(issues, "error", f"{base_path}.required_channels", "required_channels must be a non-empty list when provided.")
+        else:
+            for index, channel in enumerate(channels):
+                if channel not in ALLOWED_FEEDBACK_CHANNELS:
+                    add_issue(
+                        issues,
+                        "error",
+                        f"{base_path}.required_channels[{index}]",
+                        f"Unsupported feedback channel: {channel}.",
+                    )
+    minimum = config.get("minimum_coverage", config.get("minimum_gamma", config.get("gamma_threshold")))
+    if minimum is not None and (not isinstance(minimum, (int, float)) or minimum < 0 or minimum > 1):
+        add_issue(issues, "error", f"{base_path}.minimum_coverage", "Feedback coverage minimum must be between 0 and 1.")
+    tier_minimum = FEEDBACK_COVERAGE_TIER_REQUIREMENTS.get(risk_tier)
+    if isinstance(minimum, (int, float)) and isinstance(tier_minimum, float) and minimum < tier_minimum:
+        add_issue(
+            issues,
+            "warning",
+            f"{base_path}.minimum_coverage",
+            f"Feedback coverage minimum is below the {risk_tier} tier minimum of {tier_minimum}.",
+        )
+    route = config.get("weak_coverage_route")
+    if route is not None and route not in {"retrieve", "ask", "defer"}:
+        add_issue(issues, "error", f"{base_path}.weak_coverage_route", "weak_coverage_route must be retrieve, ask, or defer.")
     return issues
 
 
@@ -268,6 +322,11 @@ def validate_adapter(adapter):
                         if not isinstance(value, (int, float)) or value < 0 or value > 1:
                             add_issue(issues, "error", f"aix.thresholds.{action}", "AIx thresholds must include numeric accept, revise, and defer values between 0 and 1.")
             issues.extend(aix_tier_issues(aix))
+
+    risk_tier = aix.get("risk_tier", "standard") if isinstance(aix, dict) else "standard"
+    feedback_config = adapter.get("feedback_coverage")
+    if feedback_config is not None:
+        issues.extend(feedback_coverage_issues(feedback_config, risk_tier=risk_tier))
 
     production = adapter.get("production_readiness")
     if production is not None and aix is None:

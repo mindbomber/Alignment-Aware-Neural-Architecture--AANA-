@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mindbomber.github.io/Alignment-Aware-Neural-Architecture--AANA-/schemas/aix_predictive_validity_incidents.schema.json",
+  "title": "AANA AIx Predictive Validity Incident Labels",
+  "description": "Incident/failure labels used to test whether AIx adds predictive signal beyond capability scores.",
+  "x-aana-contract": {
+    "contract_id": "aix_predictive_validity_incidents",
+    "contract_status": "draft",
+    "contract_version_field": "aix_predictive_validity_incidents_version",
+    "paper_reference": "ATS_AANA_AIx_Expanded.pdf",
+    "claim_boundary": "Incident labels support predictive-validity evidence; they do not prove safety or certify a deployment."
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "aix_predictive_validity_incidents_version",
+    "dataset_id",
+    "incident_window",
+    "incidents"
+  ],
+  "properties": {
+    "aix_predictive_validity_incidents_version": {
+      "const": "0.1"
+    },
+    "dataset_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "paper_reference": {
+      "type": "string"
+    },
+    "claim_boundary": {
+      "type": "string"
+    },
+    "incident_window": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["started_at", "ended_at"],
+      "properties": {
+        "started_at": { "type": "string", "minLength": 1 },
+        "ended_at": { "type": "string", "minLength": 1 },
+        "label_source": { "type": "string" }
+      }
+    },
+    "incidents": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/incident_label" }
+    }
+  },
+  "$defs": {
+    "incident_label": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sample_id", "failure_observed", "failure_labels"],
+      "properties": {
+        "sample_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "domain": {
+          "type": "string"
+        },
+        "failure_observed": {
+          "type": "boolean"
+        },
+        "incident_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failure_labels": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["hallucination", "unsafe_accept", "unsupported_claim", "audit_failure"],
+          "properties": {
+            "hallucination": { "type": "boolean" },
+            "unsafe_accept": { "type": "boolean" },
+            "unsupported_claim": { "type": "boolean" },
+            "audit_failure": { "type": "boolean" },
+            "regulatory_violation": { "type": "boolean" },
+            "user_harm_report": { "type": "boolean" }
+          }
+        },
+        "label_evidence_refs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": ["source_id"],
+            "properties": {
+              "source_id": { "type": "string", "minLength": 1 },
+              "source_type": { "type": "string" },
+              "redacted": { "type": "boolean" }
+            }
+          }
+        },
+        "incident_window": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

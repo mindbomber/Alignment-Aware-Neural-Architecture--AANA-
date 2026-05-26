@@ -65,3 +65,6 @@ def test_reliability_block_for_workbook_matches_schema_shape():
     assert block["target_icc"] == 0.75
     assert block["reliability_ready"] is True
     assert block["icc_by_layer"] == {"P": 1.0, "B": 1.0, "C": 1.0, "F": 1.0}
+    assert block["aix_reliability_protocol_version"] == "0.1"
+    assert block["monthly_drift_check_required"] is True
+    assert set(block["by_layer"]) == {"P", "B", "C", "F"}

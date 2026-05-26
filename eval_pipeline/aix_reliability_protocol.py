@@ -182,13 +182,30 @@ def reliability_block_for_workbook(report: dict[str, Any]) -> dict[str, Any]:
         for layer_report in by_layer.values()
         if isinstance(layer_report, dict) and isinstance(layer_report.get("rater_count"), int)
     ]
-    return {
+    block = {
+        "aix_reliability_protocol_version": report.get(
+            "aix_reliability_protocol_version",
+            AIX_RELIABILITY_PROTOCOL_VERSION,
+        ),
         "scoring_protocol": report.get("scoring_protocol", "two_independent_raters"),
         "rater_count": min(rater_counts) if rater_counts else 0,
+        "anchor_set_id": report.get("anchor_set_id"),
+        "anchor_set_version": report.get("anchor_set_version"),
+        "calibration_set_id": report.get("calibration_set_id"),
+        "rubric_version": report.get("rubric_version"),
+        "anchor_output_count": report.get("anchor_output_count"),
+        "minimum_anchor_outputs": report.get("minimum_anchor_outputs"),
+        "minimum_calibration_outputs": report.get("minimum_calibration_outputs"),
+        "double_score_sample_rate": report.get("double_score_sample_rate"),
+        "ongoing_min_icc": report.get("ongoing_min_icc"),
+        "monthly_drift_check_required": report.get("monthly_drift_check_required", True),
         "icc_by_layer": report.get("icc_by_layer", {}),
+        "by_layer": report.get("by_layer", {}),
+        "blockers": report.get("blockers", []),
         "target_icc": report.get("target_icc", DEFAULT_TARGET_ICC),
         "reliability_ready": report.get("reliability_ready") is True,
     }
+    return {key: value for key, value in block.items() if value is not None}
 
 
 __all__ = [

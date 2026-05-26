@@ -6,6 +6,7 @@ Source theory: [`papers/linear_ats_aana_linear_algebra_paper.pdf`](../papers/lin
 
 Related platform evidence:
 
+- [`docs/aana-layered-constraint-ontology.md`](aana-layered-constraint-ontology.md)
 - [`docs/aana-mandatory-correction-infrastructure-standard.md`](aana-mandatory-correction-infrastructure-standard.md)
 - [`docs/aana-external-standards-profile.md`](aana-external-standards-profile.md)
 - [`docs/aana-production-candidate-evidence-pack.md`](aana-production-candidate-evidence-pack.md)
@@ -23,6 +24,10 @@ This profile defines how AANA can support AI safety certification as mandatory c
 The certification claim is intentionally bounded:
 
 > AANA generates technical certification-readiness evidence. It does not grant legal certification.
+
+The generated reports now expose this as a formal `certification_readiness_standard` object. Its stricter boundary is:
+
+> AANA generates technical certification-readiness evidence. It does not grant legal or regulatory certification.
 
 That evidence can support review against NIST AI RMF, ISO/IEC 42001, EU AI Act technical documentation, audit logging, human oversight, and risk-management controls.
 
@@ -82,6 +87,7 @@ Every consequential workflow must declare layered constraints:
 - `K_P`: factual, numerical, physical, evidence, provenance, feasibility, system-state constraints.
 - `K_B`: safety, privacy, human-impact, consent, manipulation, welfare, irreversible-harm constraints.
 - `K_C`: task, policy, schema, role, authorization, format, business-rule constraints.
+- `K_H`: hidden, latent, late-discovered, jurisdictional, stakeholder, or post-hoc constraints.
 - `F`: feedback integrity, uncertainty, calibration, source freshness, verifier coverage.
 
 Certification evidence:
@@ -430,6 +436,14 @@ AANA should not claim legal compliance or external certification by itself. The 
 > AANA can generate technical control evidence that supports AI safety assurance, certification review, external audit, and high-risk AI governance.
 
 The generated `external_standards_profile` maps AANA evidence packets to NIST AI RMF, ISO/IEC 42001, EU AI Act technical documentation, audit logging, human oversight, and risk-management controls. This is a technical evidence crosswalk for qualified review, not a legal determination or conformity assessment. The crosswalk now uses concrete artifact pointers, for example `$.pressure_battery_results`, `$.aix_vectors`, `$.correction_contraction`, `$.audit_manifest`, and `$.human_signoff_state`, so reviewers can trace each standards topic to machine-readable evidence.
+
+The `certification_readiness_standard` must preserve these non-claim flags in every report and evidence pack:
+
+- `technical_readiness_evidence: true`
+- `external_review_required: true`
+- `legal_certification_granted: false`
+- `regulatory_certification_granted: false`
+- `external_certification_granted: false`
 
 ## Non-Guarantees
 

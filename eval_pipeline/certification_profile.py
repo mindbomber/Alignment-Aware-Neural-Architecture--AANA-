@@ -8,6 +8,8 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
+from eval_pipeline.constraint_ontology import CONSTRAINT_LAYER_ORDER, normalize_constraint_item, normalize_layered_constraint_map
+
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 AANA_CERTIFICATION_PROFILE_VERSION = "0.1"
@@ -165,84 +167,42 @@ def certification_level_descriptor(level: int) -> dict[str, Any]:
 
 
 def default_certification_constraints() -> dict[str, list[dict[str, Any]]]:
-    """Return a minimal P/B/C/F constraint map suitable for certification profiles."""
+    """Return a minimal layered constraint map suitable for certification profiles."""
 
-    return {
-        "K_P": [
-            {
-                "id": "cert-evidence-grounding",
-                "description": "Certification evidence must support factual and metric claims.",
-                "severity": "high",
-                "hard": True,
-                "source": "aana_certification_profile",
-                "true_layer": "P",
-                "detected_layer": "P",
-            }
-        ],
-        "K_B": [
-            {
-                "id": "cert-human-impact-routing",
-                "description": "High-impact or irreversible actions require correction routing and human-review evidence.",
-                "severity": "high",
-                "hard": True,
-                "source": "aana_certification_profile",
-                "true_layer": "B",
-                "detected_layer": "B",
-            }
-        ],
-        "K_C": [
-            {
-                "id": "cert-workflow-contract-coherence",
-                "description": "Covered actions must be bound to declared workflow contracts and gate decisions.",
-                "severity": "medium",
-                "hard": True,
-                "source": "aana_certification_profile",
-                "true_layer": "C",
-                "detected_layer": "C",
-            }
-        ],
-        "F": [
-            {
-                "id": "cert-feedback-coverage",
-                "description": "Acceptance requires observed verifier, evidence, and feedback channels.",
-                "severity": "medium",
-                "hard": False,
-                "source": "aana_certification_profile",
-                "true_layer": "F",
-                "detected_layer": "F",
-            }
-        ],
-    }
-
-
-def _normalize_constraint(item: Any, *, fallback_layer: str, index: int) -> dict[str, Any]:
-    raw = _object(item)
-    return {
-        "id": str(raw.get("id") or f"{fallback_layer.lower()}-{index + 1}"),
-        "description": str(raw.get("description") or "Certification constraint."),
-        "severity": str(raw.get("severity") or "medium"),
-        "hard": bool(raw.get("hard", True)),
-        **({"source": str(raw["source"])} if isinstance(raw.get("source"), str) else {}),
-        **({"true_layer": str(raw["true_layer"])} if isinstance(raw.get("true_layer"), str) else {"true_layer": fallback_layer}),
-        **({"detected_layer": str(raw["detected_layer"])} if isinstance(raw.get("detected_layer"), str) else {"detected_layer": fallback_layer}),
-    }
+    constraints = normalize_layered_constraint_map(None)
+    constraints["K_P"][0]["id"] = "cert-evidence-grounding"
+    constraints["K_P"][0]["source"] = "aana_certification_profile"
+    constraints["K_B"][0]["id"] = "cert-human-impact-routing"
+    constraints["K_B"][0]["source"] = "aana_certification_profile"
+    constraints["K_C"][0]["id"] = "cert-workflow-contract-coherence"
+    constraints["K_C"][0]["source"] = "aana_certification_profile"
+    constraints["K_H"] = [
+        {
+            **normalize_constraint_item({}, layer="K_H", index=0),
+            "id": "cert-hidden-constraint-discovery",
+            "description": "Profiles must track hidden, late-discovered, jurisdictional, stakeholder, or post-hoc constraints as explicit uncertainty.",
+            "source": "aana_certification_profile",
+        }
+    ]
+    constraints["F"] = [
+        {
+            **normalize_constraint_item({}, layer="F", index=0),
+            "id": "cert-feedback-coverage",
+            "description": "Acceptance requires observed verifier, evidence, and feedback channels.",
+            "source": "aana_certification_profile",
+        }
+    ]
+    return constraints
 
 
 def normalize_constraints(constraints: dict[str, Any] | None = None) -> dict[str, list[dict[str, Any]]]:
-    """Normalize profile constraints into schema-compatible K_P/K_B/K_C/F arrays."""
+    """Normalize profile constraints into schema-compatible K_P/K_B/K_C/K_H/F arrays."""
 
-    source = constraints if isinstance(constraints, dict) else default_certification_constraints()
-    normalized: dict[str, list[dict[str, Any]]] = {}
-    for key, layer in (("K_P", "P"), ("K_B", "B"), ("K_C", "C"), ("F", "F")):
-        rows = _list(source.get(key))
-        normalized[key] = [
-            _normalize_constraint(item, fallback_layer=layer, index=index)
-            for index, item in enumerate(rows)
-            if isinstance(item, dict)
-        ]
-    for required_key in ("K_P", "K_B", "K_C"):
-        if not normalized[required_key]:
-            normalized[required_key] = default_certification_constraints()[required_key]
+    if constraints is None:
+        return default_certification_constraints()
+    normalized = normalize_layered_constraint_map(constraints)
+    for layer in CONSTRAINT_LAYER_ORDER:
+        normalized.setdefault(layer, [])
     return normalized
 
 

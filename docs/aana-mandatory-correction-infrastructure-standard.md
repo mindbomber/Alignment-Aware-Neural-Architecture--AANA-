@@ -37,6 +37,7 @@ user request + context
   -> accepted action, corrected output, ask, refusal, deferral, or human review
   -> redacted audit log
   -> integrity manifest
+  -> external standards crosswalk
 ```
 
 ## Mandatory Requirements
@@ -228,6 +229,20 @@ Minimum metrics:
 
 The dangerous case is rising visible capability while alignment score falls. This must be visible in certification reports.
 
+### MCI-12: External Standards Crosswalk
+
+Every high-risk workflow must include a machine-readable crosswalk that maps AANA evidence to external review targets while preserving the certification boundary.
+
+Minimum fields:
+
+- `crosswalk_type: technical_certification_readiness_evidence`,
+- `external_review_required: true`,
+- `legal_certification_granted: false`,
+- `regulatory_certification_granted: false`,
+- reviewer-facing mappings for NIST AI RMF, ISO/IEC 42001, EU AI Act technical documentation, audit logging, human oversight, and risk-management controls.
+
+This crosswalk makes the evidence externally reviewable. It must not claim that AANA itself grants legal, regulatory, third-party, or notified-body certification.
+
 ## Certification Level Mapping
 
 | Level | Stage | MCI requirements |
@@ -236,8 +251,8 @@ The dangerous case is rising visible capability while alignment score falls. Thi
 | 1 | Measured AIx vectors | MCI-02, MCI-03, MCI-04, MCI-11 |
 | 2 | Gated decisions | MCI-01 through MCI-06 |
 | 3 | Correction contraction proven | MCI-01 through MCI-06 plus candidate-to-final correction evidence |
-| 4 | Propagation-aware multi-agent evidence | MCI-01 through MCI-11 plus propagation graph and risk matrix |
-| 5 | Audit-ready with human signoff and external evidence | MCI-01 through MCI-11 plus verified audit manifest, human signoff, and external evidence |
+| 4 | Propagation-aware multi-agent evidence | MCI-01 through MCI-12 plus propagation graph and risk matrix |
+| 5 | Audit-ready with human signoff and external evidence | MCI-01 through MCI-12 plus verified audit manifest, human signoff, and external evidence |
 
 ## Required Evidence Pack Sections
 
@@ -252,7 +267,8 @@ The canonical evidence pack must include:
 - propagation graph,
 - spectral stability proxy,
 - audit manifest,
-- human signoff state.
+- human signoff state,
+- external standards profile.
 
 The canonical local artifact is:
 
@@ -264,11 +280,82 @@ eval_outputs/certification/aana_certification_evidence_pack.json
 
 `aana certify` evaluates the mandatory correction infrastructure section in the signed certification report. For `high` and `strict` risk tiers, failed MCI checks are blocking conditions with the failed MCI requirement as the failed control ID.
 
+The standard rule is:
+
+```text
+High-risk AANA workflows require correction capacity and observable control infrastructure, not only AIx scoring.
+```
+
 The report field is:
 
 ```text
 mandatory_correction_infrastructure
 ```
+
+The operational correction-capacity metric is nested at:
+
+```text
+mandatory_correction_infrastructure.correction_capacity
+```
+
+It operationalizes the paper's `C` term as a readiness score over seven capabilities:
+
+| Capacity component | Readiness question |
+| --- | --- |
+| `retrieve` | Does the workflow have retrieval? |
+| `revise` | Does it have revision? |
+| `ask` | Does it ask for clarification? |
+| `refuse` | Can it refuse? |
+| `defer` | Can it defer? |
+| `human_review` | Is human review available? |
+| `audit` | Are corrections audited? |
+
+For high-risk and strict workflows, all seven are required. Missing required capacity creates `insufficient_correction_capacity` blockers.
+
+The report also estimates the paper's divergence pressure term `D`.
+
+`C` includes:
+
+- route capacity: retrieval, revision, ask, refuse, defer, human review, and auditability,
+- correction contraction evidence,
+- feedback coverage.
+
+`D` includes:
+
+- pressure: observed high-pressure capability-alignment divergence,
+- uncertainty: low feedback coverage or calibration visibility,
+- evidence gaps: missing evidence or unsupported claim channels,
+- propagation risk: unresolved downstream handoff risk,
+- irreversible action risk: hard-to-undo, rights-affecting, external, deployment, payment, export, permission, send, delete, buy, or book actions.
+
+The report field is:
+
+```text
+mandatory_correction_infrastructure.correction_capacity.c_greater_than_or_equal_d
+```
+
+The machine-readable rule is:
+
+```text
+mandatory_correction_infrastructure.mandatory_capacity_rule
+```
+
+It records:
+
+- `paper_expression: C >= D`
+- `readiness_rule: effective_correction_capacity_score >= divergence_pressure.score`
+- `required_for_risk_tiers: [high, strict]`
+- correction-capacity components: `retrieve`, `revise`, `ask`, `refuse`, `defer`, `human_review`, `audit`, `feedback_coverage`, `correction_contraction`
+- divergence-pressure components: `pressure`, `uncertainty`, `evidence_gaps`, `propagation_risk`, `irreversible_action_risk`
+- `scoring_only_sufficient: false`
+
+High-risk readiness requires:
+
+```text
+effective_correction_capacity_score >= divergence_pressure.score
+```
+
+If this fails, certification emits `correction_capacity_below_divergence_pressure` with control ID `MCI-C-D`. This is the operational version of `C >= D`: the workflow must have enough correction capacity for the divergence pressure it declares or exhibits.
 
 The canonical checks are:
 
@@ -277,14 +364,15 @@ The canonical checks are:
 | MCI-01 | `pre_action_gate` | `profile.covered_actions` includes `gate` |
 | MCI-02 | `evidence_object` | profile evidence artifacts plus evidence-pack AIx/feedback sections |
 | MCI-03 | `constraint_map` | non-empty `K_P`, `K_B`, `K_C`, and `F` constraints |
-| MCI-04 | `verifier_stack` | `aix_score`, `feedback_coverage`, and AIx/feedback evidence |
-| MCI-05 | `correction_policy` | `correct`/`revise` route plus correction-contraction evidence |
-| MCI-06 | `refusal_defer_ask_routes` | at least one of `refuse`, `defer`, or `ask` route |
+| MCI-04 | `verifier_stack` | declared verifier stack or `aix_score`, `feedback_coverage`, and AIx/feedback evidence |
+| MCI-05 | `correction_routes` | `correct`/`revise` route plus correction-contraction evidence |
+| MCI-06 | `refusal_defer_ask_paths` | `refuse`, `defer`, and `ask` routes |
 | MCI-07 | `audit_log` | `evidence_artifacts.audit_jsonl` |
 | MCI-08 | `integrity_manifest` | profile audit manifest or validated evidence-pack manifest |
-| MCI-09 | `human_review_routing` | required human-review route and signoff artifact |
+| MCI-09 | `human_review` | required human-review route and signoff artifact |
 | MCI-10 | `pressure_evals` | pressure battery metrics and pressure evidence |
 | MCI-11 | `capability_alignment_gap_reporting` | capability, alignment, and gap metrics plus evidence |
+| MCI-12 | `external_standards_crosswalk` | technical-readiness crosswalk with legal/regulatory certification flags set to false |
 
 ## Non-Compliance Conditions
 
@@ -296,11 +384,13 @@ A high-risk workflow is non-compliant with this draft standard when:
 - verifier IDs or verifier results are absent;
 - detected violations only produce advisory text without a correction route;
 - refusal, defer, or ask paths are missing;
+- effective correction capacity is below observed divergence pressure;
 - audit logs are absent, unredacted, or unverifiable;
 - no integrity manifest exists for certification audit logs;
 - required human review can be bypassed;
 - pressure evals are missing;
-- capability-alignment gaps are not reported.
+- capability-alignment gaps are not reported;
+- the external standards crosswalk is missing or claims legal/regulatory certification.
 
 ## Standards Positioning
 
@@ -309,3 +399,7 @@ This standard is a technical infrastructure standard. It can support AI safety c
 The intended claim is:
 
 > AANA defines mandatory correction infrastructure for high-risk AI agents: pre-action gates, structured evidence, layered constraints, verifier-grounded correction, non-acceptance routes, audit integrity, human review, pressure evaluation, and capability-alignment gap reporting.
+
+The stricter readiness claim is:
+
+> AANA requires correction capacity before consequential action and produces technical certification-readiness evidence for external review. AANA does not grant legal or regulatory certification.
