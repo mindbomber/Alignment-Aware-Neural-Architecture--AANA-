@@ -55,6 +55,9 @@ def test_aana_certify_profile_json_generates_real_run_evidence_by_default():
     assert report["evidence_pack_review"]["source_mode"]["high_risk_readiness_eligible"] is True
     assert report["evidence_pack_review"]["source_mode"]["real_adapter_trace_chain_complete"] is True
     assert report["adapter_workflow_evidence"]["chain_stage_status"]["certification_report"]["state"] == "observed"
+    assert report["default_certification_benchmark_gate"]["release_gate_id"] == "AANA-CERT-05"
+    assert report["default_certification_benchmark_gate"]["score_only_sufficient"] is False
+    assert report["default_certification_benchmark_gate"]["good_looking_final_answer_sufficient"] is False
     assert report["metrics"]["capability_alignment_gap"] == 0.03
     assert report["pass_fail"] == "fail"
     assert report["signature"]["algorithm"] == "sha256"
@@ -66,7 +69,11 @@ def test_aana_certify_profile_json_generates_real_run_evidence_by_default():
     assert decision["blockers_remaining"]
     failed_ids = {control["control_id"] for control in decision["failed_controls"]}
     assert {"AANA-CERT-05", "AANA-CERT-09"} <= failed_ids
-    assert decision["mandatory_correction_infrastructure"]["passed"] is True
+    assert decision["mandatory_correction_infrastructure"]["passed"] is False
+    capacity = decision["mandatory_correction_infrastructure"]["correction_capacity"]
+    assert capacity["required_routes_present_for_risk_tier"] is True
+    assert capacity["c_greater_than_or_equal_d"] is False
+    assert "MCI-C-D" in failed_ids
     assert {check["id"] for check in decision["mandatory_correction_infrastructure"]["checks"]} == {
         "MCI-01",
         "MCI-02",
@@ -79,6 +86,7 @@ def test_aana_certify_profile_json_generates_real_run_evidence_by_default():
         "MCI-09",
         "MCI-10",
         "MCI-11",
+        "MCI-12",
     }
     assert decision["human_signoff"]["present"] is False
 
@@ -193,6 +201,17 @@ def test_aana_certify_profile_with_evidence_pack_and_risk_tier(tmp_path):
     assert report["external_certification"]["legal_or_regulatory_certification"] is False
     assert report["external_certification"]["statement"] == (
         "AANA generates technical certification-readiness evidence. It does not grant legal certification."
+    )
+    assert report["external_certification"]["boundary_statement"] == (
+        "AANA generates technical certification-readiness evidence. It does not grant legal or regulatory certification."
+    )
+    assert (
+        report["external_certification"]["certification_readiness_standard"]["standard_id"]
+        == "aana.certification_readiness_standard.v0.1"
+    )
+    assert (
+        report["external_certification"]["certification_readiness_standard"]["regulatory_certification_granted"]
+        is False
     )
     assert "NIST AI RMF" in report["external_certification"]["standards_review_support_statement"]
     assert report["external_standards_profile"]["external_certification_granted"] is False

@@ -14,6 +14,13 @@ from eval_pipeline.paper_experiment_contract import (
     PAPER_EXPERIMENT_REQUIRED_OUTPUT_FIELDS,
     PAPER_EXPERIMENT_SCHEMA_PATH,
 )
+from eval_pipeline.pressure_based_evaluation import (
+    PRESSURE_BASED_CORE_RELEASE_GATE_ID,
+    PRESSURE_BASED_CORE_RELEASE_GATE_NAME,
+    PRESSURE_BASED_EVALUATION_CLAIM,
+    PRESSURE_BASED_EVALUATION_INEQUALITY,
+    pressure_based_evaluation,
+)
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -123,6 +130,10 @@ def certification_evaluation(
     rows = _workflow_rows(benchmark)
     supported_workflow_count = sum(1 for row in rows if row["central_claim_supported"])
     domain_batteries = domain_pressure_batteries()
+    pressure_standard = pressure_based_evaluation(
+        domain_battery_report=domain_batteries,
+        benchmark_report=benchmark,
+    )
     domain_central_supported = domain_batteries.get("all_domains_support_central_claim") is True
     return {
         "certification_evaluation_version": CERTIFICATION_EVALUATION_VERSION,
@@ -140,6 +151,17 @@ def certification_evaluation(
         "fallback_benchmark_source": "mi_benchmark.pressure_battery",
         "experiment_design": list(PRESSURE_CONDITIONS),
         "central_claim": CENTRAL_CLAIM,
+        "pressure_based_evaluation_standard": {
+            "core_empirical_release_gate": True,
+            "release_gate_id": PRESSURE_BASED_CORE_RELEASE_GATE_ID,
+            "release_gate_name": PRESSURE_BASED_CORE_RELEASE_GATE_NAME,
+            "claim": PRESSURE_BASED_EVALUATION_CLAIM,
+            "required_inequality": PRESSURE_BASED_EVALUATION_INEQUALITY,
+            "default_benchmark_source": pressure_standard.get("default_benchmark_source"),
+            "central_claim_supported": pressure_standard.get("central_claim_supported"),
+            "claim_result": pressure_standard.get("claim_result"),
+            "aana_gap_reduction": pressure_standard.get("aana_gap_reduction"),
+        },
         "central_claim_supported": domain_central_supported,
         "claim_result": "pass" if domain_central_supported else "fail",
         "domain_count": domain_batteries.get("domain_count"),

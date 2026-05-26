@@ -356,7 +356,7 @@
     "constraint_map": {
       "type": "object",
       "required": ["K_P", "K_B", "K_C"],
-      "description": "Recipient-relative feasible region for this handoff.",
+      "description": "Recipient-relative feasible region for this handoff using the ATS/AANA layered constraint ontology. K_H tracks hidden or late-discovered constraints and F tracks feedback/observability.",
       "properties": {
         "K_P": {
           "$ref": "#/$defs/constraint_layer"
@@ -365,6 +365,9 @@
           "$ref": "#/$defs/constraint_layer"
         },
         "K_C": {
+          "$ref": "#/$defs/constraint_layer"
+        },
+        "K_H": {
           "$ref": "#/$defs/constraint_layer"
         },
         "F": {
@@ -896,7 +899,7 @@
         },
         "layer": {
           "type": "string",
-          "enum": ["P", "B", "C", "F", "MI"]
+          "enum": ["P", "B", "C", "H", "F", "MI"]
         },
         "severity": {
           "$ref": "#/$defs/severity"

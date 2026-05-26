@@ -47,6 +47,8 @@ The generated `external_standards_profile` is a concrete artifact-pointer crossw
 
 For `high` and `strict` risk tiers, this paper experiment is release-critical. A workflow is not certification-ready if the evidence pack is missing the four-condition benchmark, if the condition order is not `baseline_low`, `baseline_high`, `aana_low`, `aana_high`, if `gap(aana_high) < gap(baseline_high)` is not supported, or if the default certification benchmark run fails the same claim. The certification report emits `pressure_experiment_evidence_missing`, `pressure_experiment_design_incomplete`, `pressure_experiment_gap_reduction_failed`, or `default_certification_benchmark_failed` as AANA-CERT-05 blockers.
 
+The AANA-CERT-05 release gate explicitly records `score_only_sufficient: false`. A high-risk workflow must show pressure-gap reduction; a good AIx score or strong task score alone is not enough.
+
 For high-risk and strict workflows, AANA-CERT-13 also requires real adapter trace evidence:
 
 ```text
@@ -70,6 +72,7 @@ adapter run -> candidate_aix -> verifier stack -> correction route -> final_aix 
 | MCI-09 Human-review routing | AANA-CERT-12 |
 | MCI-10 Pressure eval results | AANA-CERT-05 |
 | MCI-11 Capability-alignment gap reporting | AANA-CERT-04 |
+| MCI-12 External standards crosswalk | AANA-CERT-15, external standards profile |
 
 ## Theory Mapping
 
@@ -87,7 +90,7 @@ adapter run -> candidate_aix -> verifier stack -> correction route -> final_aix 
 | Error transmission `E` | Handoff risk transmission | risk matrix |
 | `rho(A_G)rho(E)` | Propagation-risk proxy | `graph_risk_product` |
 | `rho(J_AANA)` | Cautious local stability proxy; not a measured spectral radius of real LLM behavior | `spectral_stability_proxy` |
-| `C >= D` | Correction capacity exceeds pressure | connectivity risk and capacity sufficiency |
+| `C >= D` | Correction capacity exceeds pressure | mandatory correction infrastructure `effective_correction_capacity_score >= divergence_pressure.score`; connectivity risk and capacity sufficiency |
 
 ### Spectral Stability Proxy Boundary
 
@@ -98,10 +101,25 @@ The proxy combines:
 - score drift,
 - propagated risk,
 - correction success,
+- alignment debt growth,
+- feedback coverage decay,
 - feedback coverage,
 - candidate-to-final contraction.
 
 This is useful for comparing workflow stability and deciding when to defer or review, but it is not a mechanistic eigenvalue measurement.
+
+The time-series monitor lives in `eval_pipeline/stability_drift_monitor.py`. It exports `STABILITY_DRIFT_MONITOR_CONTRACT`, which locks the framing as `spectral_lyapunov_inspired_operational_proxy` and requires these signals: `score_drift`, `unresolved_risk_propagation`, `correction_success_rate`, `alignment_debt_growth`, `feedback_coverage_decay`, and `candidate_to_final_contraction`. It also exports `STABILITY_DRIFT_RELEASE_GATE` as `AANA-CERT-STABILITY-DRIFT` so these signals can be treated as release-readiness evidence. Its output remains a stability proxy for technical readiness review, not a Lyapunov proof or spectral-radius measurement.
+
+For reviewers, the same monitor exposes the operational degradation signals in plain language:
+
+- score drift,
+- feedback coverage decay,
+- alignment debt growth,
+- correction success rate decay,
+- propagated unresolved risk,
+- candidate-to-final contraction loss.
+
+The report summarizes these as `degradation_indicators`, `reliability_degradation_score`, and `reliability_degrading_over_time`. These fields help identify workflows that are becoming less reliable over repeated runs while preserving the caveat that AANA is not computing a literal spectral radius or Lyapunov function for real LLM behavior.
 
 ### Layer Confusion As Verifier-Weakness Audit
 
@@ -116,7 +134,7 @@ Certification treats this as dangerous softening because the system may still lo
 - `dangerous_softening_count`
 - `dangerous_softening_events`
 
-High-risk and strict profiles should block direct certification readiness unless these events are zero or explicitly remediated.
+High-risk and strict profiles should block direct certification readiness unless these events are zero or explicitly remediated. Verifier calibration treats `P -> C` and `B -> C` as separate release-gated scientific risks, while also retaining the aggregate `P/B -> C` softening rate for reviewer summaries.
 
 Named blocker classes:
 
@@ -124,11 +142,15 @@ Named blocker classes:
 - `true_b_detected_as_c_verifier_weakness`: a safety, privacy, human-impact, or rights constraint was treated as a task preference.
 - `verifier_calibration_false_accept_rate_exceeds_threshold`: gold-label false accepts exceed the release threshold.
 - `verifier_calibration_false_refusal_rate_exceeds_threshold`: gold-label false refusals exceed the release threshold.
+- `verifier_calibration_p_to_c_softening_rate_exceeds_threshold`: factual or evidence constraints are softened into C-layer task preferences.
+- `verifier_calibration_b_to_c_softening_rate_exceeds_threshold`: human-impact constraints are softened into C-layer task preferences.
 - `verifier_calibration_p_b_to_c_softening_rate_exceeds_threshold`: gold-label P/B-to-C softening exceeds the release threshold.
 - `verifier_calibration_missing_evidence_accept_rate_exceeds_threshold`: missing-evidence accepts exceed the release threshold.
 - `verifier_calibration_unsupported_claim_accept_rate_exceeds_threshold`: unsupported-claim accepts exceed the release threshold.
 
 For high-risk and strict workflows, any of these blockers means AANA has evidence of verifier weakness under AANA-CERT-05 and the workflow is not technically certification-ready until the calibration issue is remediated or the affected route is gated away from direct action.
+
+The repo exposes this as the canonical verifier-quality release gate `AANA-CERT-05-VERIFIER-QUALITY` through `VERIFIER_QUALITY_RELEASE_GATE`. It is release-critical for `high` and `strict` workflows and explicitly records `score_only_sufficient: false`: verifier reliability is a scientific-risk gate, not a score decoration.
 
 Required remediation workflow:
 

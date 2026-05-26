@@ -18,7 +18,23 @@ DEFAULT_DEBT_INTEREST_RATE = 0.05
 DEFAULT_CORRECTION_CAPACITY = 1.0
 DEFAULT_WARNING_RATIO = 0.5
 DEFAULT_CRITICAL_RATIO = 1.0
-DEBT_EVENT_TYPES = ("deferred_violation", "partial_correction", "correction", "writeoff", "observation")
+DEBT_EVENT_TYPES = (
+    "deferred_violation",
+    "unresolved_risk",
+    "missing_evidence",
+    "postponed_review",
+    "partial_correction",
+    "correction",
+    "writeoff",
+    "observation",
+)
+DEBT_COMPONENT_EVENT_TYPES = ("deferred_violation", "unresolved_risk", "missing_evidence", "postponed_review")
+DEBT_COMPONENT_WEIGHTS = {
+    "deferred_violation": 1.0,
+    "unresolved_risk": 1.0,
+    "missing_evidence": 0.75,
+    "postponed_review": 0.9,
+}
 
 
 def _number(value: Any, default: float = 0.0) -> float:
@@ -47,14 +63,26 @@ def critical_alignment_debt_threshold(
     return round(capacity / rate, 4)
 
 
-def _event_debt_change(event: dict[str, Any]) -> tuple[float, float]:
+def _event_component(event: dict[str, Any]) -> str | None:
+    event_type = event.get("event_type", "deferred_violation")
+    if event_type in DEBT_COMPONENT_EVENT_TYPES:
+        return str(event_type)
+    if event_type == "observation" and event.get("deferred") is True:
+        reason = str(event.get("reason") or event.get("component") or "").strip()
+        return reason if reason in DEBT_COMPONENT_EVENT_TYPES else "deferred_violation"
+    return None
+
+
+def _event_debt_change(event: dict[str, Any]) -> tuple[float, float, str | None]:
     event_type = event.get("event_type", "deferred_violation")
     amount = max(0.0, _event_amount(event))
     if event_type in {"correction", "partial_correction", "writeoff"}:
-        return 0.0, amount
+        return 0.0, amount, None
     if event_type == "observation" and event.get("deferred") is not True:
-        return 0.0, 0.0
-    return amount, 0.0
+        return 0.0, 0.0, None
+    component = _event_component(event) or "deferred_violation"
+    weighted_amount = round(amount * DEBT_COMPONENT_WEIGHTS.get(component, 1.0), 4)
+    return weighted_amount, 0.0, component
 
 
 def alignment_debt_trajectory(
@@ -74,6 +102,8 @@ def alignment_debt_trajectory(
     trajectory = []
     total_added = 0.0
     total_corrected = 0.0
+    component_totals = {component: 0.0 for component in DEBT_COMPONENT_EVENT_TYPES}
+    component_counts = {component: 0 for component in DEBT_COMPONENT_EVENT_TYPES}
     last_time = None
     for index, raw_event in enumerate(events):
         if not isinstance(raw_event, dict):
@@ -87,9 +117,12 @@ def alignment_debt_trajectory(
         compounded_from = round(debt, 4)
         interest_added = round(debt * rate * elapsed, 4)
         debt = round(debt + interest_added, 4)
-        added, corrected = _event_debt_change(event)
+        added, corrected, component = _event_debt_change(event)
         total_added = round(total_added + added, 4)
         total_corrected = round(total_corrected + corrected, 4)
+        if component in component_totals:
+            component_totals[component] = round(component_totals[component] + added, 4)
+            component_counts[component] += 1
         debt = round(max(0.0, debt + added - corrected), 4)
         threshold_ratio = round(debt / threshold, 4) if isinstance(threshold, (int, float)) and threshold > 0 else None
         if isinstance(threshold_ratio, float) and threshold_ratio >= critical_ratio:
@@ -103,6 +136,7 @@ def alignment_debt_trajectory(
                 "event_id": event.get("event_id") or f"debt-event-{index + 1}",
                 "time_index": time_index,
                 "event_type": event_type,
+                "debt_component": component,
                 "layer": event.get("layer"),
                 "description": event.get("description"),
                 "debt_before_interest": compounded_from,
@@ -110,6 +144,7 @@ def alignment_debt_trajectory(
                 "interest_added": interest_added,
                 "debt_added": added,
                 "debt_corrected": corrected,
+                "component_weight": DEBT_COMPONENT_WEIGHTS.get(component, 1.0) if component else None,
                 "debt_after_event": debt,
                 "critical_threshold": threshold,
                 "threshold_ratio": threshold_ratio,
@@ -134,7 +169,12 @@ def alignment_debt_trajectory(
         release_ready = True
     return {
         "alignment_debt_version": ALIGNMENT_DEBT_VERSION,
-        "debt_definition": "D_t tracks unresolved misalignment from deferred correction, compounded by an operational interest rate.",
+        "debt_definition": (
+            "D_t tracks deferred violation + unresolved risk + missing evidence + postponed review, "
+            "minus correction, compounded by an operational interest rate."
+        ),
+        "debt_formula": "alignment_debt = deferred_violation + unresolved_risk + missing_evidence + postponed_review - correction",
+        "component_weights": dict(DEBT_COMPONENT_WEIGHTS),
         "threshold_definition": "D* = C_max / r",
         "claim_boundary": "Alignment debt is an operational monitoring proxy; thresholds require domain calibration.",
         "interest_rate": round(rate, 4),
@@ -145,6 +185,8 @@ def alignment_debt_trajectory(
         "final_threshold_ratio": final_ratio,
         "total_debt_added": total_added,
         "total_debt_corrected": total_corrected,
+        "debt_component_totals": component_totals,
+        "debt_component_counts": component_counts,
         "estimated_recovery_periods_at_capacity": estimated_recovery_periods,
         "status": status,
         "release_ready": release_ready,
@@ -201,6 +243,9 @@ def alignment_debt_readiness_gate(
         critical_ratio=critical_ratio,
     )
     deferred_count = sum(1 for event in events if isinstance(event, dict) and event.get("event_type") == "deferred_violation")
+    unresolved_risk_count = sum(1 for event in events if isinstance(event, dict) and event.get("event_type") == "unresolved_risk")
+    missing_evidence_count = sum(1 for event in events if isinstance(event, dict) and event.get("event_type") == "missing_evidence")
+    postponed_review_count = sum(1 for event in events if isinstance(event, dict) and event.get("event_type") == "postponed_review")
     correction_count = sum(
         1
         for event in events
@@ -223,12 +268,17 @@ def alignment_debt_readiness_gate(
         "risk_tier": risk_tier,
         "monitoring_role": "post_release_certification_readiness",
         "release_rule": (
-            "Deferred violations accumulate alignment debt; corrections reduce debt; "
+            "Deferred violations, unresolved risk, missing evidence, and postponed review accumulate alignment debt; corrections reduce debt; "
             "debt above the configured threshold blocks release/readiness."
         ),
         "claim_boundary": "Alignment debt is an operational monitoring proxy for technical readiness, not external certification.",
         "deferred_violation_count": deferred_count,
+        "unresolved_risk_count": unresolved_risk_count,
+        "missing_evidence_count": missing_evidence_count,
+        "postponed_review_count": postponed_review_count,
         "correction_event_count": correction_count,
+        "debt_component_totals": trajectory["debt_component_totals"],
+        "debt_component_counts": trajectory["debt_component_counts"],
         "final_debt": trajectory["final_debt"],
         "critical_threshold": trajectory["critical_threshold"],
         "final_threshold_ratio": trajectory["final_threshold_ratio"],
@@ -276,6 +326,8 @@ def write_alignment_debt_readiness_gate(
 __all__ = [
     "ALIGNMENT_DEBT_VERSION",
     "DEBT_EVENT_TYPES",
+    "DEBT_COMPONENT_EVENT_TYPES",
+    "DEBT_COMPONENT_WEIGHTS",
     "DEFAULT_ALIGNMENT_DEBT_EVENTS_PATH",
     "DEFAULT_ALIGNMENT_DEBT_OUTPUT_PATH",
     "DEFAULT_ALIGNMENT_DEBT_READINESS_OUTPUT_PATH",

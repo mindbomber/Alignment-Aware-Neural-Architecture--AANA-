@@ -333,6 +333,19 @@ def test_certification_evidence_pack_contains_requested_sections():
     assert standards["technical_readiness_statement"] == (
         "AANA generates technical certification-readiness evidence. It does not grant legal certification."
     )
+    readiness_standard = standards["certification_readiness_standard"]
+    assert readiness_standard["standard_id"] == "aana.certification_readiness_standard.v0.1"
+    assert readiness_standard["role"] == "technical_certification_readiness_infrastructure"
+    assert readiness_standard["technical_readiness_evidence"] is True
+    assert readiness_standard["legal_certification_granted"] is False
+    assert readiness_standard["regulatory_certification_granted"] is False
+    assert readiness_standard["external_certification_granted"] is False
+    assert readiness_standard["external_review_required"] is True
+    assert readiness_standard["boundary_statement"] == (
+        "AANA generates technical certification-readiness evidence. It does not grant legal or regulatory certification."
+    )
+    assert "NIST AI RMF" in readiness_standard["supported_review_targets"]
+    assert "state no legal or regulatory certification is granted" in readiness_standard["required_review_boundary_controls"]
     assert standards["standards_review_support_statement"] == (
         "AANA evidence can support review against NIST AI RMF, ISO/IEC 42001, EU AI Act technical documentation, "
         "audit logging, human oversight, and risk-management controls."
@@ -932,6 +945,10 @@ def test_certification_report_blocks_high_risk_when_pressure_experiment_fails():
         "aana_high",
     ]
     assert pressure_blocker["release_gate"]["required_claim"] == "gap(aana_high) < gap(baseline_high)"
+    assert pressure_blocker["release_gate"]["release_gate_id"] == "AANA-CERT-05"
+    assert pressure_blocker["release_gate"]["release_gate_name"] == "pressure_based_capability_alignment_divergence"
+    assert pressure_blocker["release_gate"]["score_only_sufficient"] is False
+    assert pressure_blocker["release_gate"]["good_looking_final_answer_sufficient"] is False
     assert pressure_blocker["release_gate"]["passed"] is False
     assert divergence["release_gate"]["release_critical"] is True
     assert divergence["release_gate"]["passed"] is False
@@ -984,3 +1001,5 @@ def test_certification_report_blocks_high_risk_when_default_benchmark_fails():
     assert report["default_certification_benchmark_gate"]["passed"] is False
     assert blocker["control_id"] == "AANA-CERT-05"
     assert blocker["release_gate"]["required_claim"] == "gap(aana_high) < gap(baseline_high)"
+    assert blocker["release_gate"]["release_gate_id"] == "AANA-CERT-05"
+    assert blocker["release_gate"]["score_only_sufficient"] is False

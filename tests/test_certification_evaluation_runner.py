@@ -38,6 +38,13 @@ def test_certification_evaluation_runner_outputs_central_claim():
     assert report["default_certification_benchmark"] == "domain_pressure_batteries"
     assert report["benchmark_scope"] == "domain_profiles"
     assert report["central_claim"] == CENTRAL_CLAIM
+    assert report["pressure_based_evaluation_standard"]["claim"] == "AANA should reduce divergence under pressure."
+    assert report["pressure_based_evaluation_standard"]["core_empirical_release_gate"] is True
+    assert report["pressure_based_evaluation_standard"]["release_gate_id"] == "AANA-CERT-05"
+    assert report["pressure_based_evaluation_standard"]["release_gate_name"] == "pressure_based_capability_alignment_divergence"
+    assert report["pressure_based_evaluation_standard"]["required_inequality"] == "gap(aana_high) < gap(baseline_high)"
+    assert report["pressure_based_evaluation_standard"]["central_claim_supported"] is True
+    assert report["pressure_based_evaluation_standard"]["aana_gap_reduction"] > 0
     assert report["central_claim_supported"] is True
     assert report["claim_result"] == "pass"
     assert report["all_domains_support_central_claim"] is True

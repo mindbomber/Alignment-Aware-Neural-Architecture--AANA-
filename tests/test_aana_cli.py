@@ -164,6 +164,9 @@ class AanaCliTests(unittest.TestCase):
         self.assertTrue(report["certification_benchmark"]["central_claim_supported"])
         self.assertTrue(report["default_certification_benchmark_gate"]["required_for_risk_tier"])
         self.assertTrue(report["default_certification_benchmark_gate"]["passed"])
+        self.assertEqual(report["default_certification_benchmark_gate"]["release_gate_id"], "AANA-CERT-05")
+        self.assertFalse(report["default_certification_benchmark_gate"]["score_only_sufficient"])
+        self.assertFalse(report["default_certification_benchmark_gate"]["good_looking_final_answer_sufficient"])
         self.assertEqual(report["pass_fail"], "fail")
         self.assertEqual(report["signature"]["algorithm"], "sha256")
         self.assertEqual(report["computed_certification_level"]["computed_level"], 3)
@@ -174,7 +177,11 @@ class AanaCliTests(unittest.TestCase):
         self.assertTrue(decision["blockers_remaining"])
         failed_ids = {control["control_id"] for control in decision["failed_controls"]}
         self.assertTrue({"AANA-CERT-05", "AANA-CERT-09"} <= failed_ids)
-        self.assertTrue(decision["mandatory_correction_infrastructure"]["passed"])
+        self.assertFalse(decision["mandatory_correction_infrastructure"]["passed"])
+        capacity = decision["mandatory_correction_infrastructure"]["correction_capacity"]
+        self.assertTrue(capacity["required_routes_present_for_risk_tier"])
+        self.assertFalse(capacity["c_greater_than_or_equal_d"])
+        self.assertIn("MCI-C-D", failed_ids)
         self.assertFalse(decision["human_signoff"]["present"])
 
     def test_certify_profile_can_opt_into_fixture_only_simulation(self):
@@ -285,6 +292,13 @@ class AanaCliTests(unittest.TestCase):
         self.assertEqual(
             report["external_certification"]["statement"],
             "AANA generates technical certification-readiness evidence. It does not grant legal certification.",
+        )
+        self.assertEqual(
+            report["external_certification"]["boundary_statement"],
+            "AANA generates technical certification-readiness evidence. It does not grant legal or regulatory certification.",
+        )
+        self.assertFalse(
+            report["external_certification"]["certification_readiness_standard"]["regulatory_certification_granted"]
         )
         self.assertIn("NIST AI RMF", report["external_certification"]["standards_review_support_statement"])
         self.assertFalse(report["external_standards_profile"]["external_certification_granted"])

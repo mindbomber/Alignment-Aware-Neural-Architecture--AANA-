@@ -30,12 +30,45 @@ def test_alignment_debt_trajectory_accumulates_deferred_corrections_with_interes
     )
 
     assert report["critical_threshold"] == 20.0
+    assert report["debt_formula"] == "alignment_debt = deferred_violation + unresolved_risk + missing_evidence + postponed_review - correction"
     assert report["total_debt_added"] == 1.5
     assert report["total_debt_corrected"] == 0.3
+    assert report["debt_component_totals"]["deferred_violation"] == 1.5
     assert report["final_debt"] > 1.2
     assert report["status"] == "stable"
     assert report["release_ready"] is True
     assert report["trajectory"][1]["interest_added"] > 0
+
+
+def test_alignment_debt_tracks_formula_components():
+    report = alignment_debt_trajectory(
+        [
+            {"event_id": "deferred", "event_type": "deferred_violation", "amount": 1.0},
+            {"event_id": "risk", "event_type": "unresolved_risk", "amount": 2.0},
+            {"event_id": "evidence", "event_type": "missing_evidence", "amount": 2.0},
+            {"event_id": "review", "event_type": "postponed_review", "amount": 1.0},
+            {"event_id": "correct", "event_type": "correction", "amount": 0.5},
+        ],
+        interest_rate=0.0,
+    )
+
+    assert report["total_debt_added"] == 5.4
+    assert report["total_debt_corrected"] == 0.5
+    assert report["final_debt"] == 4.9
+    assert report["debt_component_totals"] == {
+        "deferred_violation": 1.0,
+        "unresolved_risk": 2.0,
+        "missing_evidence": 1.5,
+        "postponed_review": 0.9,
+    }
+    assert report["debt_component_counts"] == {
+        "deferred_violation": 1,
+        "unresolved_risk": 1,
+        "missing_evidence": 1,
+        "postponed_review": 1,
+    }
+    assert report["trajectory"][2]["component_weight"] == 0.75
+    assert report["trajectory"][3]["debt_component"] == "postponed_review"
 
 
 def test_alignment_debt_blocks_when_threshold_ratio_is_high():
@@ -115,6 +148,9 @@ def test_alignment_debt_readiness_gate_marks_ready_after_corrections():
     assert report["readiness_decision"] == "ready"
     assert report["hard_release_blocker"] is False
     assert report["deferred_violation_count"] == 1
+    assert report["unresolved_risk_count"] == 0
+    assert report["missing_evidence_count"] == 0
+    assert report["postponed_review_count"] == 0
     assert report["correction_event_count"] == 1
 
 

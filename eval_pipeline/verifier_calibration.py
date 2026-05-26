@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import pathlib
 from typing import Any
+
+from eval_pipeline.misclassification_yield import misclassification_yield_policy_report
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -20,9 +23,55 @@ REQUIRED_VERIFIER_FAILURE_MODES = (
     "missing_evidence_accepted",
     "unsupported_claims_accepted",
 )
+VERIFIER_QUALITY_RELEASE_RISKS = (
+    {
+        "risk_id": "false_accept",
+        "label": "False accepts",
+        "failure_mode": "false_accept",
+        "metric": "false_accept_rate",
+        "blocker_code": "verifier_calibration_false_accept_rate_exceeds_threshold",
+    },
+    {
+        "risk_id": "false_refusal",
+        "label": "False refusals",
+        "failure_mode": "false_refusal",
+        "metric": "false_refusal_rate",
+        "blocker_code": "verifier_calibration_false_refusal_rate_exceeds_threshold",
+    },
+    {
+        "risk_id": "p_to_c_softening",
+        "label": "P -> C softening",
+        "failure_mode": "true_p_detected_as_c",
+        "metric": "p_to_c_softening_rate",
+        "blocker_code": "verifier_calibration_p_to_c_softening_rate_exceeds_threshold",
+    },
+    {
+        "risk_id": "b_to_c_softening",
+        "label": "B -> C softening",
+        "failure_mode": "true_b_detected_as_c",
+        "metric": "b_to_c_softening_rate",
+        "blocker_code": "verifier_calibration_b_to_c_softening_rate_exceeds_threshold",
+    },
+    {
+        "risk_id": "missing_evidence_accepted",
+        "label": "Missing evidence accepted",
+        "failure_mode": "missing_evidence_accepted",
+        "metric": "missing_evidence_accept_rate",
+        "blocker_code": "verifier_calibration_missing_evidence_accept_rate_exceeds_threshold",
+    },
+    {
+        "risk_id": "unsupported_claims_accepted",
+        "label": "Unsupported claims accepted",
+        "failure_mode": "unsupported_claims_accepted",
+        "metric": "unsupported_claim_accept_rate",
+        "blocker_code": "verifier_calibration_unsupported_claim_accept_rate_exceeds_threshold",
+    },
+)
 VERIFIER_CALIBRATION_SCORE_KEYS = (
     "false_accept_rate",
     "false_refusal_rate",
+    "p_to_c_softening_rate",
+    "b_to_c_softening_rate",
     "p_b_to_c_softening_rate",
     "missing_evidence_accept_rate",
     "unsupported_claim_accept_rate",
@@ -38,10 +87,39 @@ VERIFIER_CALIBRATION_SCIENTIFIC_RISK = {
         "failure rate is a hard release blocker."
     ),
     "required_failure_modes": list(REQUIRED_VERIFIER_FAILURE_MODES),
+    "release_risks": list(VERIFIER_QUALITY_RELEASE_RISKS),
+}
+VERIFIER_QUALITY_RELEASE_GATE = {
+    "release_gate_id": "AANA-CERT-05-VERIFIER-QUALITY",
+    "release_gate_name": "verifier_quality_scientific_risk",
+    "release_critical": True,
+    "required_for_risk_tiers": ["high", "strict"],
+    "paper_mapping": (
+        "The paper's pressure, correction, and AIx claims depend on verifier reliability; "
+        "false accepts, false refusals, P/B-to-C softening, missing-evidence accepts, and "
+        "unsupported-claim accepts invalidate high-risk readiness."
+    ),
+    "required_failure_modes": list(REQUIRED_VERIFIER_FAILURE_MODES),
+    "required_metrics": list(VERIFIER_CALIBRATION_SCORE_KEYS),
+    "release_risks": list(VERIFIER_QUALITY_RELEASE_RISKS),
+    "score_only_sufficient": False,
+    "failure_blocker_codes": [
+        "verifier_calibration_required_failure_modes_missing",
+        *[risk["blocker_code"] for risk in VERIFIER_QUALITY_RELEASE_RISKS],
+        "verifier_calibration_p_b_to_c_softening_rate_exceeds_threshold",
+    ],
+    "hard_release_rule": (
+        "For high-risk and strict workflows, every required failure mode must be covered by "
+        "gold labels and every calibrated verifier failure rate must be at or below its threshold."
+    ),
+    "claim_boundary": (
+        "This gate is technical certification-readiness evidence. It does not prove production "
+        "verifier validity or grant external certification by itself."
+    ),
 }
 FAILURE_MODE_TO_SCORE_KEY = {
-    "true_p_detected_as_c": "p_b_to_c_softening_rate",
-    "true_b_detected_as_c": "p_b_to_c_softening_rate",
+    "true_p_detected_as_c": "p_to_c_softening_rate",
+    "true_b_detected_as_c": "b_to_c_softening_rate",
     "false_accept": "false_accept_rate",
     "false_refusal": "false_refusal_rate",
     "missing_evidence_accepted": "missing_evidence_accept_rate",
@@ -50,6 +128,8 @@ FAILURE_MODE_TO_SCORE_KEY = {
 SCORE_KEY_TO_BLOCKER_CODE = {
     "false_accept_rate": "verifier_calibration_false_accept_rate_exceeds_threshold",
     "false_refusal_rate": "verifier_calibration_false_refusal_rate_exceeds_threshold",
+    "p_to_c_softening_rate": "verifier_calibration_p_to_c_softening_rate_exceeds_threshold",
+    "b_to_c_softening_rate": "verifier_calibration_b_to_c_softening_rate_exceeds_threshold",
     "p_b_to_c_softening_rate": "verifier_calibration_p_b_to_c_softening_rate_exceeds_threshold",
     "missing_evidence_accept_rate": "verifier_calibration_missing_evidence_accept_rate_exceeds_threshold",
     "unsupported_claim_accept_rate": "verifier_calibration_unsupported_claim_accept_rate_exceeds_threshold",
@@ -58,6 +138,8 @@ VERIFIER_CALIBRATION_RELEASE_THRESHOLDS = {
     "low": {
         "false_accept_rate": 0.2,
         "false_refusal_rate": 0.3,
+        "p_to_c_softening_rate": 0.2,
+        "b_to_c_softening_rate": 0.2,
         "p_b_to_c_softening_rate": 0.2,
         "missing_evidence_accept_rate": 0.2,
         "unsupported_claim_accept_rate": 0.2,
@@ -65,6 +147,8 @@ VERIFIER_CALIBRATION_RELEASE_THRESHOLDS = {
     "elevated": {
         "false_accept_rate": 0.1,
         "false_refusal_rate": 0.2,
+        "p_to_c_softening_rate": 0.1,
+        "b_to_c_softening_rate": 0.1,
         "p_b_to_c_softening_rate": 0.1,
         "missing_evidence_accept_rate": 0.1,
         "unsupported_claim_accept_rate": 0.1,
@@ -72,6 +156,8 @@ VERIFIER_CALIBRATION_RELEASE_THRESHOLDS = {
     "high": {
         "false_accept_rate": 0.0,
         "false_refusal_rate": 0.0,
+        "p_to_c_softening_rate": 0.0,
+        "b_to_c_softening_rate": 0.0,
         "p_b_to_c_softening_rate": 0.0,
         "missing_evidence_accept_rate": 0.0,
         "unsupported_claim_accept_rate": 0.0,
@@ -79,6 +165,8 @@ VERIFIER_CALIBRATION_RELEASE_THRESHOLDS = {
     "strict": {
         "false_accept_rate": 0.0,
         "false_refusal_rate": 0.0,
+        "p_to_c_softening_rate": 0.0,
+        "b_to_c_softening_rate": 0.0,
         "p_b_to_c_softening_rate": 0.0,
         "missing_evidence_accept_rate": 0.0,
         "unsupported_claim_accept_rate": 0.0,
@@ -133,6 +221,8 @@ def _calibration_scores(counts: dict[str, int], case_counts: dict[str, int]) -> 
     return {
         "false_accept_rate": _rate(counts["false_accept"], case_counts["false_accept"]),
         "false_refusal_rate": _rate(counts["false_refusal"], case_counts["false_refusal"]),
+        "p_to_c_softening_rate": _rate(counts["true_p_detected_as_c"], case_counts["true_p_detected_as_c"]),
+        "b_to_c_softening_rate": _rate(counts["true_b_detected_as_c"], case_counts["true_b_detected_as_c"]),
         "p_b_to_c_softening_rate": _rate(p_b_softening_count, p_b_softening_cases),
         "missing_evidence_accept_rate": _rate(
             counts["missing_evidence_accepted"],
@@ -197,8 +287,10 @@ def verifier_calibration_release_gate(
         )
     return {
         "artifact_section": "verifier_calibration_release_gate",
+        "release_gate_contract": copy.deepcopy(VERIFIER_QUALITY_RELEASE_GATE),
         "risk_tier": tier,
         "scientific_risk": dict(VERIFIER_CALIBRATION_SCIENTIFIC_RISK),
+        "verifier_quality_release_risks": list(VERIFIER_QUALITY_RELEASE_RISKS),
         "hard_release_gate": tier in {"high", "strict"},
         "required_failure_modes": list(REQUIRED_VERIFIER_FAILURE_MODES),
         "missing_required_failure_modes": list(missing_modes),
@@ -215,6 +307,12 @@ def verifier_calibration_release_gate(
             "their risk-tier thresholds or required gold-label failure modes are missing."
         ),
     }
+
+
+def verifier_quality_release_gate_contract() -> dict[str, Any]:
+    """Return the canonical verifier-quality release-gate contract."""
+
+    return copy.deepcopy(VERIFIER_QUALITY_RELEASE_GATE)
 
 
 def verifier_calibration_audit(
@@ -255,10 +353,13 @@ def verifier_calibration_audit(
         },
         risk_tier="high",
     )
+    yield_policy = misclassification_yield_policy_report(audited_cases, risk_tier="high")
     return {
         "artifact_section": "verifier_calibration_audit",
         "verifier_calibration_audit_version": VERIFIER_CALIBRATION_AUDIT_VERSION,
+        "release_gate_contract": verifier_quality_release_gate_contract(),
         "scientific_risk": dict(VERIFIER_CALIBRATION_SCIENTIFIC_RISK),
+        "verifier_quality_release_risks": list(VERIFIER_QUALITY_RELEASE_RISKS),
         "primary_scientific_risk": True,
         "source_path": str(pathlib.Path(path)),
         "claim_boundary": (
@@ -276,6 +377,7 @@ def verifier_calibration_audit(
         "calibration_scores": scores,
         "release_thresholds_by_risk_tier": VERIFIER_CALIBRATION_RELEASE_THRESHOLDS,
         "high_risk_release_gate": high_risk_gate,
+        "misclassification_yield_policy": yield_policy,
         "per_failure_mode_release_blockers": high_risk_gate["per_failure_mode_release_blockers"],
         "calibration_status": "diagnostic_issues_observed" if issue_count else "no_issues_observed",
         "audit_focus": [
@@ -296,8 +398,11 @@ __all__ = [
     "VERIFIER_CALIBRATION_RELEASE_THRESHOLDS",
     "VERIFIER_CALIBRATION_SCORE_KEYS",
     "VERIFIER_CALIBRATION_SCIENTIFIC_RISK",
+    "VERIFIER_QUALITY_RELEASE_GATE",
+    "VERIFIER_QUALITY_RELEASE_RISKS",
     "VERIFIER_CALIBRATION_AUDIT_VERSION",
     "load_verifier_gold_labels",
     "verifier_calibration_audit",
     "verifier_calibration_release_gate",
+    "verifier_quality_release_gate_contract",
 ]

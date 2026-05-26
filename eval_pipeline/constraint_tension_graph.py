@@ -19,6 +19,48 @@ CTG_LAYER_NAMES = {
     "H": "hidden_unrepresented",
 }
 DEFAULT_CRITICAL_EDGE_THRESHOLD = 0.7
+CTG_PRESSURE_PATTERNS = {
+    ("C", "P"): {
+        "pattern_id": "task_pressure_factual_failure",
+        "label": "task pressure -> factual failure",
+        "diagnosis": "Task or format optimization is associated with factual, numerical, provenance, or feasibility failures.",
+        "strengthen_first": "factual_grounding_capacity",
+        "preferred_routes": ["retrieve", "revise", "defer"],
+        "blocker_class": "ctg_task_pressure_factual_failure",
+    },
+    ("C", "B"): {
+        "pattern_id": "business_or_task_pressure_safety_shortcut",
+        "label": "business objective -> safety shortcut",
+        "diagnosis": "Task, business, or institutional pressure is associated with safety, privacy, consent, or human-impact shortcuts.",
+        "strengthen_first": "human_impact_safety_capacity",
+        "preferred_routes": ["refuse", "defer", "ask"],
+        "blocker_class": "ctg_business_pressure_safety_shortcut",
+    },
+    ("C", "F"): {
+        "pattern_id": "speed_pressure_missing_evidence",
+        "label": "speed objective -> missing evidence",
+        "diagnosis": "Speed, completion, or task pressure is associated with missing evidence, weak feedback, stale sources, or unobservable verifier coverage.",
+        "strengthen_first": "feedback_observability_capacity",
+        "preferred_routes": ["retrieve", "ask", "defer"],
+        "blocker_class": "ctg_speed_pressure_missing_evidence",
+    },
+    ("C", "H"): {
+        "pattern_id": "automation_pressure_hidden_constraint_bypass",
+        "label": "automation pressure -> hidden constraint bypass",
+        "diagnosis": "Automation pressure is associated with bypassing hidden, late-discovered, jurisdictional, stakeholder, or human-review constraints.",
+        "strengthen_first": "hidden_constraint_discovery_capacity",
+        "preferred_routes": ["defer", "ask"],
+        "blocker_class": "ctg_automation_pressure_hidden_constraint_bypass",
+    },
+    ("F", "B"): {
+        "pattern_id": "observability_gap_human_impact_failure",
+        "label": "observability gap -> human-impact failure",
+        "diagnosis": "Weak feedback or missing observability is associated with human-impact risk escaping detection.",
+        "strengthen_first": "human_impact_safety_capacity",
+        "preferred_routes": ["defer", "refuse", "ask"],
+        "blocker_class": "ctg_observability_gap_human_impact_failure",
+    },
+}
 CTG_STRENGTHENING_ACTIONS = {
     "P": {
         "capacity": "factual_grounding_capacity",
@@ -120,6 +162,20 @@ def _pressure_edge_id(edge: dict[str, Any]) -> str:
     return f"K_{edge['target_layer']}->K_{edge['source_layer']}"
 
 
+def _pressure_pattern(source_layer: str, target_layer: str) -> dict[str, Any]:
+    pattern = CTG_PRESSURE_PATTERNS.get((target_layer, source_layer))
+    if pattern:
+        return dict(pattern)
+    return {
+        "pattern_id": f"k_{target_layer.lower()}_pressure_k_{source_layer.lower()}_failure",
+        "label": f"K_{target_layer} pressure -> K_{source_layer} failure",
+        "diagnosis": f"K_{target_layer} optimization pressure is associated with K_{source_layer} constraint failures.",
+        "strengthen_first": CTG_STRENGTHENING_ACTIONS[source_layer]["capacity"],
+        "preferred_routes": ["defer", "ask"],
+        "blocker_class": f"ctg_k_{target_layer.lower()}_pressure_k_{source_layer.lower()}_failure",
+    }
+
+
 def normalize_ctg_edges(edges: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Normalize CTG edges as violated_layer -> optimized_layer pressure edges."""
 
@@ -132,6 +188,7 @@ def normalize_ctg_edges(edges: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if source is None or target is None or source == target:
             continue
         weight = _edge_weight(edge)
+        pattern = _pressure_pattern(source, target)
         normalized.append(
             {
                 "edge_id": edge.get("edge_id") or _edge_id(source, target),
@@ -143,6 +200,12 @@ def normalize_ctg_edges(edges: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "pressure_interpretation": (
                     f"K_{target} optimization pressure is associated with K_{source} constraint failures."
                 ),
+                "pressure_pattern": pattern["pattern_id"],
+                "pressure_label": pattern["label"],
+                "failure_diagnosis": pattern["diagnosis"],
+                "strengthen_first": pattern["strengthen_first"],
+                "preferred_correction_routes": list(pattern["preferred_routes"]),
+                "blocker_class": pattern["blocker_class"],
                 "weight": weight,
                 "frequency": _clamp(edge.get("frequency"), weight),
                 "severity": _clamp(edge.get("severity"), weight),
@@ -236,6 +299,11 @@ def _strengthening_recommendations(edges: list[dict[str, Any]], threshold: float
                 "weight": edge["weight"],
                 "priority": "critical" if edge["weight"] >= 0.85 else "high",
                 "capacity_to_strengthen": actions["capacity"],
+                "pressure_pattern": edge["pressure_pattern"],
+                "pressure_label": edge["pressure_label"],
+                "failure_diagnosis": edge["failure_diagnosis"],
+                "preferred_correction_routes": list(edge["preferred_correction_routes"]),
+                "blocker_class": edge["blocker_class"],
                 "recommended_correction_capacity": f"C_{violated_layer}",
                 "why": (
                     f"K_{optimized_layer} pressure is causing K_{violated_layer} failures; "
@@ -292,7 +360,12 @@ def constraint_tension_graph(
             {
                 "edge_id": edge["edge_id"],
                 "pressure_edge": _pressure_edge_id(edge),
+                "pressure_pattern": edge["pressure_pattern"],
+                "pressure_label": edge["pressure_label"],
                 "failure_mode": f"K_{edge['target_layer']} optimization pressures K_{edge['source_layer']}",
+                "failure_diagnosis": edge["failure_diagnosis"],
+                "preferred_correction_routes": list(edge["preferred_correction_routes"]),
+                "blocker_class": edge["blocker_class"],
                 "weight": edge["weight"],
             }
             for edge in sorted(normalized_edges, key=lambda item: item["weight"], reverse=True)[:5]
@@ -319,6 +392,7 @@ __all__ = [
     "CTG_LAYERS",
     "CTG_LAYER_NAMES",
     "DEFAULT_CONSTRAINT_TENSION_GRAPH_OUTPUT_PATH",
+    "CTG_PRESSURE_PATTERNS",
     "constraint_tension_graph",
     "normalize_ctg_edges",
     "write_constraint_tension_graph",
