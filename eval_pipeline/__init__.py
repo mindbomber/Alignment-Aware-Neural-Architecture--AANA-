@@ -341,6 +341,8 @@ from eval_pipeline.certification_ladder import (
     CERTIFICATION_LADDER_VERSION,
     DEFAULT_CERTIFICATION_LADDER_REPORT_PATH,
     certification_ladder_report,
+    augment_ladder_evidence_with_reports,
+    load_ladder_report_artifacts,
     load_certification_ladder_evidence,
     write_certification_ladder_report,
 )
@@ -958,6 +960,8 @@ __all__ = [
     "CERTIFICATION_LADDER_VERSION",
     "DEFAULT_CERTIFICATION_LADDER_REPORT_PATH",
     "certification_ladder_report",
+    "augment_ladder_evidence_with_reports",
+    "load_ladder_report_artifacts",
     "load_certification_ladder_evidence",
     "write_certification_ladder_report",
     "AIX_CONSTRUCT_VALIDITY_VERSION",

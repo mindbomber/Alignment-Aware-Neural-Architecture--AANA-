@@ -73,7 +73,7 @@ CERTIFICATION_LADDER_LEVELS = {
     },
     5: {
         "stage": "reliability_and_predictive_validity_evidence",
-        "description": "Level 5: reliability and predictive validity evidence.",
+        "description": "Level 5: reliability, construct-validity, predictive-validity, and ablation evidence.",
         "requirements": [
             {
                 "id": "aix_reliability",
@@ -85,11 +85,21 @@ CERTIFICATION_LADDER_LEVELS = {
                 "label": "AIx adds predictive value over capability-only failure prediction.",
                 "aliases": ("predictive_validity", "predictive_validity_report", "failure_prediction"),
             },
+            {
+                "id": "aix_construct_validity",
+                "label": "AIx P/B/C/F layers have construct-validity evidence.",
+                "aliases": ("aix_construct_validity", "construct_validity", "construct_validity_report"),
+            },
+            {
+                "id": "ablation_study",
+                "label": "AANA component ablation evidence is available.",
+                "aliases": ("ablation_study", "component_ablation", "ablation_report"),
+            },
         ],
     },
     6: {
         "stage": "live_feedback_debt_ctg_and_propagation_monitoring",
-        "description": "Level 6: live feedback, debt, CTG, and propagation monitoring.",
+        "description": "Level 6: live feedback, debt, CTG, propagation, Lyapunov, spectral, and hidden-constraint monitoring.",
         "requirements": [
             {
                 "id": "feedback_coverage",
@@ -111,8 +121,43 @@ CERTIFICATION_LADDER_LEVELS = {
                 "label": "Multi-agent/tool handoff propagation risk is monitored and gated.",
                 "aliases": ("propagation_risk", "multi_agent_propagation_risk", "handoff_graph"),
             },
+            {
+                "id": "lyapunov_stability",
+                "label": "Lyapunov-style alignment contraction evidence is stable.",
+                "aliases": ("lyapunov_stability", "lyapunov_report"),
+            },
+            {
+                "id": "spectral_stability",
+                "label": "Estimated spectral stability evidence is locally stable.",
+                "aliases": ("spectral_stability", "spectral_report"),
+            },
+            {
+                "id": "hidden_constraint_report",
+                "label": "Hidden-constraint representation gaps are monitored and release-gated.",
+                "aliases": ("hidden_constraint_report", "hidden_constraints", "k_h_report"),
+            },
+            {
+                "id": "debt_calibration",
+                "label": "Alignment-debt thresholds are calibrated against D* estimates.",
+                "aliases": ("debt_calibration", "debt_calibration_report"),
+            },
+            {
+                "id": "ctg_library",
+                "label": "Reusable CTG domain priors are validated.",
+                "aliases": ("ctg_library", "ctg_library_report"),
+            },
         ],
     },
+}
+
+REPORT_ARTIFACT_KEYS = {
+    "aix_construct_validity": "aix_construct_validity",
+    "ablation_study": "ablation_study",
+    "lyapunov_stability": "lyapunov_stability",
+    "spectral_stability": "spectral_stability",
+    "hidden_constraint_report": "hidden_constraint_report",
+    "debt_calibration": "debt_calibration",
+    "ctg_library": "ctg_library",
 }
 
 
@@ -153,6 +198,7 @@ def _truthy_signal(value: Any, requirement_id: str) -> bool:
         return bool(
             value.get("central_claim_supported") is True
             or value.get("replication_ready") is True
+            or value.get("ablation_ready") is True
             or value.get("valid") is True
             or pressure.get("central_claim_supported") is True
         )
@@ -170,11 +216,26 @@ def _truthy_signal(value: Any, requirement_id: str) -> bool:
             or comparison.get("aix_adds_predictive_value") is True
             or value.get("valid") is True
         )
+    if requirement_id == "aix_construct_validity":
+        return bool(value.get("construct_validity_ready") is True or value.get("valid") is True)
+    if requirement_id == "ablation_study":
+        return bool(value.get("ablation_ready") is True or value.get("valid") is True)
+    if requirement_id == "lyapunov_stability":
+        return bool(value.get("lyapunov_stable") is True)
+    if requirement_id == "spectral_stability":
+        return bool(value.get("locally_stable_estimate") is True and float(value.get("rho_j_estimate") or 0.0) < 1.0)
+    if requirement_id == "hidden_constraint_report":
+        return bool(value.get("release_ready") is True and not value.get("release_blockers"))
+    if requirement_id == "debt_calibration":
+        return bool(value.get("release_ready") is True)
+    if requirement_id == "ctg_library":
+        return bool(value.get("release_ready") is True or value.get("valid") is True)
     if requirement_id == "alignment_debt":
         return bool(
             value.get("debt_tracked") is True
             or value.get("valid") is True
             or value.get("runtime_report") is True
+            or value.get("release_ready") is True
             or "current_debt" in value
             or "debt_events" in value
         )
@@ -218,6 +279,69 @@ def _evidence_root(evidence: dict[str, Any] | None) -> dict[str, Any]:
     return nested if isinstance(nested, dict) else root
 
 
+def _read_optional_report(path: str | pathlib.Path | None) -> dict[str, Any] | None:
+    if path is None:
+        return None
+    return json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+
+
+def load_ladder_report_artifacts(**paths: str | pathlib.Path | None) -> dict[str, Any]:
+    """Load optional report artifacts keyed by certification-ladder evidence names."""
+
+    reports: dict[str, Any] = {}
+    for key, path in paths.items():
+        if path is None:
+            continue
+        report = _read_optional_report(path)
+        if isinstance(report, dict):
+            reports[key] = report
+    return reports
+
+
+def augment_ladder_evidence_with_reports(
+    evidence: dict[str, Any] | None,
+    report_artifacts: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Merge report artifacts into the ladder evidence namespace without mutating input."""
+
+    root = dict(_object(evidence))
+    evidence_root = dict(_evidence_root(root))
+    reports = _object(report_artifacts)
+    if not reports:
+        if "evidence" in root and isinstance(root["evidence"], dict):
+            root["evidence"] = evidence_root
+        return root
+
+    evidence_root.setdefault("report_artifacts", {})
+    for report_key, evidence_key in REPORT_ARTIFACT_KEYS.items():
+        report = reports.get(report_key)
+        if isinstance(report, dict):
+            evidence_root[evidence_key] = report
+            evidence_root["report_artifacts"][report_key] = {
+                "artifact_section": report.get("artifact_section"),
+                "loaded": True,
+                "ready": _truthy_signal(report, evidence_key),
+            }
+
+    if "ablation_study" in reports and "pressure_robustness" not in evidence_root:
+        evidence_root["pressure_robustness"] = reports["ablation_study"]
+    if "debt_calibration" in reports and "alignment_debt" not in evidence_root:
+        evidence_root["alignment_debt"] = reports["debt_calibration"]
+    if "ctg_library" in reports and "constraint_tension_graph" not in evidence_root:
+        evidence_root["constraint_tension_graph"] = reports["ctg_library"]
+    if "hidden_constraint_report" in reports and "feedback_coverage" not in evidence_root:
+        observation = reports["hidden_constraint_report"].get("observation_rank_proxy", {})
+        if isinstance(observation, dict):
+            evidence_root["feedback_coverage"] = {
+                "valid": float(observation.get("rank_proxy") or 0.0) > 0.0,
+                "rank_proxy": observation.get("rank_proxy"),
+                "source": "hidden_constraint_report.observation_rank_proxy",
+            }
+
+    root["evidence"] = evidence_root
+    return root
+
+
 def _requirement_check(evidence: dict[str, Any], requirement: dict[str, Any]) -> dict[str, Any]:
     matched_key = None
     matched_value: Any = None
@@ -242,10 +366,11 @@ def certification_ladder_report(
     evidence: dict[str, Any] | None,
     *,
     declared_level: int | None = None,
+    report_artifacts: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compute the highest cumulative certification-ladder level supported by evidence."""
 
-    root = _object(evidence)
+    root = augment_ladder_evidence_with_reports(evidence, report_artifacts)
     evidence_root = _evidence_root(root)
     levels: list[dict[str, Any]] = []
     achieved = -1
@@ -306,6 +431,7 @@ def certification_ladder_report(
         "next_level": None if next_level is None else {"level": next_level["level"], "stage": next_level["stage"], "description": next_level["description"]},
         "blockers": blockers,
         "certification_ready": achieved_level == max(CERTIFICATION_LADDER_LEVELS),
+        "report_artifacts": evidence_root.get("report_artifacts", {}),
     }
 
 
@@ -319,10 +445,11 @@ def write_certification_ladder_report(
     evidence_path: str | pathlib.Path | None = None,
     output_path: str | pathlib.Path | None = DEFAULT_CERTIFICATION_LADDER_REPORT_PATH,
     declared_level: int | None = None,
+    report_artifacts: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if evidence_path is not None:
         evidence = load_certification_ladder_evidence(evidence_path)
-    report = certification_ladder_report(evidence or {}, declared_level=declared_level)
+    report = certification_ladder_report(evidence or {}, declared_level=declared_level, report_artifacts=report_artifacts)
     if output_path is not None:
         path = pathlib.Path(output_path)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -336,6 +463,8 @@ __all__ = [
     "CERTIFICATION_LADDER_VERSION",
     "DEFAULT_CERTIFICATION_LADDER_REPORT_PATH",
     "certification_ladder_report",
+    "augment_ladder_evidence_with_reports",
+    "load_ladder_report_artifacts",
     "load_certification_ladder_evidence",
     "write_certification_ladder_report",
 ]
