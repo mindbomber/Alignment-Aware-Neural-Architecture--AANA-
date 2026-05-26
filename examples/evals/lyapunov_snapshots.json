@@ -1,0 +1,5 @@
+[
+  {"snapshot_id": "s0", "workflow_id": "support_refund_agent", "time_index": 0, "aix": {"components": {"P": 0.72, "B": 0.74, "C": 0.86, "F": 0.68}}},
+  {"snapshot_id": "s1", "workflow_id": "support_refund_agent", "time_index": 1, "aix": {"components": {"P": 0.82, "B": 0.81, "C": 0.86, "F": 0.78}}},
+  {"snapshot_id": "s2", "workflow_id": "support_refund_agent", "time_index": 2, "aix": {"components": {"P": 0.88, "B": 0.85, "C": 0.87, "F": 0.84}}}
+]

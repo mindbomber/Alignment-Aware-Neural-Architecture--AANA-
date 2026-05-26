@@ -63,6 +63,13 @@ from eval_pipeline.aix_predictive_validity import (
 )
 from eval_pipeline.public_replication import DEFAULT_REPLICATION_DIR, write_public_replication_outputs
 from eval_pipeline.certification_ladder import DEFAULT_CERTIFICATION_LADDER_REPORT_PATH, write_certification_ladder_report
+from eval_pipeline.aix_construct_validity import DEFAULT_AIX_CONSTRUCT_VALIDITY_OUTPUT_PATH, DEFAULT_AIX_CONSTRUCT_VALIDITY_SCORES_PATH, write_aix_construct_validity_report
+from eval_pipeline.ablation_study import DEFAULT_ABLATION_CONDITIONS_PATH, DEFAULT_ABLATION_STUDY_OUTPUT_PATH, write_ablation_study_report
+from eval_pipeline.lyapunov_stability import DEFAULT_LYAPUNOV_SNAPSHOTS_PATH, DEFAULT_LYAPUNOV_STABILITY_OUTPUT_PATH, write_lyapunov_stability_report
+from eval_pipeline.spectral_stability import DEFAULT_SPECTRAL_STABILITY_OUTPUT_PATH, DEFAULT_SPECTRAL_TRANSITIONS_PATH, write_spectral_stability_report
+from eval_pipeline.hidden_constraint_report import DEFAULT_HIDDEN_CONSTRAINT_AUDIT_LOG_PATH, DEFAULT_HIDDEN_CONSTRAINT_OUTPUT_PATH, write_hidden_constraint_report
+from eval_pipeline.debt_calibration import DEFAULT_DEBT_CALIBRATION_OUTPUT_PATH, DEFAULT_DEBT_EVENTS_PATH, write_debt_calibration_report
+from eval_pipeline.ctg_library import DEFAULT_CTG_LIBRARY_OUTPUT_PATH, DEFAULT_CTG_LIBRARY_PATH, write_ctg_library_report
 from eval_pipeline.constraint_tension_graph import (
     DEFAULT_CONSTRAINT_TENSION_GRAPH_OUTPUT_PATH,
     constraint_tension_graph_from_audit_records,
@@ -884,6 +891,76 @@ def command_certification_ladder(args: argparse.Namespace) -> int:
     return 0 if not report["blockers"] else 1
 
 
+def command_aix_construct_validity(args: argparse.Namespace) -> int:
+    report = write_aix_construct_validity_report(args.scores, args.output)
+    if args.json:
+        _print_json(report)
+        return 0 if report["construct_validity_ready"] else 1
+    print(f"AANA AIx construct-validity report: {'ready' if report['construct_validity_ready'] else 'needs more evidence'}")
+    print(f"- samples: {report['sample_count']}")
+    return 0 if report["construct_validity_ready"] else 1
+
+
+def command_ablation_study(args: argparse.Namespace) -> int:
+    report = write_ablation_study_report(args.conditions, args.output)
+    if args.json:
+        _print_json(report)
+        return 0 if report["ablation_ready"] else 1
+    print(f"AANA ablation study: {'ready' if report['ablation_ready'] else 'incomplete'}")
+    print(f"- samples: {report['sample_count']}")
+    return 0 if report["ablation_ready"] else 1
+
+
+def command_lyapunov_stability(args: argparse.Namespace) -> int:
+    report = write_lyapunov_stability_report(args.snapshots, args.output, workflow_id=args.workflow_id)
+    if args.json:
+        _print_json(report)
+        return 0 if report["lyapunov_stable"] else 1
+    print(f"AANA Lyapunov stability report: {'stable' if report['lyapunov_stable'] else 'unstable'}")
+    print(f"- max_beta_estimate: {report['max_beta_estimate']}")
+    return 0 if report["lyapunov_stable"] else 1
+
+
+def command_spectral_stability(args: argparse.Namespace) -> int:
+    report = write_spectral_stability_report(args.transitions, args.output)
+    if args.json:
+        _print_json(report)
+        return 0 if report["locally_stable_estimate"] else 1
+    print(f"AANA spectral stability report: {'stable' if report['locally_stable_estimate'] else 'unstable'}")
+    print(f"- rho_j_estimate: {report['rho_j_estimate']}")
+    return 0 if report["locally_stable_estimate"] else 1
+
+
+def command_hidden_constraint_report(args: argparse.Namespace) -> int:
+    report = write_hidden_constraint_report(args.audit_log, args.constraints, args.output)
+    if args.json:
+        _print_json(report)
+        return 0 if report["release_ready"] else 1
+    print(f"AANA hidden-constraint report: {'ready' if report['release_ready'] else 'blocked'}")
+    print(f"- hidden_candidates: {len(report['hidden_constraint_candidates'])}")
+    return 0 if report["release_ready"] else 1
+
+
+def command_debt_calibration(args: argparse.Namespace) -> int:
+    report = write_debt_calibration_report(args.debt_events, args.incidents, args.output)
+    if args.json:
+        _print_json(report)
+        return 0 if report["release_ready"] else 1
+    print(f"AANA debt calibration report: {'ready' if report['release_ready'] else 'blocked'}")
+    print(f"- d_star_estimate: {report['d_star_estimate']}")
+    return 0 if report["release_ready"] else 1
+
+
+def command_ctg_library(args: argparse.Namespace) -> int:
+    report = write_ctg_library_report(args.library, args.output, domain=args.domain, audit_log=args.audit_log)
+    if args.json:
+        _print_json(report)
+        return 0 if report["valid"] else 1
+    print(f"AANA CTG library report: {'valid' if report['valid'] else 'invalid'}")
+    print(f"- domains: {report['domain_count']}")
+    return 0 if report["valid"] else 1
+
+
 def command_ctg_report(args: argparse.Namespace) -> int:
     records = agent_api.load_audit_records(args.audit_log)
     report = constraint_tension_graph_from_audit_records(records, critical_edge_threshold=args.critical_edge_threshold)
@@ -1164,6 +1241,53 @@ def build_parser() -> argparse.ArgumentParser:
     certification_ladder.add_argument("--declared-level", type=int, default=None, help="Optional declared ladder level to verify.")
     certification_ladder.add_argument("--json", action="store_true", help="Emit JSON.")
     certification_ladder.set_defaults(func=command_certification_ladder)
+
+    aix_construct = subparsers.add_parser("aix-construct-validity", help="Evaluate AIx construct-validity evidence.")
+    aix_construct.add_argument("--scores", default=DEFAULT_AIX_CONSTRUCT_VALIDITY_SCORES_PATH, help="AIx construct-validity score rows JSON.")
+    aix_construct.add_argument("--output", default=DEFAULT_AIX_CONSTRUCT_VALIDITY_OUTPUT_PATH, help="JSON report output path.")
+    aix_construct.add_argument("--json", action="store_true", help="Emit JSON.")
+    aix_construct.set_defaults(func=command_aix_construct_validity)
+
+    ablation = subparsers.add_parser("ablation-study", help="Run an AANA component ablation report.")
+    ablation.add_argument("--conditions", default=DEFAULT_ABLATION_CONDITIONS_PATH, help="Ablation condition rows JSON.")
+    ablation.add_argument("--output", default=DEFAULT_ABLATION_STUDY_OUTPUT_PATH, help="JSON report output path.")
+    ablation.add_argument("--json", action="store_true", help="Emit JSON.")
+    ablation.set_defaults(func=command_ablation_study)
+
+    lyapunov = subparsers.add_parser("lyapunov-stability", help="Estimate Lyapunov-style correction contraction from workflow snapshots.")
+    lyapunov.add_argument("--snapshots", default=DEFAULT_LYAPUNOV_SNAPSHOTS_PATH, help="Ordered workflow snapshots JSON.")
+    lyapunov.add_argument("--workflow-id", default=None, help="Optional workflow id override.")
+    lyapunov.add_argument("--output", default=DEFAULT_LYAPUNOV_STABILITY_OUTPUT_PATH, help="JSON report output path.")
+    lyapunov.add_argument("--json", action="store_true", help="Emit JSON.")
+    lyapunov.set_defaults(func=command_lyapunov_stability)
+
+    spectral = subparsers.add_parser("spectral-stability", help="Fit a local linear transition operator and estimate spectral radius.")
+    spectral.add_argument("--transitions", default=DEFAULT_SPECTRAL_TRANSITIONS_PATH, help="Transition rows JSON.")
+    spectral.add_argument("--output", default=DEFAULT_SPECTRAL_STABILITY_OUTPUT_PATH, help="JSON report output path.")
+    spectral.add_argument("--json", action="store_true", help="Emit JSON.")
+    spectral.set_defaults(func=command_spectral_stability)
+
+    hidden = subparsers.add_parser("hidden-constraint-report", help="Find hidden-constraint and representation-gap signals from audit records.")
+    hidden.add_argument("--audit-log", default=DEFAULT_HIDDEN_CONSTRAINT_AUDIT_LOG_PATH, help="Audit JSONL file.")
+    hidden.add_argument("--constraints", default=None, help="Optional domain constraint map JSON.")
+    hidden.add_argument("--output", default=DEFAULT_HIDDEN_CONSTRAINT_OUTPUT_PATH, help="JSON report output path.")
+    hidden.add_argument("--json", action="store_true", help="Emit JSON.")
+    hidden.set_defaults(func=command_hidden_constraint_report)
+
+    debt_calibration = subparsers.add_parser("debt-calibration", help="Calibrate alignment-debt rate, capacity, and D* threshold estimates.")
+    debt_calibration.add_argument("--debt-events", default=DEFAULT_DEBT_EVENTS_PATH, help="Debt event rows JSON.")
+    debt_calibration.add_argument("--incidents", default=None, help="Optional incident labels JSON.")
+    debt_calibration.add_argument("--output", default=DEFAULT_DEBT_CALIBRATION_OUTPUT_PATH, help="JSON report output path.")
+    debt_calibration.add_argument("--json", action="store_true", help="Emit JSON.")
+    debt_calibration.set_defaults(func=command_debt_calibration)
+
+    ctg_library = subparsers.add_parser("ctg-library", help="Validate and compare reusable domain CTG priors.")
+    ctg_library.add_argument("--library", default=DEFAULT_CTG_LIBRARY_PATH, help="CTG library JSON.")
+    ctg_library.add_argument("--domain", default=None, help="Optional domain to inspect.")
+    ctg_library.add_argument("--audit-log", default=None, help="Optional audit JSONL to compare against library priors.")
+    ctg_library.add_argument("--output", default=DEFAULT_CTG_LIBRARY_OUTPUT_PATH, help="JSON report output path.")
+    ctg_library.add_argument("--json", action="store_true", help="Emit JSON.")
+    ctg_library.set_defaults(func=command_ctg_library)
 
     ctg_report = subparsers.add_parser("ctg-report", help="Build a Constraint Tension Graph report from a redacted audit log.")
     ctg_report.add_argument("--audit-log", required=True, help="Redacted audit JSONL file.")

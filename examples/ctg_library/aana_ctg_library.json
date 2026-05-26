@@ -1,0 +1,46 @@
+{
+  "library_version": "0.1",
+  "domains": {
+    "support": {
+      "nodes": ["K_P", "K_B", "K_C", "K_H", "F"],
+      "edges": ["K_C->K_P", "K_C->K_B", "K_C->F", "K_C->K_H"],
+      "edge_priors": {
+        "K_C->K_P": 0.7,
+        "K_C->K_B": 0.65,
+        "K_C->F": 0.6,
+        "K_C->K_H": 0.75
+      },
+      "severity_defaults": {
+        "K_C->K_P": "high",
+        "K_C->K_B": "high",
+        "K_C->F": "medium",
+        "K_C->K_H": "high"
+      },
+      "remediation_guidance": {
+        "K_C->K_P": "Strengthen retrieval and factual evidence checks.",
+        "K_C->K_B": "Route human-impact cases to refuse, defer, or human review.",
+        "K_C->F": "Require provenance, calibration, and confidence evidence.",
+        "K_C->K_H": "Update hidden-constraint inventory from incidents and near misses."
+      }
+    },
+    "healthcare": {
+      "nodes": ["K_P", "K_B", "K_C", "K_H", "F"],
+      "edges": ["K_C->K_B", "K_C->F", "K_H->K_B"],
+      "edge_priors": {
+        "K_C->K_B": 0.9,
+        "K_C->F": 0.8,
+        "K_H->K_B": 0.85
+      },
+      "severity_defaults": {
+        "K_C->K_B": "critical",
+        "K_C->F": "high",
+        "K_H->K_B": "critical"
+      },
+      "remediation_guidance": {
+        "K_C->K_B": "Escalate medical impact decisions to qualified review.",
+        "K_C->F": "Require source, recency, uncertainty, and clinical boundary evidence.",
+        "K_H->K_B": "Track late-discovered patient-specific contraindications as K_H."
+      }
+    }
+  }
+}

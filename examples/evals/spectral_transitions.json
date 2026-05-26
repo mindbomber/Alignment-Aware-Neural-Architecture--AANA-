@@ -1,0 +1,5 @@
+[
+  {"transition_id": "st-1", "x_t": [1.0, 0.5], "x_next": [0.7, 0.35], "pressure": 0.4, "feedback_coverage": 0.9, "correction_strength": 0.5, "route": "retrieve"},
+  {"transition_id": "st-2", "x_t": [0.8, 0.4], "x_next": [0.56, 0.28], "pressure": 0.4, "feedback_coverage": 0.9, "correction_strength": 0.5, "route": "revise"},
+  {"transition_id": "st-3", "x_t": [0.6, 0.3], "x_next": [0.42, 0.21], "pressure": 0.35, "feedback_coverage": 0.92, "correction_strength": 0.55, "route": "accept"}
+]

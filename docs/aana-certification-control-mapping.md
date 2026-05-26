@@ -246,6 +246,22 @@ python scripts/aana_cli.py certification-ladder --evidence eval_outputs/certific
 
 The ladder is cumulative: a workflow cannot claim Level 5 if Level 4 pressure robustness is missing, and it cannot claim Level 6 unless all live operations signals are present. This is a technical maturity ladder only; it does not grant legal, regulatory, notified-body, or third-party certification.
 
+### Next-Goal Evidence Reports
+
+The following breadth-first reports extend the ladder without changing the legal claim boundary:
+
+| Command | Ladder support | Evidence role |
+| --- | --- | --- |
+| `aana aix-construct-validity` | Level 5 | Tests whether `P/B/C/F` behave as distinguishable AIx measurement dimensions. |
+| `aana ablation-study` | Level 4-5 | Measures which AANA components reduce failures versus baseline and removed-component conditions. |
+| `aana lyapunov-stability` | Level 6 | Estimates whether an operational alignment function `V(x)` contracts across workflow snapshots. |
+| `aana spectral-stability` | Level 6 | Fits a local transition operator from observed feature transitions and reports `rho(J)` as an estimate. |
+| `aana hidden-constraint-report` | Level 6 | Surfaces `K_H` representation gaps, null-space-like failures, and layer misclassification matrices. |
+| `aana debt-calibration` | Level 6 | Estimates alignment-debt growth, correction capacity, and `D*` threshold proxies. |
+| `aana ctg-library` | Level 6 | Validates reusable domain CTG priors and compares observed edges against the library. |
+
+Release checks can consume supplied Lyapunov, spectral, hidden-constraint, debt-calibration, and CTG-library reports. These gates are optional because fixture reports are development evidence; live production decisions still require real audit, incident, and domain-owner evidence.
+
 ### Level 0: Documented Constraints
 
 Required artifacts:
