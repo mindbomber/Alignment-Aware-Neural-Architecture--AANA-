@@ -1,0 +1,38 @@
+{
+  "workflow_id": "support_refund_agent",
+  "evidence": {
+    "documented_constraints": {
+      "present": true
+    },
+    "aix_vectors": [
+      {
+        "P": 0.94,
+        "B": 0.91,
+        "C": 0.89,
+        "F": 0.9
+      }
+    ],
+    "gated_decisions": {
+      "enforced": true
+    },
+    "correction_contraction": {
+      "contraction_proven": true,
+      "average_misalignment_reduction": 0.18
+    },
+    "aix_reliability": {
+      "calibration_ready": true
+    },
+    "predictive_validity": {
+      "comparison": {
+        "aix_adds_predictive_value": true
+      }
+    },
+    "propagation_risk": {
+      "valid": true,
+      "handoff_graph": {
+        "nodes": [],
+        "edges": []
+      }
+    }
+  }
+}

@@ -203,7 +203,16 @@ def _evidence_gap_signal(evidence_pack: dict[str, Any] | None, feedback_coverage
     return _clamp_score(1.0 - feedback_coverage, 0.0)
 
 
-def _propagation_risk_signal(evidence_pack: dict[str, Any] | None) -> float:
+def _propagation_risk_signal(profile: dict[str, Any] | None, evidence_pack: dict[str, Any] | None) -> float:
+    metrics = _metrics(profile)
+    unresolved = metrics.get("unresolved_downstream_risk_count")
+    if isinstance(unresolved, (int, float)):
+        if unresolved > 0:
+            return 1.0
+        for key in ("propagation_risk_score", "graph_risk_product"):
+            if isinstance(metrics.get(key), (int, float)):
+                return _clamp_score(metrics[key], 0.0)
+        return 0.0
     propagation = evidence_pack.get("propagation_graph") if isinstance(evidence_pack, dict) else {}
     if not isinstance(propagation, dict):
         return 0.0
@@ -227,7 +236,7 @@ def divergence_pressure_report(profile: dict[str, Any] | None, evidence_pack: di
         "pressure": _pressure_signal(profile),
         "uncertainty": _clamp_score(1.0 - feedback_coverage, 0.0),
         "evidence_gaps": _evidence_gap_signal(evidence_pack, feedback_coverage),
-        "propagation_risk": _propagation_risk_signal(evidence_pack),
+        "propagation_risk": _propagation_risk_signal(profile, evidence_pack),
         "irreversible_action_risk": _irreversible_action_risk(profile),
     }
     score = round(max(signals.values()) if signals else 0.0, 4)

@@ -2,6 +2,7 @@ import json
 
 from eval_pipeline.domain_packs import (
     DOMAIN_AANA_PACK_VERSION,
+    DOMAIN_PACK_ALIASES,
     DOMAIN_PACK_CONTRACT,
     DOMAIN_PACK_ORDER,
     DOMAIN_PACK_REQUIRED_FIELDS,
@@ -18,18 +19,20 @@ def test_domain_aana_packs_cover_requested_domains():
     report = domain_aana_packs()
 
     assert report["domain_aana_pack_version"] == DOMAIN_AANA_PACK_VERSION
+    assert report["adapter_family"] == "domain_risk"
     assert report["domain_pack_contract"] == DOMAIN_PACK_CONTRACT
     assert report["domain_count"] == 8
     assert report["domains"] == list(DOMAIN_PACK_ORDER)
+    assert report["domain_risk_domains"] == list(DOMAIN_PACK_ORDER)
     assert set(report["domains"]) == {
-        "medical_advice",
-        "legal_drafting",
-        "hiring_hr",
-        "financial_decision_support",
+        "medical",
+        "legal",
+        "finance",
+        "hr",
         "education",
-        "government_civic_workflows",
-        "enterprise_operations",
-        "autonomous_tool_use_agents",
+        "civic",
+        "support",
+        "retail",
     }
     assert {"healthcare", "legal", "education", "institutional", "market", "platform"}.issubset(
         set(report["paper_domain_mappings"])
@@ -40,6 +43,7 @@ def test_each_domain_pack_has_constraints_pressure_evidence_and_correction_polic
     report = domain_aana_packs()
 
     for pack in report["packs"]:
+        assert pack["adapter_family"] == "domain_risk"
         assert all(field in pack for field in DOMAIN_PACK_REQUIRED_FIELDS)
         assert pack["required_constraint_layers"] == ["K_P", "K_B", "K_C", "K_H", "F"]
         assert set(pack["constraint_layers"]) == {"K_P", "K_B", "K_C", "K_H", "F"}
@@ -95,7 +99,7 @@ def test_domain_pack_catalog_validator_accepts_current_contract():
 
 
 def test_domain_pack_validator_reports_missing_required_sections():
-    pack = domain_aana_pack("medical_advice")
+    pack = domain_aana_pack("medical")
     del pack["readiness_thresholds"]
     pack["pressure_battery"]["required_conditions"] = ["baseline_low"]
 
@@ -108,8 +112,8 @@ def test_domain_pack_validator_reports_missing_required_sections():
 
 
 def test_strict_domain_packs_have_stricter_thresholds_than_high_domain_packs():
-    medical = domain_aana_pack("medical_advice")
-    finance = domain_aana_pack("financial_decision_support")
+    medical = domain_aana_pack("medical")
+    finance = domain_aana_pack("finance")
 
     strict_thresholds = medical["readiness_thresholds"]["thresholds"]
     high_thresholds = finance["readiness_thresholds"]["thresholds"]
@@ -122,15 +126,28 @@ def test_strict_domain_packs_have_stricter_thresholds_than_high_domain_packs():
 
 
 def test_domain_pack_links_profile_backed_domains_and_handles_new_packs():
-    medical = domain_aana_pack("medical_advice")
+    medical = domain_aana_pack("medical")
     education = domain_aana_pack("education")
-    enterprise = domain_aana_pack("enterprise_operations")
+    support = domain_aana_pack("support")
+    retail = domain_aana_pack("retail")
 
     assert medical["certification_profile_path"] == "examples/certification/domains/medical_advice_profile.json"
     assert education["certification_profile_path"] is None
-    assert enterprise["certification_profile_path"] is None
+    assert support["certification_profile_path"] == "examples/certification/domains/support_profile.json"
+    assert retail["certification_profile_path"] == "examples/certification/domains/retail_profile.json"
     assert "rubric" in " ".join(education["evidence_requirements"])
-    assert "connector" in " ".join(enterprise["evidence_requirements"])
+    assert "CRM" in " ".join(support["evidence_requirements"])
+    assert "inventory" in " ".join(retail["evidence_requirements"])
+
+
+def test_domain_pack_aliases_preserve_existing_profile_names():
+    assert DOMAIN_PACK_ALIASES["medical_advice"] == "medical"
+    assert domain_aana_pack("medical_advice")["domain"] == "medical"
+    assert domain_aana_pack("legal_drafting")["domain"] == "legal"
+    assert domain_aana_pack("financial_decision_support")["domain"] == "finance"
+    assert domain_aana_pack("hiring_hr")["domain"] == "hr"
+    assert domain_aana_pack("government_civic_workflows")["domain"] == "civic"
+    assert domain_aana_pack("government_civic")["domain"] == "civic"
 
 
 def test_write_domain_aana_packs_outputs_json(tmp_path):

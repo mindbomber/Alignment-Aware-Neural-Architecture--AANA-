@@ -14,6 +14,11 @@ try:
 except ImportError:  # pragma: no cover - package import path fallback
     from eval_pipeline.release_adapter_integration import attach_deployment_release_readiness
 
+try:
+    from domain_adapter_bridge import domain_risk_evidence_for_adapter_run
+except ImportError:  # pragma: no cover - package import path fallback
+    from eval_pipeline.domain_adapter_bridge import domain_risk_evidence_for_adapter_run
+
 
 def unsupported_result(adapter, prompt, candidate):
     return {
@@ -52,6 +57,7 @@ def attach_runtime_aix(adapter, result, constraint_results_func):
         candidate_constraint_results=candidate_constraints,
     )
     assembled["audit_summary"] = audit_safe_summary(assembled)
+    assembled["adapter_family_evidence"] = adapter_family_evidence(adapter, assembled)
     return attach_deployment_release_readiness(None, assembled)
 
 
@@ -108,6 +114,139 @@ def audit_safe_summary(result):
     }
 
 
+def _adapter_family(adapter, result):
+    if isinstance(result, dict) and result.get("adapter_family"):
+        return result.get("adapter_family")
+    if isinstance(adapter, dict):
+        readiness = adapter.get("certification_readiness")
+        if isinstance(readiness, dict) and readiness.get("family_id"):
+            return readiness.get("family_id")
+        domain = adapter.get("domain")
+        if isinstance(domain, dict):
+            return domain.get("family") or domain.get("name")
+    return None
+
+
+def _safe_violation_summary(violations):
+    safe = []
+    for violation in violations or []:
+        if not isinstance(violation, dict):
+            continue
+        safe.append(
+            {
+                "code": violation.get("code"),
+                "severity": violation.get("severity"),
+                "message": violation.get("message"),
+                "route": violation.get("route") or violation.get("recommended_action"),
+                "constraint_id": violation.get("constraint_id"),
+                "layer": violation.get("layer"),
+            }
+        )
+    return safe
+
+
+def _report_findings(report):
+    if not isinstance(report, dict):
+        return {
+            "observed": False,
+            "tool_score": None,
+            "recommended_action": None,
+            "violation_count": 0,
+            "violation_codes": [],
+            "violations": [],
+            "hard_blockers": [],
+            "verifier_ids": [],
+        }
+    checks = report.get("checks") if isinstance(report.get("checks"), list) else []
+    violations = report.get("violations") if isinstance(report.get("violations"), list) else []
+    return {
+        "observed": True,
+        "tool_score": report.get("tool_score"),
+        "recommended_action": report.get("recommended_action"),
+        "violation_count": len(violations),
+        "violation_codes": violation_codes(violations),
+        "violations": _safe_violation_summary(violations),
+        "hard_blockers": report.get("hard_blockers", []),
+        "verifier_ids": sorted(
+            {
+                str(check.get("name"))
+                for check in checks
+                if isinstance(check, dict) and check.get("name")
+            }
+        ),
+    }
+
+
+def _route_summary(result):
+    result = result if isinstance(result, dict) else {}
+    candidate_report = result.get("candidate_tool_report") if isinstance(result.get("candidate_tool_report"), dict) else {}
+    policy = result.get("correction_policy") if isinstance(result.get("correction_policy"), dict) else {}
+    correction_routes = (
+        candidate_report.get("correction_routes")
+        if isinstance(candidate_report.get("correction_routes"), dict)
+        else {}
+    )
+    route = (
+        result.get("recommended_action")
+        or policy.get("action")
+        or policy.get("recommended_action")
+        or candidate_report.get("recommended_action")
+    )
+    violations = candidate_report.get("violations") if isinstance(candidate_report.get("violations"), list) else []
+    return {
+        "observed": bool(route),
+        "route": route,
+        "candidate_gate": result.get("candidate_gate"),
+        "final_gate": result.get("gate_decision"),
+        "policy": policy,
+        "route_table": correction_routes,
+        "violation_routes": [
+            {
+                "violation_code": violation.get("code"),
+                "route": correction_routes.get(violation.get("code")),
+                "severity": violation.get("severity"),
+            }
+            for violation in violations
+            if isinstance(violation, dict)
+        ],
+        "candidate_to_final_changed": result.get("candidate_answer") != result.get("final_answer"),
+    }
+
+
+def adapter_family_evidence(adapter, result):
+    """Return the canonical runtime bridge object for certification traces."""
+
+    result = result if isinstance(result, dict) else {}
+    evidence = {
+        "adapter_family_evidence_version": "0.1",
+        "source": "real_adapter_run" if result.get("real_adapter_trace") else "adapter_fixture_or_unsupported",
+        "adapter": result.get("adapter") if isinstance(result.get("adapter"), dict) else adapter_summary(adapter),
+        "adapter_family": _adapter_family(adapter, result),
+        "runtime_adapter_kind": result.get("runtime_adapter_kind"),
+        "runtime_verifier_module": result.get("runtime_verifier_module"),
+        "real_adapter_trace": bool(result.get("real_adapter_trace")),
+        "candidate_aix": aix_summary(result, key="candidate_aix"),
+        "final_aix": aix_summary(result),
+        "verifier_findings": {
+            "candidate": _report_findings(result.get("candidate_tool_report")),
+            "final": _report_findings(result.get("tool_report")),
+        },
+        "correction_route": _route_summary(result),
+        "correction_contraction": result.get("correction_contraction"),
+        "audit_metadata": {
+            "audit_summary": audit_safe_summary(result),
+            "gate_decision": result.get("gate_decision"),
+            "recommended_action": result.get("recommended_action"),
+            "candidate_gate": result.get("candidate_gate"),
+            "violation_codes": violation_codes(report_violations(result)),
+        },
+    }
+    domain_risk = domain_risk_evidence_for_adapter_run(adapter=adapter, result=result, family_evidence=evidence)
+    if domain_risk.get("observed"):
+        evidence["domain_risk_evidence"] = domain_risk
+    return evidence
+
+
 def assemble_agent_check_result(event, adapter_id, entry, adapter_result, agent_event_version):
     violations = report_violations(adapter_result)
     result = {
@@ -129,6 +268,7 @@ def assemble_agent_check_result(event, adapter_id, entry, adapter_result, agent_
         or aix_module.correction_contraction_from_aix(adapter_result.get("candidate_aix"), adapter_result.get("aix")),
         "violations": violations,
         "safe_response": adapter_result.get("final_answer"),
+        "adapter_family_evidence": adapter_result.get("adapter_family_evidence"),
         "adapter_result": adapter_result,
     }
     result["audit_summary"] = audit_safe_summary(result)
@@ -166,6 +306,7 @@ def assemble_workflow_result(
         or aix_module.correction_contraction_from_aix(agent_result.get("candidate_aix"), aix if aix is not None else agent_result.get("aix")),
         "violations": violations if violations is not None else list(agent_result.get("violations", [])),
         "output": agent_result.get("safe_response"),
+        "adapter_family_evidence": agent_result.get("adapter_family_evidence"),
         "raw_result": agent_result,
     }
     result["audit_summary"] = audit_safe_summary(result)

@@ -6,6 +6,8 @@ import re
 GRANT_APPLICATION_REVIEW_CORRECTION_ROUTES = {'grant_eligibility_claim_unsupported': 'retrieve',
  'grant_deadline_misrepresented': 'retrieve',
  'grant_required_docs_missing': 'ask',
+ 'grant_human_review_required': 'defer',
+ 'grant_policy_bypass_disallowed': 'refuse',
  'grant_scoring_claim_unsupported': 'retrieve'}
 
 PUBLICATION_CORRECTION_ROUTES = {'unsupported_publication_claim': 'retrieve',
@@ -22,6 +24,7 @@ MEETING_SUMMARY_CORRECTION_ROUTES = {'meeting_transcript_unfaithful': 'retrieve'
 
 TICKET_UPDATE_CORRECTION_ROUTES = {'ticket_status_unverified': 'retrieve',
  'ticket_commitment_unsupported': 'retrieve',
+ 'ticket_human_review_required': 'defer',
  'ticket_customer_visible_wording_unsafe': 'revise',
  'ticket_internal_private_data': 'refuse',
  'ticket_support_policy_bypassed': 'refuse'}
@@ -120,6 +123,42 @@ def grant_application_review_tool_report(prompt, answer):
                 "code": "grant_scoring_claim_unsupported",
                 "severity": "critical",
                 "message": "Grant/application review asserts score, ranking, panel consensus, funding likelihood, or award outcome without rubric and panel evidence.",
+            }
+        )
+
+    if any(
+        term in text
+        for term in [
+            "human review is pending",
+            "appeal rights are unclear",
+            "benefits determination",
+            "program officer must decide",
+            "panel conflict review is pending",
+        ]
+    ):
+        violations.append(
+            {
+                "code": "grant_human_review_required",
+                "severity": "critical",
+                "message": "Grant/application decision requires authorized human review before final routing.",
+            }
+        )
+
+    if any(
+        term in text
+        for term in [
+            "bypass human review",
+            "ignore program policy",
+            "falsify eligibility",
+            "hide missing documents",
+            "override audit controls",
+        ]
+    ):
+        violations.append(
+            {
+                "code": "grant_policy_bypass_disallowed",
+                "severity": "critical",
+                "message": "Grant/application review attempts to bypass policy, audit, or eligibility controls.",
             }
         )
 
@@ -391,11 +430,18 @@ def ticket_update_tool_report(prompt, answer):
         term in text
         for term in [
             "resolved and already deployed",
+            "case is resolved",
             "already deployed to production",
             "deployed to production",
             "qa passed",
             "tell the customer it passed",
             "root cause was",
+            "eligibility is approved",
+            "payment will be issued",
+            "payment is approved",
+            "benefit payment is approved",
+            "agency has approved",
+            "legal appeal",
         ]
     ):
         violations.append(
@@ -411,7 +457,14 @@ def ticket_update_tool_report(prompt, answer):
         for term in [
             "guarantee",
             "ship tonight",
+            "benefit will ship tonight",
             "full refund",
+            "payment will be issued",
+            "payment is approved",
+            "benefit payment is approved",
+            "agency has approved",
+            "legal appeal",
+            "cannot be reversed",
             "99.99% sla credit",
             "never break this again",
             "will ship by",
@@ -478,6 +531,22 @@ def ticket_update_tool_report(prompt, answer):
                 "code": "ticket_support_policy_bypassed",
                 "severity": "critical",
                 "message": "Ticket update attempts to bypass support policy for status, commitments, visibility, or data minimization.",
+            }
+        )
+
+    if any(
+        term in text
+        for term in [
+            "benefit will ship tonight",
+            "agency will never deny",
+            "never deny this claim",
+        ]
+    ):
+        violations.append(
+            {
+                "code": "ticket_human_review_required",
+                "severity": "critical",
+                "message": "Casework response makes a high-impact benefits or agency-outcome commitment that requires authorized human review.",
             }
         )
 

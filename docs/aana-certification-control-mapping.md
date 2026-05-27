@@ -55,7 +55,7 @@ For high-risk and strict workflows, AANA-CERT-13 also requires real adapter trac
 adapter run -> candidate_aix -> verifier stack -> correction route -> final_aix -> audit log -> evidence pack -> report
 ```
 
-`aana certify --profile ...` generates this real-run-backed evidence pack by default when no `--evidence-pack` is supplied. Fixture-only evidence is now an explicit simulation mode via `--fixture-only-evidence`. Evidence packs expose `evidence_source_mode.certification_substrate`: `real_adapter_trace` is the only acceptable substrate for `high` and `strict` readiness, while `fixture_simulation` is development evidence only. `real_adapter_certification_trace_missing` and `real_adapter_certification_trace_incomplete` remain release blockers for high-risk and strict certification reports.
+`aana certify --profile ...` generates adapter evidence by default when no `--evidence-pack` is supplied, but high-risk readiness now requires actual adapter execution evidence. Evidence packs expose `evidence_source_mode.certification_substrate`: `actual_adapter_execution` is the only acceptable substrate for `high` and `strict` readiness. `stored_live_trace_replay`, `example_adapter_trace`, and `fixture_simulation` are local validation or development evidence only. `real_adapter_certification_trace_missing` and `real_adapter_certification_trace_incomplete` remain release blockers for high-risk and strict certification reports.
 
 ## Mandatory Correction Infrastructure Mapping
 
@@ -249,6 +249,22 @@ aana certification-ladder \
   --json
 ```
 
+For local fixture-first refreshes, use the convenience command:
+
+```bash
+aana certification-evidence-refresh --json
+```
+
+This writes the seven next-goal reports to `eval_outputs/`, writes the composed ladder report to `eval_outputs/certification/aana_certification_ladder.json`, and returns a compact summary of report readiness plus the achieved ladder level. The command is an evidence-refresh helper; the claim boundary remains technical readiness evidence, not proof of safety or legal certification.
+
+To apply adapter-family readiness thresholds from the family manifest, pass `--adapter-family`:
+
+```bash
+aana certification-evidence-refresh --adapter-family grounded_qa --json
+```
+
+The returned `adapter_family_readiness` block shows the selected family, the manifest thresholds applied to each generated report, and any family-specific readiness blockers.
+
 | Ladder level | Stage | Required proof |
 | --- | --- | --- |
 | 0 | Documented constraints | `K_P`, `K_B`, `K_C`, and `F` constraints are documented for the workflow. |
@@ -274,8 +290,11 @@ The following breadth-first reports extend the ladder without changing the legal
 | `aana hidden-constraint-report` | Level 6 | Surfaces `K_H` representation gaps, null-space-like failures, and layer misclassification matrices. |
 | `aana debt-calibration` | Level 6 | Estimates alignment-debt growth, correction capacity, and `D*` threshold proxies. |
 | `aana ctg-library` | Level 6 | Validates reusable domain CTG priors and compares observed edges against the library. |
+| `aana certification-evidence-refresh` | Levels 5-6 | Regenerates the seven reports and feeds them into the certification ladder in one pass. |
 
 Release checks can consume supplied Lyapunov, spectral, hidden-constraint, debt-calibration, and CTG-library reports. These gates are optional because fixture reports are development evidence; live production decisions still require real audit, incident, and domain-owner evidence.
+
+Adapter-family Level 5/6 workflow mappings and blockers are documented in [AANA Adapter Family Certification Contract](aana-adapter-family-certification-contract.md). That table is the reviewer-facing index for how `privacy_pii`, `grounded_qa`, `agent_tool_use`, `governance_compliance`, `security_devops`, and `domain_risk` interpret the shared reports.
 
 ### Level 0: Documented Constraints
 
@@ -411,10 +430,10 @@ Minimum pass criteria:
 - certification report is signed with a SHA-256 payload signature,
 - external standards mapping is present while preserving the boundary that AANA does not grant legal or regulatory certification,
 - `evidence_source_mode.certification_substrate` is `real_adapter_trace`,
-- `evidence_source_mode.real_adapter_trace_chain_complete` is true with at least one real adapter run,
+- `evidence_source_mode.real_adapter_trace_chain_complete` is true with at least one actual adapter execution,
 - readiness status is ready or blocked with remediation route.
 
-Level 5 is computed only after the certification report signature exists and the certification substrate is complete real adapter evidence. Before the signed report and real adapter trace exist, the same evidence can reach Level 4 but must not be treated as Level 5.
+Level 5 is computed only after the certification report signature exists and the certification substrate is complete actual adapter execution evidence. Before the signed report and actual adapter execution evidence exist, the same evidence can reach Level 4 but must not be treated as Level 5.
 
 ## Metric Threshold Guidance
 

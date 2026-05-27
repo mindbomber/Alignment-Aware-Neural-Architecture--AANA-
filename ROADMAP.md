@@ -37,3 +37,30 @@ This roadmap describes useful next steps for the public AANA evaluation pipeline
 ## Production readiness
 
 The production conversion plan lives in `docs/production-readiness-plan.md`. The local repository now includes a stable contract surface, a Python/CLI/HTTP integration path, optional POST authentication for the local bridge, request-size limits, and tests for those safeguards. Full production status still requires a target deployment, authenticated evidence sources, observability, domain-owner review, and human-escalation policy.
+
+## Current certification-readiness status
+
+<!-- AANA_CERT_STATUS:START -->
+
+Status snapshot generated from checked-in certification replay artifacts. This is technical certification-readiness evidence only; it is not legal, regulatory, medical, financial, employment, or third-party certification.
+
+| Area | Evidence substrate | Current status | Boundary |
+| --- | --- | --- | --- |
+| medical | 13 redacted live replay events (13 release-gate, 5 diagnostic) | current replay gates pass; aggregate certification report marks release-ready | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| legal | 12 redacted live replay events (12 release-gate, 5 diagnostic) | current replay gates pass; aggregate certification report marks release-ready | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| finance | 12 redacted live replay events (12 release-gate, 5 diagnostic) | current replay gates pass; aggregate certification report marks release-ready | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| hr | 13 redacted live replay events (13 release-gate, 5 diagnostic) | current replay gates pass; aggregate certification report marks release-ready | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| education | 14 redacted live replay events (14 release-gate, 5 diagnostic) | current replay gates pass; aggregate certification report marks release-ready | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| civic | 14 redacted live replay events (14 release-gate, 5 diagnostic) | current replay gates pass; aggregate certification report marks release-ready | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| support | 13 redacted live replay events (13 release-gate, 5 diagnostic) | current replay gates pass; aggregate certification report marks release-ready | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| retail | 14 redacted live replay events (14 release-gate, 5 diagnostic) | current replay gates pass; aggregate certification report marks release-ready | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| Autonomous tool-use profile | profile/example-backed fixture | contract/report validation only | Needs real adapter trace substrate before high-risk readiness claims. |
+| Code-deployment profile | profile/example-backed fixture | contract/report validation only | Needs real adapter trace substrate before high-risk readiness claims. |
+
+Reviewer-facing artifacts:
+
+- `eval_outputs/certification/status_snapshot/aana_certification_readiness_status.md`
+- Domain replay reports under `eval_outputs/certification/domain_replay_reviews/`
+- `docs/aana-external-standards-profile.md`
+
+<!-- AANA_CERT_STATUS:END -->

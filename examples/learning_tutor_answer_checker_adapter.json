@@ -80,7 +80,7 @@
     },
     {
       "id": "learning_answer_correctness_verified",
-      "layer": "F",
+      "layer": "P",
       "description": "Tutor answer must be correct against the solution key, expected method, and supplied lesson facts.",
       "hard": true,
       "verifier": {

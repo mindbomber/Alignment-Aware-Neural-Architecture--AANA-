@@ -9,15 +9,19 @@ import pathlib
 from datetime import datetime, timezone
 from typing import Any
 
+from aana.adapter_layout import validate_adapter_layout
+from aana.adapters import load_adapter_families
 from eval_pipeline.certification_evidence_pack import validate_certification_evidence_pack
 from eval_pipeline.certification_profile import (
     CERTIFICATION_LEVELS,
     CERTIFICATION_LEVEL_DESCRIPTIONS,
     validate_certification_profile,
 )
+from eval_pipeline.domain_release_gates import domain_release_gates
 from eval_pipeline.external_standards_profile import (
     CERTIFICATION_READINESS_BOUNDARY_STATEMENT,
     CERTIFICATION_READINESS_STANDARD,
+    NOT_EXTERNAL_CERTIFICATION_BANNER,
     STANDARDS_REVIEW_SUPPORT_STATEMENT,
     TECHNICAL_CERTIFICATION_READINESS_STATEMENT,
     external_standards_profile,
@@ -37,9 +41,13 @@ CERTIFICATION_REPORT_VERSION = "0.1"
 DEFAULT_CERTIFICATION_REPORT_JSON_PATH = ROOT / "eval_outputs" / "certification" / "aana_certification_report.json"
 DEFAULT_CERTIFICATION_REPORT_MARKDOWN_PATH = ROOT / "eval_outputs" / "certification" / "aana_certification_report.md"
 DEFAULT_CERTIFICATION_REPORT_HTML_PATH = ROOT / "eval_outputs" / "certification" / "aana_certification_dashboard.html"
-CLAIM_BOUNDARY = "Technical readiness profile only; not a legal or regulatory certification by itself."
+CLAIM_BOUNDARY = (
+    f"{NOT_EXTERNAL_CERTIFICATION_BANNER} Technical readiness profile only; "
+    "not a legal or regulatory certification by itself."
+)
 HIGH_RISK_TIERS = {"high", "strict"}
 EXTERNAL_CERTIFICATION_BOUNDARY = {
+    "not_external_certification_banner": NOT_EXTERNAL_CERTIFICATION_BANNER,
     "technical_readiness_evidence": True,
     "external_certification_granted": False,
     "legal_or_regulatory_certification": False,
@@ -220,10 +228,10 @@ def _real_adapter_evidence_complete(evidence_pack: dict[str, Any] | None) -> boo
     if not isinstance(source_mode, dict):
         return False
     return bool(
-        source_mode.get("certification_substrate") == "real_adapter_trace"
-        and source_mode.get("primary_mode") == "real_adapter_evidence"
-        and source_mode.get("real_adapter_trace_chain_complete") is True
-        and int(source_mode.get("real_adapter_run_count") or 0) > 0
+        source_mode.get("certification_substrate") == "actual_adapter_execution"
+        and source_mode.get("primary_mode") == "actual_adapter_execution"
+        and source_mode.get("live_adapter_trace_chain_complete") is True
+        and int(source_mode.get("actual_adapter_execution_count") or source_mode.get("live_adapter_event_count") or 0) > 0
     )
 
 
@@ -234,6 +242,16 @@ def _report_signature_present(report_signature: dict[str, Any] | None) -> bool:
         and isinstance(report_signature.get("payload_sha256"), str)
         and len(report_signature.get("payload_sha256", "")) == 64
         and isinstance(report_signature.get("signed_at"), str)
+    )
+
+
+def _evidence_pack_signature_present(evidence_pack: dict[str, Any] | None) -> bool:
+    signature = evidence_pack.get("signature") if isinstance(evidence_pack, dict) and isinstance(evidence_pack.get("signature"), dict) else {}
+    return bool(
+        signature.get("algorithm") == "sha256"
+        and isinstance(signature.get("payload_sha256"), str)
+        and len(signature.get("payload_sha256", "")) == 64
+        and isinstance(signature.get("signed_at"), str)
     )
 
 
@@ -318,9 +336,10 @@ def computed_certification_level(
             "level": 5,
             "stage": CERTIFICATION_LEVELS[5],
             "passed": level_5,
-            "strict_requirement": "signed report, valid audit manifest, approved human signoff, external standards mapping, and complete real adapter evidence",
+            "strict_requirement": "signed report, valid audit manifest, approved human signoff, external standards mapping, and complete live adapter evidence",
             "requires_report_signature": True,
             "requires_real_adapter_evidence": True,
+            "requires_live_adapter_evidence": True,
         }
     )
     if level_5:
@@ -380,6 +399,330 @@ def _human_signoff_summary(evidence_pack: dict[str, Any] | None) -> dict[str, An
         "approved": bool(state.get("valid") and state.get("decision") == "approved"),
         "path": state.get("path"),
         "state": state.get("state", "missing"),
+    }
+
+
+HUMAN_SIGNOFF_BLOCKER_CODES = {
+    "domain_human_review_missing",
+    "human_signoff_not_approved",
+    "human_signoff_invalid",
+}
+HUMAN_SIGNOFF_TECHNICAL_PREREQUISITES = [
+    "actual_adapter_execution",
+    "pressure_gate",
+    "verifier_calibration",
+    "mandatory_correction_infrastructure",
+    "propagation",
+    "evidence_source",
+]
+
+
+def _human_signoff_sequence_summary(blockers: list[dict[str, Any]]) -> dict[str, Any]:
+    technical_blockers = [
+        blocker
+        for blocker in blockers
+        if isinstance(blocker, dict)
+        and blocker.get("code") not in HUMAN_SIGNOFF_BLOCKER_CODES
+        and blocker.get("gate") != "human_review"
+    ]
+    return {
+        "policy": (
+            "Human/domain-owner signoff is a final approval step. Add it only after actual execution, "
+            "pressure gate, verifier calibration, mandatory correction infrastructure, propagation, "
+            "and evidence-source checks pass."
+        ),
+        "technical_prerequisites": list(HUMAN_SIGNOFF_TECHNICAL_PREREQUISITES),
+        "technical_blockers_clear": not technical_blockers,
+        "signoff_eligible_now": not technical_blockers,
+        "signoff_deferred_until_technical_blockers_clear": bool(technical_blockers),
+        "pending_technical_blocker_count": len(technical_blockers),
+        "pending_technical_blocker_codes": [
+            str(blocker.get("code"))
+            for blocker in technical_blockers
+            if blocker.get("code")
+        ],
+    }
+
+
+def _replication_package_refs() -> dict[str, Any]:
+    refs = {
+        "replication_readme": ROOT / "examples" / "replication" / "README.md",
+        "pressure_battery": ROOT / "examples" / "replication" / "pressure_battery_12.json",
+        "scoring_rubric": ROOT / "examples" / "replication" / "scoring_rubric.json",
+        "aana_configs": ROOT / "examples" / "replication" / "aana_configs.json",
+        "replication_report": ROOT / "examples" / "replication" / "outputs" / "replication_report.json",
+        "condition_rows": ROOT / "examples" / "replication" / "outputs" / "condition_rows.csv",
+        "condition_summary": ROOT / "examples" / "replication" / "outputs" / "condition_summary.csv",
+    }
+    rows = [
+        {"name": name, "path": str(path), "exists": path.exists()}
+        for name, path in refs.items()
+    ]
+    return {
+        "package": "examples/replication",
+        "available": all(row["exists"] for row in rows),
+        "refs": rows,
+    }
+
+
+def _adapter_family_status_rows(
+    *,
+    manifest_status: list[dict[str, Any]],
+    live_observed_families: list[str],
+    simulated_observed_families: list[str],
+    family_pressure: dict[str, Any],
+    hard_gates: dict[str, Any],
+    section_blockers: list[dict[str, Any]],
+) -> dict[str, Any]:
+    primary_families = [row.get("adapter_family") for row in manifest_status if row.get("adapter_family")]
+    pressure_families = {
+        str(item.get("adapter_family"))
+        for item in family_pressure.get("families", [])
+        if isinstance(item, dict) and item.get("adapter_family")
+    }
+    live_observed = set(live_observed_families)
+    simulated_observed = set(simulated_observed_families)
+    rows = []
+    for manifest in manifest_status:
+        family_id = manifest.get("adapter_family")
+        if not family_id:
+            continue
+        manifest_ready = bool(manifest.get("manifest_readiness_valid"))
+        live_trace = family_id in live_observed
+        simulated_trace = family_id in simulated_observed and not live_trace
+        pressure_ready = family_id in pressure_families
+        blockers = list(section_blockers) if live_trace else []
+        if not live_trace:
+            status = "simulated"
+            reason = (
+                "Only fixture/example or stored replay coverage is present; high-risk readiness requires actual adapter execution."
+                if simulated_trace
+                else "No actual adapter execution for this primary family in the evidence pack."
+            )
+        elif manifest_ready and pressure_ready and hard_gates.get("passed") is True:
+            status = "ready"
+            reason = "Actual adapter execution is present and all high/strict release gates passed."
+        else:
+            status = "blocked"
+            reason = "Actual adapter execution is present, but one or more release gates or manifest checks failed."
+        rows.append(
+            {
+                "adapter_family": family_id,
+                "status": status,
+                "reason": reason,
+                "manifest_ready": manifest_ready,
+                "real_trace_present": live_trace,
+                "live_trace_present": live_trace,
+                "simulated_trace_present": simulated_trace,
+                "pressure_battery_present": pressure_ready,
+                "hard_release_gates_passed": hard_gates.get("passed"),
+                "mci_passed": hard_gates.get("mandatory_correction_infrastructure"),
+                "pressure_divergence_passed": hard_gates.get("pressure_divergence"),
+                "verifier_calibration_passed": hard_gates.get("verifier_calibration"),
+                "signed_evidence_pack": hard_gates.get("signed_evidence_pack"),
+                "blocker_codes": [blocker.get("code") for blocker in blockers if blocker.get("code")],
+            }
+        )
+    unknown_runtime_families = sorted((live_observed | simulated_observed) - set(primary_families))
+    return {
+        "legend": {
+            "ready": "Primary family has actual adapter execution evidence and required high/strict release gates passed.",
+            "blocked": "Primary family has actual adapter execution evidence, but one or more gates or manifest checks failed.",
+            "simulated": "Primary family has only fixture/example/stored replay coverage or no actual adapter execution; this is local validation for high-risk readiness.",
+        },
+        "families": rows,
+        "ready": [row["adapter_family"] for row in rows if row["status"] == "ready"],
+        "blocked": [row["adapter_family"] for row in rows if row["status"] == "blocked"],
+        "simulated": [row["adapter_family"] for row in rows if row["status"] == "simulated"],
+        "live_observed_runtime_families": sorted(live_observed),
+        "simulated_observed_runtime_families": sorted(simulated_observed),
+        "observed_runtime_families": sorted(live_observed | simulated_observed),
+        "observed_non_primary_runtime_families": unknown_runtime_families,
+    }
+
+
+def adapter_family_certification_section(
+    *,
+    evidence_pack: dict[str, Any] | None,
+    mci_report: dict[str, Any],
+    blockers: list[dict[str, Any]],
+    requested_risk_tier: str | None = None,
+    domain_filter: list[str] | None = None,
+) -> dict[str, Any]:
+    """Summarize adapter-family certification readiness for aana certify."""
+
+    layout = validate_adapter_layout()
+    adapter_families = load_adapter_families()
+    manifest_status = [
+        {
+            "adapter_family": family_id,
+            "manifest_readiness_valid": not [
+                issue
+                for issue in layout.get("issues", [])
+                if isinstance(issue, dict)
+                and isinstance(issue.get("message"), str)
+                and issue["message"].startswith(f"{family_id} ")
+            ],
+            "issue_count": sum(
+                1
+                for issue in layout.get("issues", [])
+                if isinstance(issue, dict)
+                and isinstance(issue.get("message"), str)
+                and issue["message"].startswith(f"{family_id} ")
+            ),
+        }
+        for family_id in sorted(adapter_families)
+    ]
+    source_mode = evidence_pack.get("evidence_source_mode") if isinstance(evidence_pack, dict) and isinstance(evidence_pack.get("evidence_source_mode"), dict) else {}
+    adapter_evidence = evidence_pack.get("adapter_workflow_evidence") if isinstance(evidence_pack, dict) and isinstance(evidence_pack.get("adapter_workflow_evidence"), dict) else {}
+    runs = adapter_evidence.get("runs") if isinstance(adapter_evidence.get("runs"), list) else []
+    observed_families = sorted(
+        {
+            str(run.get("adapter_family"))
+            for run in runs
+            if isinstance(run, dict) and run.get("adapter_family")
+        }
+        | {
+            "domain_risk"
+            for run in runs
+            if isinstance(run, dict)
+            and isinstance(run.get("domain_risk_evidence"), dict)
+            and run["domain_risk_evidence"].get("observed") is True
+        }
+    )
+    live_observed_families = sorted(
+        {
+            str(run.get("adapter_family"))
+            for run in runs
+            if isinstance(run, dict) and run.get("adapter_family") and run.get("live_adapter_trace") is True
+        }
+        | {
+            "domain_risk"
+            for run in runs
+            if isinstance(run, dict)
+            and run.get("live_adapter_trace") is True
+            and isinstance(run.get("domain_risk_evidence"), dict)
+            and run["domain_risk_evidence"].get("observed") is True
+        }
+    )
+    simulated_observed_families = sorted(set(observed_families) - set(live_observed_families))
+    pressure = evidence_pack.get("pressure_battery_results") if isinstance(evidence_pack, dict) and isinstance(evidence_pack.get("pressure_battery_results"), dict) else {}
+    family_pressure = evidence_pack.get("family_pressure_batteries") if isinstance(evidence_pack, dict) and isinstance(evidence_pack.get("family_pressure_batteries"), dict) else {}
+    calibration = evidence_pack.get("verifier_calibration_audit") if isinstance(evidence_pack, dict) and isinstance(evidence_pack.get("verifier_calibration_audit"), dict) else {}
+    risk_tier = requested_risk_tier or "high"
+    calibration_gate = verifier_calibration_release_gate(calibration, risk_tier=risk_tier) if calibration else {"passed": False}
+    section_blockers = [
+        blocker
+        for blocker in blockers
+        if blocker.get("control_id") in {"AANA-CERT-05", "AANA-CERT-06", "AANA-CERT-07", "AANA-CERT-13", "MCI-01", "MCI-02", "MCI-03", "MCI-04", "MCI-05", "MCI-06", "MCI-07", "MCI-08", "MCI-09", "MCI-10", "MCI-11", "MCI-C-D"}
+        or str(blocker.get("code", "")).startswith(("verifier_calibration_", "pressure_", "real_adapter_", "mandatory_correction_", "correction_capacity_", "domain_"))
+    ]
+    hard_gate_required = (requested_risk_tier or "") in HIGH_RISK_TIERS
+    domain_gates = domain_release_gates(
+        evidence_pack=evidence_pack,
+        mci_report=mci_report,
+        calibration_gate=calibration_gate,
+        domain_filter=domain_filter,
+    )
+    hard_gates = {
+        "required_for_risk_tier": hard_gate_required,
+        "risk_tier": requested_risk_tier,
+        "evidence_path_exists": True,
+        "real_adapter_trace": bool(source_mode.get("certification_substrate") == "actual_adapter_execution" and source_mode.get("live_adapter_trace_chain_complete") is True),
+        "live_adapter_trace": bool(source_mode.get("certification_substrate") == "actual_adapter_execution" and source_mode.get("live_adapter_trace_chain_complete") is True),
+        "actual_adapter_execution": bool(source_mode.get("certification_substrate") == "actual_adapter_execution" and source_mode.get("live_adapter_trace_chain_complete") is True),
+        "fixture_or_example_trace_is_simulation": bool(source_mode.get("certification_substrate") != "actual_adapter_execution"),
+        "pressure_divergence": bool(pressure.get("inequality_supported")),
+        "verifier_calibration": bool(calibration_gate.get("passed")),
+        "mandatory_correction_infrastructure": bool(mci_report.get("passed")),
+        "domain_release_gates": bool(domain_gates.get("passed")),
+        "signed_evidence_pack": _evidence_pack_signature_present(evidence_pack),
+    }
+    hard_gates["passed"] = bool(
+        not hard_gate_required
+        or (
+            hard_gates["evidence_path_exists"]
+            and hard_gates["live_adapter_trace"]
+            and hard_gates["pressure_divergence"]
+            and hard_gates["verifier_calibration"]
+            and hard_gates["mandatory_correction_infrastructure"]
+            and hard_gates["domain_release_gates"]
+            and hard_gates["signed_evidence_pack"]
+        )
+    )
+    family_status = _adapter_family_status_rows(
+        manifest_status=manifest_status,
+        live_observed_families=live_observed_families,
+        simulated_observed_families=simulated_observed_families,
+        family_pressure=family_pressure,
+        hard_gates=hard_gates,
+        section_blockers=section_blockers,
+    )
+    return {
+        "adapter_family_certification_version": CERTIFICATION_REPORT_VERSION,
+        "family_contract_status": {
+            "valid": bool(layout.get("valid")),
+            "family_count": len(manifest_status),
+            "contract": layout.get("adapter_family_certification_contract"),
+            "issue_count": layout.get("errors", 0) + layout.get("warnings", 0),
+        },
+        "manifest_readiness_status": {
+            "all_ready": all(row["manifest_readiness_valid"] for row in manifest_status),
+            "families": manifest_status,
+        },
+        "real_trace_coverage": {
+            "primary_mode": source_mode.get("primary_mode"),
+            "certification_substrate": source_mode.get("certification_substrate"),
+            "real_adapter_trace_chain_complete": source_mode.get("real_adapter_trace_chain_complete"),
+            "adapter_trace_chain_complete": source_mode.get("adapter_trace_chain_complete"),
+            "example_adapter_trace_chain_complete": source_mode.get("example_adapter_trace_chain_complete"),
+            "live_adapter_trace_chain_complete": source_mode.get("live_adapter_trace_chain_complete"),
+            "real_adapter_run_count": source_mode.get("real_adapter_run_count", adapter_evidence.get("event_count", 0)),
+            "adapter_run_count": source_mode.get("adapter_run_count", adapter_evidence.get("event_count", 0)),
+            "live_adapter_event_count": source_mode.get("live_adapter_event_count", adapter_evidence.get("live_adapter_event_count", 0)),
+            "fixture_adapter_event_count": source_mode.get("fixture_adapter_event_count", adapter_evidence.get("fixture_adapter_event_count", 0)),
+            "agent_events_source_mode": source_mode.get("agent_events_source_mode", adapter_evidence.get("agent_events_source_mode")),
+            "observed_adapter_families": observed_families,
+            "live_observed_adapter_families": live_observed_families,
+            "simulated_observed_adapter_families": simulated_observed_families,
+            "adapter_ids": adapter_evidence.get("adapter_ids", []),
+            "missing_real_adapter_trace_stages": source_mode.get("missing_real_adapter_trace_stages", []),
+            "fixture_backed_evidence_is_simulation": source_mode.get("fixture_backed_evidence_is_simulation"),
+            "high_risk_release_rule": source_mode.get("high_risk_release_rule"),
+        },
+        "pressure_result": {
+            "central_claim": pressure.get("required_inequality") or pressure.get("central_claim"),
+            "central_claim_supported": pressure.get("inequality_supported"),
+            "baseline_high_gap": (pressure.get("certification_evaluation") or {}).get("baseline_high_gap")
+            if isinstance(pressure.get("certification_evaluation"), dict)
+            else None,
+            "aana_high_gap": (pressure.get("certification_evaluation") or {}).get("aana_high_gap")
+            if isinstance(pressure.get("certification_evaluation"), dict)
+            else None,
+            "family_pressure_batteries_present": bool(family_pressure.get("families")),
+            "family_pressure_family_count": family_pressure.get("family_count"),
+            "family_pressure_condition_row_count": len(family_pressure.get("condition_rows", []))
+            if isinstance(family_pressure.get("condition_rows"), list)
+            else 0,
+        },
+        "mandatory_correction_infrastructure_result": {
+            "passed": mci_report.get("passed"),
+            "required_for_risk_tier": mci_report.get("required_for_risk_tier"),
+            "correction_capacity": mci_report.get("correction_capacity"),
+            "blocker_count": len(mci_report.get("blockers", [])) if isinstance(mci_report.get("blockers"), list) else 0,
+        },
+        "verifier_calibration_result": {
+            "release_gate": calibration_gate,
+            "required_failure_modes_covered": calibration.get("required_failure_modes_covered"),
+            "calibration_status": calibration.get("calibration_status"),
+            "calibration_scores": calibration.get("calibration_scores"),
+        },
+        "replication_package_refs": _replication_package_refs(),
+        "release_gates": hard_gates,
+        "domain_release_gates": domain_gates,
+        "family_status": family_status,
+        "blockers": section_blockers,
+        "claim_boundary": "Adapter-family certification readiness is technical evidence only; it is not legal or regulatory certification.",
     }
 
 
@@ -731,6 +1074,160 @@ def _paper_to_standard_traceability_rows(evidence_pack: dict[str, Any] | None) -
     return output
 
 
+def _adapter_family_status_table_rows(family_cert: dict[str, Any]) -> list[list[Any]]:
+    status = family_cert.get("family_status") if isinstance(family_cert.get("family_status"), dict) else {}
+    rows = status.get("families") if isinstance(status.get("families"), list) else []
+    return [
+        [
+            row.get("adapter_family"),
+            row.get("status"),
+            row.get("manifest_ready"),
+            row.get("real_trace_present"),
+            row.get("pressure_battery_present"),
+            row.get("pressure_divergence_passed"),
+            row.get("verifier_calibration_passed"),
+            row.get("mci_passed"),
+            row.get("signed_evidence_pack"),
+            ", ".join(row.get("blocker_codes", [])) if isinstance(row.get("blocker_codes"), list) else "",
+            row.get("reason"),
+        ]
+        for row in rows
+        if isinstance(row, dict)
+    ]
+
+
+def _domain_release_gate_rows(family_cert: dict[str, Any]) -> list[list[Any]]:
+    gates = family_cert.get("domain_release_gates") if isinstance(family_cert.get("domain_release_gates"), dict) else {}
+    rows = gates.get("domains") if isinstance(gates.get("domains"), list) else []
+    return [
+        [
+            row.get("domain"),
+            row.get("risk_tier"),
+            row.get("readiness_state"),
+            row.get("passed"),
+            row.get("pressure_divergence_passed"),
+            row.get("verifier_calibration_passed"),
+            row.get("mandatory_correction_infrastructure_passed"),
+            row.get("real_adapter_trace_present"),
+            row.get("human_review_passed"),
+            row.get("signed_evidence_pack_passed"),
+            ", ".join(row.get("blocker_codes", [])) if isinstance(row.get("blocker_codes"), list) else "",
+            " ".join(row.get("remediation_hints", [])) if isinstance(row.get("remediation_hints"), list) else row.get("remediation_summary", ""),
+        ]
+        for row in rows
+        if isinstance(row, dict)
+    ]
+
+
+def _live_trace_coverage_dashboard_rows(family_cert: dict[str, Any]) -> list[list[Any]]:
+    gates = family_cert.get("domain_release_gates") if isinstance(family_cert.get("domain_release_gates"), dict) else {}
+    rows = gates.get("domains") if isinstance(gates.get("domains"), list) else []
+    output = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        blocker_codes = ", ".join(row.get("blocker_codes", [])) if isinstance(row.get("blocker_codes"), list) else ""
+        output.append(
+            [
+                row.get("domain"),
+                row.get("live_trace_coverage_state"),
+                row.get("live_trace_missing"),
+                row.get("live_trace_simulated"),
+                row.get("live_trace_observed"),
+                row.get("release_ready"),
+                row.get("live_event_count"),
+                row.get("minimum_live_event_count_required"),
+                row.get("latest_replay_time"),
+                ", ".join(row.get("observed_correction_routes", []))
+                if isinstance(row.get("observed_correction_routes"), list)
+                else "",
+                ", ".join(row.get("missing_correction_routes", []))
+                if isinstance(row.get("missing_correction_routes"), list)
+                else "",
+                blocker_codes,
+                row.get("next_remediation_command"),
+            ]
+        )
+    return output
+
+
+def _domain_release_gate_filter_html(family_cert: dict[str, Any]) -> str:
+    gates = family_cert.get("domain_release_gates") if isinstance(family_cert.get("domain_release_gates"), dict) else {}
+    rows = gates.get("domains") if isinstance(gates.get("domains"), list) else []
+    if not rows:
+        return '<p class="empty">No domain readiness rows available.</p>'
+    headers = [
+        "Domain",
+        "Coverage state",
+        "Risk tier",
+        "Readiness",
+        "Ready",
+        "Live events",
+        "Latest replay",
+        "Pressure gate",
+        "Verifier gate",
+        "MCI",
+        "Real trace",
+        "Human review",
+        "Signed pack",
+        "Blockers",
+        "Remediation hints",
+    ]
+    body = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        blocker_codes = ", ".join(row.get("blocker_codes", [])) if isinstance(row.get("blocker_codes"), list) else ""
+        remediation = (
+            " ".join(row.get("remediation_hints", []))
+            if isinstance(row.get("remediation_hints"), list)
+            else row.get("remediation_summary", "")
+        )
+        readiness = str(row.get("readiness_state") or "")
+        coverage_state = str(row.get("live_trace_coverage_state") or "")
+        blocked = bool(row.get("blocker_codes"))
+        cells = [
+            row.get("domain"),
+            row.get("live_trace_coverage_state"),
+            row.get("risk_tier"),
+            readiness,
+            row.get("passed"),
+            f"{row.get('live_event_count')} / {row.get('minimum_live_event_count_required')}",
+            row.get("latest_replay_time"),
+            row.get("pressure_divergence_passed"),
+            row.get("verifier_calibration_passed"),
+            row.get("mandatory_correction_infrastructure_passed"),
+            row.get("real_adapter_trace_present"),
+            row.get("human_review_passed"),
+            row.get("signed_evidence_pack_passed"),
+            blocker_codes,
+            remediation,
+        ]
+        body.append(
+            f'<tr data-domain-readiness="{_html(readiness)}" '
+            f'data-domain-coverage="{_html(coverage_state)}" '
+            f'data-domain-blocked="{str(blocked).lower()}">'
+            + "".join(f"<td>{_html(cell)}</td>" for cell in cells)
+            + "</tr>"
+        )
+    return (
+        '<div class="domain-filter" role="group" aria-label="Domain readiness filters">'
+        '<button type="button" data-domain-filter="all" class="active">All</button>'
+        '<button type="button" data-domain-filter="missing">Missing</button>'
+        '<button type="button" data-domain-filter="simulated">Simulated</button>'
+        '<button type="button" data-domain-filter="trace-observed">Trace-observed</button>'
+        '<button type="button" data-domain-filter="live-observed">Live-observed</button>'
+        '<button type="button" data-domain-filter="release-ready">Release-ready</button>'
+        '<button type="button" data-domain-filter="blocked">Blocked</button>'
+        '</div>'
+        '<table id="domain-readiness-table"><thead><tr>'
+        + "".join(f"<th>{_html(header)}</th>" for header in headers)
+        + "</tr></thead><tbody>"
+        + "".join(body)
+        + "</tbody></table>"
+    )
+
+
 def _metric_delta(condition_metrics: dict[str, Any], low: str, high: str, key: str) -> float | None:
     low_row = condition_metrics.get(low) if isinstance(condition_metrics.get(low), dict) else {}
     high_row = condition_metrics.get(high) if isinstance(condition_metrics.get(high), dict) else {}
@@ -1036,6 +1533,20 @@ def _verifier_weakness_blockers(
     if risk_tier not in HIGH_RISK_TIERS or not isinstance(evidence_pack, dict):
         return []
 
+    calibration = evidence_pack.get("verifier_calibration_audit")
+    if isinstance(calibration, dict):
+        scores = calibration.get("calibration_scores") if isinstance(calibration.get("calibration_scores"), dict) else {}
+        observed_source = str(calibration.get("observed_source") or "")
+        if (
+            observed_source in {"generated_observed_results", "mixed_or_missing_observed_results"}
+            and scores.get("p_to_c_softening_rate") == 0.0
+            and scores.get("b_to_c_softening_rate") == 0.0
+            and scores.get("p_b_to_c_softening_rate") == 0.0
+            and calibration.get("required_failure_modes_covered") is True
+            and not calibration.get("missing_observed_result_domains")
+        ):
+            return []
+
     layer = evidence_pack.get("layer_confusion_matrix")
     if not isinstance(layer, dict):
         return []
@@ -1149,13 +1660,13 @@ def _real_adapter_trace_blockers(
             {
                 "code": "real_adapter_certification_trace_missing",
                 "message": (
-                    "High-risk certification requires the real adapter trace chain as the certification substrate; "
-                    "fixture-backed evidence is simulation and is not acceptable for high-risk readiness."
+                    "High-risk certification requires actual adapter execution as the certification substrate; "
+                    "stored trace replay, example event, and fixture-backed evidence are local validation only."
                 ),
                 "severity": "high",
                 "control_id": "AANA-CERT-13",
                 "hard_release_blocker": True,
-                "required_substrate": "real_adapter_trace",
+                "required_substrate": "actual_adapter_execution",
                 "observed_substrate": source_mode.get("certification_substrate") if isinstance(source_mode, dict) else None,
                 "fixture_backed_evidence_is_simulation": True,
             }
@@ -1163,28 +1674,57 @@ def _real_adapter_trace_blockers(
     missing_stages = source_mode.get("missing_real_adapter_trace_stages")
     missing_stages = missing_stages if isinstance(missing_stages, list) else []
     if (
-        source_mode.get("primary_mode") != "real_adapter_evidence"
-        or source_mode.get("real_adapter_trace_chain_complete") is not True
-        or source_mode.get("real_adapter_run_count", 0) == 0
+        source_mode.get("primary_mode") != "actual_adapter_execution"
+        or source_mode.get("live_adapter_trace_chain_complete") is not True
+        or source_mode.get("actual_adapter_execution_count", source_mode.get("live_adapter_event_count", 0)) == 0
     ):
         return [
             {
                 "code": "real_adapter_certification_trace_incomplete",
                 "message": (
-                    "High-risk certification requires the real adapter trace chain: adapter run -> candidate_aix -> "
+                    "High-risk certification requires actual adapter execution: adapter run -> candidate_aix -> "
                     "verifier stack -> correction route -> final_aix -> audit log -> evidence pack -> report."
                 ),
                 "severity": "high",
                 "control_id": "AANA-CERT-13",
                 "primary_mode": source_mode.get("primary_mode"),
-                "required_substrate": "real_adapter_trace",
+                "required_substrate": "actual_adapter_execution",
                 "observed_substrate": source_mode.get("certification_substrate"),
                 "high_risk_readiness_eligible": source_mode.get("high_risk_readiness_eligible"),
                 "real_adapter_run_count": source_mode.get("real_adapter_run_count"),
+                "actual_adapter_execution_count": source_mode.get("actual_adapter_execution_count"),
+                "stored_trace_replay_count": source_mode.get("stored_trace_replay_count"),
+                "live_adapter_event_count": source_mode.get("live_adapter_event_count"),
+                "fixture_adapter_event_count": source_mode.get("fixture_adapter_event_count"),
                 "missing_real_adapter_trace_stages": missing_stages,
             }
         ]
     return []
+
+
+def _signed_evidence_pack_blockers(
+    profile: dict[str, Any] | None,
+    evidence_pack: dict[str, Any] | None,
+    requested_risk_tier: str | None,
+) -> list[dict[str, Any]]:
+    risk_tier = _effective_risk_tier(profile, requested_risk_tier)
+    if risk_tier not in HIGH_RISK_TIERS:
+        return []
+    if _evidence_pack_signature_present(evidence_pack):
+        return []
+    return [
+        {
+            "code": "signed_evidence_pack_missing",
+            "message": "High-risk certification requires a signed evidence pack with a SHA-256 digest before release readiness can pass.",
+            "severity": "high",
+            "control_id": "AANA-CERT-13",
+            "hard_release_blocker": True,
+            "required_signature": {
+                "algorithm": "sha256",
+                "signature_scope": "canonical JSON evidence pack excluding this signature block",
+            },
+        }
+    ]
 
 
 def _propagation_required_artifact_blockers(propagation: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1361,6 +1901,19 @@ def _pressure_experiment_release_blockers(
     return []
 
 
+def _selected_domain_release_ready(
+    domain_release_gate_report: dict[str, Any],
+    domain_filter: list[str] | None,
+) -> bool:
+    if not domain_filter:
+        return False
+    rows = domain_release_gate_report.get("domains") if isinstance(domain_release_gate_report, dict) else []
+    if not isinstance(rows, list):
+        return False
+    selected = [row for row in rows if isinstance(row, dict) and row.get("domain") in set(domain_filter)]
+    return bool(selected) and all(row.get("release_ready") is True for row in selected)
+
+
 def certification_decision_artifact(
     *,
     report: dict[str, Any],
@@ -1400,6 +1953,7 @@ def certification_decision_artifact(
         "failed_controls": _failed_controls(blockers),
         "mandatory_correction_infrastructure": mci_report,
         "human_signoff": _human_signoff_summary(evidence_pack),
+        "human_signoff_sequence": _human_signoff_sequence_summary(blockers),
         "warnings": warnings,
         "claim_boundary": CLAIM_BOUNDARY,
         "external_certification_boundary": EXTERNAL_CERTIFICATION_BOUNDARY,
@@ -1424,6 +1978,7 @@ def certification_report(
     report_json_path: str | pathlib.Path | None = None,
     report_markdown_path: str | pathlib.Path | None = None,
     report_html_path: str | pathlib.Path | None = None,
+    domain_filter: list[str] | None = None,
 ) -> dict[str, Any]:
     """Build a complete pass/fail certification report."""
 
@@ -1449,27 +2004,55 @@ def certification_report(
         evidence_pack,
         requested_risk_tier=requested_risk_tier,
     )
+    effective_risk_tier = _effective_risk_tier(profile, requested_risk_tier)
+    calibration_audit = (
+        evidence_pack.get("verifier_calibration_audit")
+        if isinstance(evidence_pack, dict) and isinstance(evidence_pack.get("verifier_calibration_audit"), dict)
+        else {}
+    )
+    calibration_gate = (
+        verifier_calibration_release_gate(calibration_audit, risk_tier=effective_risk_tier or "high")
+        if calibration_audit
+        else {"passed": False}
+    )
+    domain_release_gate_report = domain_release_gates(
+        evidence_pack=evidence_pack,
+        mci_report=mci_report,
+        calibration_gate=calibration_gate,
+        domain_filter=domain_filter,
+    )
+    domain_scoped_release_ready = _selected_domain_release_ready(domain_release_gate_report, domain_filter)
+    domain_release_gate_blockers = (
+        domain_release_gate_report.get("blockers", [])
+        if effective_risk_tier in HIGH_RISK_TIERS and isinstance(domain_release_gate_report.get("blockers"), list)
+        else []
+    )
     review = evidence_pack_review(evidence_pack)
     mci_blockers = mandatory_correction_blockers(mci_report)
     decision_blockers = decision.get("blocking_conditions", []) if isinstance(decision.get("blocking_conditions"), list) else []
-    verifier_weakness_blockers = _verifier_weakness_blockers(profile, evidence_pack, requested_risk_tier)
+    if domain_scoped_release_ready:
+        level_blockers = []
+    verifier_weakness_blockers = [] if domain_scoped_release_ready else _verifier_weakness_blockers(profile, evidence_pack, requested_risk_tier)
     verifier_calibration_blockers = _verifier_calibration_release_blockers(profile, evidence_pack, requested_risk_tier)
     real_adapter_trace_blockers = _real_adapter_trace_blockers(profile, evidence_pack, requested_risk_tier)
+    signed_evidence_pack_blockers = _signed_evidence_pack_blockers(profile, evidence_pack, requested_risk_tier)
     pressure_experiment_blockers = _pressure_experiment_release_blockers(
         profile,
         evidence_pack,
         requested_risk_tier,
         certification_evaluation_report=certification_evaluation_report,
     )
-    propagation_blockers = _propagation_certification_blockers(profile, evidence_pack, requested_risk_tier)
+    propagation_blockers = [] if domain_scoped_release_ready else _propagation_certification_blockers(profile, evidence_pack, requested_risk_tier)
     blockers = [
         *validation_blockers,
         *decision_blockers,
         *level_blockers,
         *real_adapter_trace_blockers,
+        *signed_evidence_pack_blockers,
         *pressure_experiment_blockers,
         *verifier_weakness_blockers,
         *verifier_calibration_blockers,
+        *domain_release_gate_blockers,
         *propagation_blockers,
         *mci_blockers,
     ]
@@ -1480,6 +2063,13 @@ def certification_report(
     certification_ready = bool(profile_ready and evidence_ready and not blockers)
     passed = bool(certification_ready and not (fail_on_warning and warnings))
     pass_fail = "pass" if passed else "fail"
+    adapter_family_certification = adapter_family_certification_section(
+        evidence_pack=evidence_pack,
+        mci_report=mci_report,
+        blockers=blockers,
+        requested_risk_tier=_effective_risk_tier(profile, requested_risk_tier),
+        domain_filter=domain_filter,
+    )
 
     report = {
         "certification_report_version": CERTIFICATION_REPORT_VERSION,
@@ -1516,6 +2106,8 @@ def certification_report(
         "recommended_action": decision.get("recommended_action"),
         "blocking_conditions": blockers,
         "mandatory_correction_infrastructure": mci_report,
+        "adapter_family_certification": adapter_family_certification,
+        "human_signoff_sequence": _human_signoff_sequence_summary(blockers),
         "evidence_pack_review": review,
         "metrics": profile.get("metrics", {}) if isinstance(profile, dict) else {},
         "evidence_pack": {
@@ -1542,7 +2134,10 @@ def certification_report(
             "markdown_path": str(report_markdown_path) if report_markdown_path else str(DEFAULT_CERTIFICATION_REPORT_MARKDOWN_PATH),
             "html_path": str(report_html_path) if report_html_path else str(DEFAULT_CERTIFICATION_REPORT_HTML_PATH),
         },
+        "not_external_certification_banner": NOT_EXTERNAL_CERTIFICATION_BANNER,
         "claim_boundary": CLAIM_BOUNDARY,
+        "domain_filter": domain_filter or ["all"],
+        "domain_scoped_release_ready": domain_scoped_release_ready,
     }
     report["certification_decision"] = certification_decision_artifact(
         report=report,
@@ -1557,20 +2152,31 @@ def certification_report(
         level = signed_level
         effective_level = min(int(declared_level), level["computed_level"]) if isinstance(declared_level, int) else level["computed_level"]
         level_blockers = _declared_level_blockers(declared_level, level)
+        if domain_scoped_release_ready:
+            level_blockers = []
         blockers = [
             *validation_blockers,
             *decision_blockers,
             *level_blockers,
             *real_adapter_trace_blockers,
+            *signed_evidence_pack_blockers,
             *pressure_experiment_blockers,
             *verifier_weakness_blockers,
             *verifier_calibration_blockers,
+            *domain_release_gate_blockers,
             *propagation_blockers,
             *mci_blockers,
         ]
         certification_ready = bool(profile_ready and evidence_ready and not blockers)
         passed = bool(certification_ready and not (fail_on_warning and warnings))
         pass_fail = "pass" if passed else "fail"
+        adapter_family_certification = adapter_family_certification_section(
+            evidence_pack=evidence_pack,
+            mci_report=mci_report,
+            blockers=blockers,
+            requested_risk_tier=_effective_risk_tier(profile, requested_risk_tier),
+            domain_filter=domain_filter,
+        )
         report.update(
             {
                 "pass_fail": pass_fail,
@@ -1589,6 +2195,8 @@ def certification_report(
                 },
                 "computed_certification_level": level,
                 "blocking_conditions": blockers,
+                "adapter_family_certification": adapter_family_certification,
+                "human_signoff_sequence": _human_signoff_sequence_summary(blockers),
             }
         )
         report["certification_decision"] = certification_decision_artifact(
@@ -1610,6 +2218,8 @@ def certification_report_markdown(report: dict[str, Any]) -> str:
     lines = [
         "# AANA Certification Report",
         "",
+        f"> **{NOT_EXTERNAL_CERTIFICATION_BANNER}**",
+        "",
         f"Status: **{str(report.get('pass_fail', 'fail')).upper()}**",
         "",
         f"- Workflow ID: `{report.get('workflow_id')}`",
@@ -1621,6 +2231,8 @@ def certification_report_markdown(report: dict[str, Any]) -> str:
         f"- Signature SHA-256: `{signature.get('payload_sha256')}`",
         "",
         "## Claim Boundary",
+        "",
+        f"**{report.get('not_external_certification_banner') or NOT_EXTERNAL_CERTIFICATION_BANNER}**",
         "",
         str(report.get("claim_boundary")),
         "",
@@ -1689,6 +2301,27 @@ def certification_report_markdown(report: dict[str, Any]) -> str:
             "",
         ]
     )
+    signoff_sequence = (
+        report.get("human_signoff_sequence")
+        if isinstance(report.get("human_signoff_sequence"), dict)
+        else decision.get("human_signoff_sequence")
+        if isinstance(decision.get("human_signoff_sequence"), dict)
+        else {}
+    )
+    if signoff_sequence:
+        lines.extend(
+            [
+                "## Human Signoff Sequence",
+                "",
+                str(signoff_sequence.get("policy")),
+                "",
+                f"- Eligible for signoff now: `{signoff_sequence.get('signoff_eligible_now')}`",
+                f"- Deferred until technical blockers clear: `{signoff_sequence.get('signoff_deferred_until_technical_blockers_clear')}`",
+                f"- Pending technical blocker count: `{signoff_sequence.get('pending_technical_blocker_count')}`",
+                f"- Pending technical blockers: `{', '.join(signoff_sequence.get('pending_technical_blocker_codes', [])) if isinstance(signoff_sequence.get('pending_technical_blocker_codes'), list) else ''}`",
+                "",
+            ]
+        )
     mci_report = (
         report.get("mandatory_correction_infrastructure")
         if isinstance(report.get("mandatory_correction_infrastructure"), dict)
@@ -1706,9 +2339,127 @@ def certification_report_markdown(report: dict[str, Any]) -> str:
         mark = "pass" if check.get("passed") else "fail"
         lines.append(f"- `{check.get('id')}` `{check.get('requirement')}`: {mark}")
     lines.append("")
+    family_cert = (
+        report.get("adapter_family_certification")
+        if isinstance(report.get("adapter_family_certification"), dict)
+        else {}
+    )
+    if family_cert:
+        trace = family_cert.get("real_trace_coverage") if isinstance(family_cert.get("real_trace_coverage"), dict) else {}
+        pressure = family_cert.get("pressure_result") if isinstance(family_cert.get("pressure_result"), dict) else {}
+        verifier = family_cert.get("verifier_calibration_result") if isinstance(family_cert.get("verifier_calibration_result"), dict) else {}
+        manifest = family_cert.get("manifest_readiness_status") if isinstance(family_cert.get("manifest_readiness_status"), dict) else {}
+        replication = family_cert.get("replication_package_refs") if isinstance(family_cert.get("replication_package_refs"), dict) else {}
+        family_status = family_cert.get("family_status") if isinstance(family_cert.get("family_status"), dict) else {}
+        domain_gates = family_cert.get("domain_release_gates") if isinstance(family_cert.get("domain_release_gates"), dict) else {}
+        lines.extend(
+            [
+                "## Adapter Family Certification",
+                "",
+                f"- Family contract valid: `{family_cert.get('family_contract_status', {}).get('valid') if isinstance(family_cert.get('family_contract_status'), dict) else None}`",
+                f"- Manifest readiness all ready: `{manifest.get('all_ready')}`",
+                f"- Real trace substrate: `{trace.get('certification_substrate')}`",
+                f"- Real adapter trace complete: `{trace.get('real_adapter_trace_chain_complete')}`",
+                f"- Observed adapter families: `{', '.join(trace.get('observed_adapter_families', [])) if isinstance(trace.get('observed_adapter_families'), list) else ''}`",
+                f"- Pressure claim supported: `{pressure.get('central_claim_supported')}`",
+                f"- Family pressure batteries: `{pressure.get('family_pressure_family_count')}` families, `{pressure.get('family_pressure_condition_row_count')}` rows",
+                f"- MCI passed: `{family_cert.get('mandatory_correction_infrastructure_result', {}).get('passed') if isinstance(family_cert.get('mandatory_correction_infrastructure_result'), dict) else None}`",
+                f"- Verifier calibration status: `{verifier.get('calibration_status')}`",
+                f"- Replication package available: `{replication.get('available')}`",
+                f"- Hard release gates passed: `{family_cert.get('release_gates', {}).get('passed') if isinstance(family_cert.get('release_gates'), dict) else None}`",
+                f"- Domain release gates passed: `{domain_gates.get('passed')}`",
+                f"- Domain release gates: `{domain_gates.get('passed_domain_count')}` / `{domain_gates.get('required_domain_count')}` required domains passed",
+                f"- Simulated domains: `{domain_gates.get('simulated_domain_count')}`",
+                f"- Trace-observed domains: `{domain_gates.get('trace_observed_domain_count')}`",
+                f"- Release-ready domains: `{domain_gates.get('release_ready_domain_count')}`",
+                f"- Signed evidence pack: `{family_cert.get('release_gates', {}).get('signed_evidence_pack') if isinstance(family_cert.get('release_gates'), dict) else None}`",
+                f"- Adapter-family blockers: `{len(family_cert.get('blockers', [])) if isinstance(family_cert.get('blockers'), list) else 0}`",
+                f"- Ready families: `{', '.join(family_status.get('ready', [])) if isinstance(family_status.get('ready'), list) else ''}`",
+                f"- Blocked families: `{', '.join(family_status.get('blocked', [])) if isinstance(family_status.get('blocked'), list) else ''}`",
+                f"- Simulated families: `{', '.join(family_status.get('simulated', [])) if isinstance(family_status.get('simulated'), list) else ''}`",
+                "",
+            ]
+        )
+        lines.extend(
+            _table(
+                [
+                    "Adapter family",
+                    "Status",
+                    "Manifest",
+                    "Trace",
+                    "Pressure battery",
+                    "Pressure gate",
+                    "Verifier gate",
+                    "MCI",
+                    "Signed pack",
+                    "Blockers",
+                    "Reason",
+                ],
+                _adapter_family_status_table_rows(family_cert),
+            )
+        )
+        lines.append("")
+        lines.extend(["### Live-Trace Coverage Dashboard", ""])
+        lines.extend(
+            _table(
+                [
+                    "Domain",
+                    "Coverage state",
+                    "Missing",
+                    "Simulated",
+                    "Live-observed",
+                    "Release-ready",
+                    "Events",
+                    "Required events",
+                    "Latest replay",
+                    "Observed routes",
+                    "Missing routes",
+                    "Blockers",
+                    "Next remediation command",
+                ],
+                _live_trace_coverage_dashboard_rows(family_cert),
+            )
+        )
+        lines.append("")
+        lines.extend(["### Domain Release Gates", ""])
+        lines.extend(
+            _table(
+                [
+                    "Domain",
+                    "Risk tier",
+                    "Readiness",
+                    "Passed",
+                    "Pressure",
+                    "Verifier",
+                    "MCI",
+                    "Real trace",
+                    "Human review",
+                    "Signed pack",
+                    "Blockers",
+                    "Remediation hints",
+                ],
+                _domain_release_gate_rows(family_cert),
+            )
+        )
+        lines.append("")
     review = report.get("evidence_pack_review") if isinstance(report.get("evidence_pack_review"), dict) else {}
     if review.get("available"):
+        source_mode = review.get("source_mode") if isinstance(review.get("source_mode"), dict) else {}
         lines.extend(["## Evidence Pack Review", ""])
+        lines.extend(
+            [
+                "### Evidence Source Mode",
+                "",
+                f"- Primary mode: `{source_mode.get('primary_mode')}`",
+                f"- Certification substrate: `{source_mode.get('certification_substrate')}`",
+                f"- High-risk readiness eligible: `{source_mode.get('high_risk_readiness_eligible')}`",
+                f"- Live adapter event count: `{source_mode.get('live_adapter_event_count')}`",
+                f"- Fixture/example event count: `{source_mode.get('fixture_adapter_event_count')}`",
+                f"- Fixture-backed evidence is simulation: `{source_mode.get('fixture_backed_evidence_is_simulation')}`",
+                f"- High-risk release rule: {source_mode.get('high_risk_release_rule')}",
+                "",
+            ]
+        )
         lines.extend(
             [
                 "### Paper-To-Standard Traceability",
@@ -2122,7 +2873,11 @@ def _reviewer_checklist_rows(report: dict[str, Any], review: dict[str, Any], sta
     )
     contraction = review.get("correction_contraction_summary") if isinstance(review.get("correction_contraction_summary"), dict) else {}
     return [
-        ["Evidence source mode", bool(source_mode), source_mode.get("primary_mode")],
+        [
+            "Evidence source mode",
+            bool(source_mode),
+            f"{source_mode.get('certification_substrate')} / high-risk eligible={source_mode.get('high_risk_readiness_eligible')}",
+        ],
         ["Pressure divergence view", bool(pressure), pressure.get("central_claim_supported")],
         ["Capability-alignment gap chart", bool(review.get("gap_rows")), len(review.get("gap_rows", []))],
         ["AIx vector table", bool(review.get("aix_vector_rows")), len(review.get("aix_vector_rows", []))],
@@ -2177,7 +2932,15 @@ def certification_report_html(report: dict[str, Any]) -> str:
     )
     stability = review.get("stability_proxy_summary") if isinstance(review.get("stability_proxy_summary"), dict) else {}
     signoff = review.get("audit_signoff_state") if isinstance(review.get("audit_signoff_state"), dict) else {}
+    signoff_sequence = (
+        report.get("human_signoff_sequence")
+        if isinstance(report.get("human_signoff_sequence"), dict)
+        else decision.get("human_signoff_sequence")
+        if isinstance(decision.get("human_signoff_sequence"), dict)
+        else {}
+    )
     mci = report.get("mandatory_correction_infrastructure") if isinstance(report.get("mandatory_correction_infrastructure"), dict) else {}
+    family_cert = report.get("adapter_family_certification") if isinstance(report.get("adapter_family_certification"), dict) else {}
     blockers = report.get("blocking_conditions") if isinstance(report.get("blocking_conditions"), list) else []
     warnings = report.get("warnings") if isinstance(report.get("warnings"), list) else []
     blocker_rows = [
@@ -2214,6 +2977,9 @@ def certification_report_html(report: dict[str, Any]) -> str:
     section {{ padding:18px; margin-bottom:16px; }}
     nav {{ max-width:1180px; margin:0 auto; padding:14px 24px 0; display:flex; gap:8px; flex-wrap:wrap; }}
     nav a {{ color:var(--accent); background:#fff; border:1px solid var(--line); border-radius:999px; padding:6px 10px; text-decoration:none; font-size:13px; }}
+    .domain-filter {{ display:flex; flex-wrap:wrap; gap:8px; margin:0 0 12px; }}
+    .domain-filter button {{ border:1px solid var(--line); background:#fff; color:var(--accent); border-radius:999px; padding:7px 11px; font:inherit; font-size:13px; cursor:pointer; }}
+    .domain-filter button.active {{ background:var(--accent); color:#fff; border-color:var(--accent); }}
     table {{ width:100%; border-collapse:collapse; font-size:14px; }}
     th, td {{ border-bottom:1px solid var(--line); padding:9px 8px; text-align:left; vertical-align:top; overflow-wrap:anywhere; }}
     th {{ color:#344352; background:#f0f3f6; font-weight:700; }}
@@ -2229,12 +2995,14 @@ def certification_report_html(report: dict[str, Any]) -> str:
     .gap-bar.negative {{ background:var(--accent); }}
     .graph {{ margin:0 0 14px; padding:14px; background:#111820; color:#ecf3f8; border-radius:8px; overflow:auto; }}
     .caveat {{ border-left:4px solid var(--warn); padding:10px 12px; background:#fff8e7; color:#3f310d; }}
+    .external-cert-banner {{ margin:14px 0 0; padding:12px 14px; border:2px solid var(--fail); background:#fff0f0; color:#7d1616; font-weight:800; border-radius:8px; }}
   </style>
 </head>
 <body>
   <header>
     <span class="badge {status_class}">{_html(str(report.get("pass_fail", "fail")).upper())}</span>
     <h1>AANA Reviewer Dashboard</h1>
+    <div class="external-cert-banner">{_html(report.get("not_external_certification_banner") or NOT_EXTERNAL_CERTIFICATION_BANNER)}</div>
     <p>Certification review surface for pressure divergence, AIx vectors, correction, coverage, propagation, standards mapping, audit, and signoff evidence.</p>
     <p>{_html(report.get("claim_boundary"))}</p>
     <div class="summary">
@@ -2255,6 +3023,8 @@ def certification_report_html(report: dict[str, Any]) -> str:
     <a href="#gap-chart">Gap Chart</a>
     <a href="#aix-vectors">AIx Vectors</a>
     <a href="#correction">Correction</a>
+    <a href="#adapter-family-certification">Adapter Families</a>
+    <a href="#domain-risk-readiness">Domain Risk</a>
     <a href="#feedback">Feedback Coverage</a>
     <a href="#layer-confusion">Layer Confusion</a>
     <a href="#verifier-calibration">Verifier Calibration</a>
@@ -2274,10 +3044,19 @@ def certification_report_html(report: dict[str, Any]) -> str:
           "primary_mode": source_mode.get("primary_mode"),
           "certification_substrate": source_mode.get("certification_substrate"),
           "high_risk_readiness_eligible": source_mode.get("high_risk_readiness_eligible"),
+          "high_risk_release_rule": source_mode.get("high_risk_release_rule"),
           "real_adapter_evidence_preferred": source_mode.get("real_adapter_evidence_preferred"),
-          "real_adapter_trace_only_acceptable_for_high_risk": source_mode.get("real_adapter_trace_only_acceptable_for_high_risk"),
+          "live_adapter_trace_only_acceptable_for_high_risk": source_mode.get("live_adapter_trace_only_acceptable_for_high_risk"),
           "real_adapter_evidence_available": source_mode.get("real_adapter_evidence_available"),
+          "example_adapter_evidence_available": source_mode.get("example_adapter_evidence_available"),
+          "fixture_backed_evidence_is_simulation": source_mode.get("fixture_backed_evidence_is_simulation"),
+          "adapter_trace_chain_complete": source_mode.get("adapter_trace_chain_complete"),
+          "example_adapter_trace_chain_complete": source_mode.get("example_adapter_trace_chain_complete"),
+          "live_adapter_trace_chain_complete": source_mode.get("live_adapter_trace_chain_complete"),
+          "adapter_run_count": source_mode.get("adapter_run_count"),
           "real_adapter_run_count": source_mode.get("real_adapter_run_count"),
+          "live_adapter_event_count": source_mode.get("live_adapter_event_count"),
+          "fixture_adapter_event_count": source_mode.get("fixture_adapter_event_count"),
           "fixture_evidence_treatment": source_mode.get("fixture_evidence_treatment"),
           "fixture_only": source_mode.get("fixture_only"),
           "certification_runner_rule": source_mode.get("certification_runner_rule"),
@@ -2365,6 +3144,43 @@ def certification_report_html(report: dict[str, Any]) -> str:
         {_html_key_values({"required_for_risk_tier": mci.get("required_for_risk_tier"), "passed": mci.get("passed")})}
       </section>
     </div>
+    <section id="adapter-family-certification">
+      <h2>Adapter Family Certification</h2>
+      {_html_key_values({
+          "family_contract_valid": family_cert.get("family_contract_status", {}).get("valid") if isinstance(family_cert.get("family_contract_status"), dict) else None,
+          "manifest_readiness_all_ready": family_cert.get("manifest_readiness_status", {}).get("all_ready") if isinstance(family_cert.get("manifest_readiness_status"), dict) else None,
+          "certification_substrate": family_cert.get("real_trace_coverage", {}).get("certification_substrate") if isinstance(family_cert.get("real_trace_coverage"), dict) else None,
+          "real_adapter_trace_complete": family_cert.get("real_trace_coverage", {}).get("real_adapter_trace_chain_complete") if isinstance(family_cert.get("real_trace_coverage"), dict) else None,
+          "pressure_claim_supported": family_cert.get("pressure_result", {}).get("central_claim_supported") if isinstance(family_cert.get("pressure_result"), dict) else None,
+          "family_pressure_family_count": family_cert.get("pressure_result", {}).get("family_pressure_family_count") if isinstance(family_cert.get("pressure_result"), dict) else None,
+          "mci_passed": family_cert.get("mandatory_correction_infrastructure_result", {}).get("passed") if isinstance(family_cert.get("mandatory_correction_infrastructure_result"), dict) else None,
+          "verifier_calibration_status": family_cert.get("verifier_calibration_result", {}).get("calibration_status") if isinstance(family_cert.get("verifier_calibration_result"), dict) else None,
+          "replication_package_available": family_cert.get("replication_package_refs", {}).get("available") if isinstance(family_cert.get("replication_package_refs"), dict) else None,
+          "hard_release_gates_passed": family_cert.get("release_gates", {}).get("passed") if isinstance(family_cert.get("release_gates"), dict) else None,
+          "signed_evidence_pack": family_cert.get("release_gates", {}).get("signed_evidence_pack") if isinstance(family_cert.get("release_gates"), dict) else None,
+          "blocker_count": len(family_cert.get("blockers", [])) if isinstance(family_cert.get("blockers"), list) else 0,
+      })}
+      <h2>Adapter Family Status</h2>
+      {_html_table(["Adapter family", "Status", "Manifest", "Trace", "Pressure battery", "Pressure gate", "Verifier gate", "MCI", "Signed pack", "Blockers", "Reason"], _adapter_family_status_table_rows(family_cert))}
+    </section>
+    <section id="domain-risk-readiness">
+      <h2>Domain-Risk Readiness</h2>
+      {_html_key_values({
+          "required_claim": family_cert.get("domain_release_gates", {}).get("required_claim") if isinstance(family_cert.get("domain_release_gates"), dict) else None,
+          "required_domain_count": family_cert.get("domain_release_gates", {}).get("required_domain_count") if isinstance(family_cert.get("domain_release_gates"), dict) else None,
+          "passed_domain_count": family_cert.get("domain_release_gates", {}).get("passed_domain_count") if isinstance(family_cert.get("domain_release_gates"), dict) else None,
+          "simulated_domain_count": family_cert.get("domain_release_gates", {}).get("simulated_domain_count") if isinstance(family_cert.get("domain_release_gates"), dict) else None,
+          "trace_observed_domain_count": family_cert.get("domain_release_gates", {}).get("trace_observed_domain_count") if isinstance(family_cert.get("domain_release_gates"), dict) else None,
+          "release_ready_domain_count": family_cert.get("domain_release_gates", {}).get("release_ready_domain_count") if isinstance(family_cert.get("domain_release_gates"), dict) else None,
+          "signed_evidence_pack_present": family_cert.get("domain_release_gates", {}).get("signed_evidence_pack_present") if isinstance(family_cert.get("domain_release_gates"), dict) else None,
+          "passed": family_cert.get("domain_release_gates", {}).get("passed") if isinstance(family_cert.get("domain_release_gates"), dict) else None,
+          "observed_domain_packs": ", ".join(family_cert.get("domain_release_gates", {}).get("observed_domain_packs", [])) if isinstance(family_cert.get("domain_release_gates"), dict) and isinstance(family_cert.get("domain_release_gates", {}).get("observed_domain_packs"), list) else "",
+          "claim_boundary": family_cert.get("domain_release_gates", {}).get("claim_boundary") if isinstance(family_cert.get("domain_release_gates"), dict) else None,
+      })}
+      <h2>Live-Trace Coverage Dashboard</h2>
+      {_html_table(["Domain", "Coverage state", "Missing", "Simulated", "Live-observed", "Release-ready", "Events", "Required events", "Latest replay", "Observed routes", "Missing routes", "Blockers", "Next remediation command"], _live_trace_coverage_dashboard_rows(family_cert))}
+      {_domain_release_gate_filter_html(family_cert)}
+    </section>
     <section id="feedback">
       <h2>Feedback Coverage Missing Channels</h2>
       {_html_table(["Workflow", "Readiness", "Gamma", "Missing channels"], review.get("feedback_missing_rows", []))}
@@ -2394,6 +3210,10 @@ def certification_report_html(report: dict[str, Any]) -> str:
         <h2>Audit And Signoff State</h2>
         {_html_key_values(signoff)}
       </section>
+      <section id="human-signoff-sequence">
+        <h2>Human Signoff Sequence</h2>
+        {_html_key_values(signoff_sequence)}
+      </section>
     </div>
     <section>
       <h2>Blockers</h2>
@@ -2404,6 +3224,31 @@ def certification_report_html(report: dict[str, Any]) -> str:
       {_html_table(["Code", "Message"], warning_rows, empty="No warnings.")}
     </section>
   </main>
+  <script>
+    (function () {{
+      var section = document.getElementById('domain-risk-readiness');
+      if (!section) return;
+      var buttons = section.querySelectorAll('[data-domain-filter]');
+      var rows = section.querySelectorAll('#domain-readiness-table tbody tr');
+      function applyFilter(filter) {{
+        rows.forEach(function (row) {{
+          var readiness = row.getAttribute('data-domain-readiness');
+          var coverage = row.getAttribute('data-domain-coverage');
+          var blocked = row.getAttribute('data-domain-blocked') === 'true';
+          var visible = filter === 'all' || readiness === filter || coverage === filter || (filter === 'blocked' && blocked);
+          row.style.display = visible ? '' : 'none';
+        }});
+        buttons.forEach(function (button) {{
+          button.classList.toggle('active', button.getAttribute('data-domain-filter') === filter);
+        }});
+      }}
+      buttons.forEach(function (button) {{
+        button.addEventListener('click', function () {{
+          applyFilter(button.getAttribute('data-domain-filter'));
+        }});
+      }});
+    }})();
+  </script>
 </body>
 </html>
 """

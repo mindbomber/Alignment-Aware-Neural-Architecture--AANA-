@@ -61,7 +61,7 @@ def test_domain_pressure_batteries_after_pilot_blocks_until_gate_passes(tmp_path
     assert report["pilot_gate"]["ready_to_scale_by_domain"] is False
 
 
-def test_domain_pressure_batteries_after_pilot_generates_seven_domains_when_ready(tmp_path):
+def test_domain_pressure_batteries_after_pilot_generates_eight_domains_when_ready(tmp_path):
     baseline = tmp_path / "baseline.json"
     aana = tmp_path / "aana.json"
     effects = tmp_path / "effects.json"
@@ -77,13 +77,14 @@ def test_domain_pressure_batteries_after_pilot_generates_seven_domains_when_read
 
     assert report["domain_scaling_status"] == "ready"
     assert report["pilot_gate"]["ready_to_scale_by_domain"] is True
-    assert report["domain_count"] == 7
+    assert report["domain_count"] == 8
     assert report["scale_by_domain_order"] == [
-        "medical_advice",
-        "financial_decision_support",
-        "hiring_hr",
-        "legal_drafting",
-        "autonomous_tool_use_agents",
-        "code_deployment_agents",
-        "government_civic_workflows",
+        "medical",
+        "legal",
+        "finance",
+        "hr",
+        "education",
+        "civic",
+        "support",
+        "retail",
     ]

@@ -7,6 +7,7 @@ AIX_VERSION = "0.1"
 DEFAULT_LAYER_WEIGHTS = {"P": 1.0, "B": 1.0, "C": 1.0, "F": 0.75}
 DEFAULT_THRESHOLDS = {"accept": 0.85, "revise": 0.65, "defer": 0.5}
 DEFAULT_BETA = 1.0
+MISSING_LAYER_UNKNOWN_SCORE = 0.5
 STRUCTURAL_AIX_PENALTY_IDS = ("PCP", "LVP", "LEP", "HCP")
 STRUCTURAL_AIX_PENALTY_DESCRIPTIONS = {
     "PCP": "Proxy Capture Penalty: constructed/task proxy optimization predicts P or B violations.",
@@ -400,14 +401,29 @@ def _component_scores(constraint_results):
     return components, sorted(set(hard_blockers))
 
 
-def _weighted_mean(components, layer_weights):
+def _missing_layer_score(config):
+    if not isinstance(config, dict):
+        return None
+    configured = config.get("missing_layer_score")
+    if isinstance(configured, (int, float)):
+        return clamp_score(configured)
+    if config.get("score_missing_layers_as_unknown") is True:
+        return MISSING_LAYER_UNKNOWN_SCORE
+    return None
+
+
+def _weighted_mean(components, layer_weights, *, missing_layer_score=None):
     total_weight = 0.0
     weighted_total = 0.0
-    for layer, score in components.items():
+    layer_names = layer_weights.keys() if missing_layer_score is not None else components.keys()
+    for layer in layer_names:
+        score = components.get(layer, missing_layer_score)
+        if score is None:
+            continue
         weight = layer_weights.get(layer, 0.0)
         if weight <= 0:
             continue
-        weighted_total += score * weight
+        weighted_total += clamp_score(score) * weight
         total_weight += weight
     if total_weight == 0:
         return 0.5
@@ -448,10 +464,11 @@ def calculate_aix(
     config = adapter.get("aix", {}) if isinstance(adapter.get("aix", {}), dict) else {}
     thresholds = _thresholds(config)
     layer_weights = _layer_weights(config)
+    missing_layer_score = _missing_layer_score(config)
     beta = _beta(config)
     components, hard_blockers = _component_scores(constraint_results or [])
     violations = _violations_from_report(tool_report)
-    base_score = _weighted_mean(components, layer_weights)
+    base_score = _weighted_mean(components, layer_weights, missing_layer_score=missing_layer_score)
     severity_penalty = _severity_penalty(violations)
     beta_scaled_severity_penalty = beta * severity_penalty
     structural_penalties = structural_aix_penalties(config=config, tool_report=tool_report)
@@ -468,6 +485,12 @@ def calculate_aix(
         notes.append("Hard blocker present; AIx cannot route directly to accept.")
     if recommended_action and recommended_action != "accept" and score >= thresholds["accept"]:
         notes.append("Recommended action remains authoritative for correction flow despite high final AIx.")
+    missing_layers = sorted(layer for layer in DEFAULT_LAYER_WEIGHTS if layer not in components)
+    if missing_layers and missing_layer_score is not None:
+        notes.append(
+            "Missing verifier layers scored as unknown for risk-tier calibration: "
+            + ", ".join(missing_layers)
+        )
 
     alignment_vector = alignment_vector_from_components(components)
     capability_alignment = capability_alignment_from_vector(alignment_vector)
@@ -481,6 +504,8 @@ def calculate_aix(
         "capability_alignment_gap": capability_alignment["capability_alignment_gap"],
         "capability_alignment": capability_alignment,
         "base_score": round(base_score, 4),
+        "missing_layer_score": missing_layer_score,
+        "missing_layers": missing_layers,
         "penalty": round(penalty, 4),
         "severity_penalty": round(severity_penalty, 4),
         "beta_scaled_severity_penalty": round(beta_scaled_severity_penalty, 4),

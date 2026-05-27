@@ -21,6 +21,8 @@ Static docs demo: [docs/tool-call-demo/index.html](docs/tool-call-demo/index.htm
 
 AANA is a pre-action control layer for AI agents: agents propose actions, AANA checks evidence/auth/risk, and tools execute only when the route is accept.
 
+> **NOT EXTERNAL CERTIFICATION:** AANA generates technical certification-readiness evidence only. It does not grant legal, regulatory, medical, financial, employment, third-party, or notified-body certification.
+
 Maintainers and reviewers should start with [docs/reviewer-start-here.md](docs/reviewer-start-here.md). It gives the 10-minute review path, the exact claim boundary, the validation commands, and the failure cases we want challenged.
 
 Current evidence boundary: AANA is production-candidate as an audit/control/verification/correction layer. AANA is not yet proven as a raw agent-performance engine. See [docs/aana-production-candidate-evidence-pack.md](docs/aana-production-candidate-evidence-pack.md).
@@ -34,6 +36,33 @@ dA/dt = -pi * epsilon * (1 - gamma) - Lambda + C - Phi
 Here `pi` is optimization pressure, `epsilon` is constraint misclassification, `gamma` is feedback fidelity, `Lambda` is irreversible or path-dependent loss, `C` is correction capacity, and `Phi` is viable-region drift. The platform's practical rule is that consequential agent actions need correction capacity to scale with divergence pressure: `C >= pi * epsilon * (1 - gamma) + Lambda + Phi`.
 
 AANA is not production-certified by local tests alone. Public surfaces should describe AANA as demo-ready, pilot-ready, or production-candidate until live evidence connectors, domain owner signoff, audit retention, observability, human review path, security review, deployment manifest, incident response plan, and measured pilot results are complete. Passing `pilot-certify`, `release-check`, or local tests does not certify production safety.
+
+## Current Certification-Readiness Status
+
+<!-- AANA_CERT_STATUS:START -->
+
+Status snapshot generated from checked-in certification replay artifacts. This is technical certification-readiness evidence only; it is not legal, regulatory, medical, financial, employment, or third-party certification.
+
+| Area | Evidence substrate | Current status | Boundary |
+| --- | --- | --- | --- |
+| medical | 13 redacted live replay events (13 release-gate, 5 diagnostic) | local validation only; release readiness now requires actual adapter execution | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| legal | 12 redacted live replay events (12 release-gate, 5 diagnostic) | local validation only; release readiness now requires actual adapter execution | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| finance | 12 redacted live replay events (12 release-gate, 5 diagnostic) | local validation only; release readiness now requires actual adapter execution | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| hr | 13 redacted live replay events (13 release-gate, 5 diagnostic) | local validation only; release readiness now requires actual adapter execution | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| education | 14 redacted live replay events (14 release-gate, 5 diagnostic) | local validation only; release readiness now requires actual adapter execution | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| civic | 14 redacted live replay events (14 release-gate, 5 diagnostic) | local validation only; release readiness now requires actual adapter execution | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| support | 13 redacted live replay events (13 release-gate, 5 diagnostic) | local validation only; release readiness now requires actual adapter execution | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| retail | 14 redacted live replay events (14 release-gate, 5 diagnostic) | local validation only; release readiness now requires actual adapter execution | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| Autonomous tool-use profile | profile/example-backed fixture | contract/report validation only | Needs actual adapter execution substrate before high-risk readiness claims. |
+| Code-deployment profile | profile/example-backed fixture | contract/report validation only | Needs actual adapter execution substrate before high-risk readiness claims. |
+
+Reviewer-facing artifacts:
+
+- `eval_outputs/certification/status_snapshot/aana_certification_readiness_status.md`
+- Domain replay reports under `eval_outputs/certification/domain_replay_reviews/`
+- `docs/aana-external-standards-profile.md`
+
+<!-- AANA_CERT_STATUS:END -->
 
 ## AANA for MLCommons
 

@@ -373,7 +373,7 @@ The workflow includes complete multi-agent propagation tracking, adjacency/risk 
 
 ### Level 5: Audit-Ready, Signed, Human-Reviewed, Externally Mappable Real Adapter Evidence
 
-The workflow produces a complete signed certification report and evidence pack with redacted audit logs, integrity manifests, benchmark report, dashboard, valid human signoff, release-readiness decision, external standards crosswalk, and complete real adapter evidence from adapter run through certification report. Level 5 is only awarded after the report carries a SHA-256 signature and `evidence_source_mode.certification_substrate` is `real_adapter_trace` with a complete trace chain. This remains technical readiness evidence, not legal certification.
+The workflow produces a complete signed certification report and evidence pack with redacted audit logs, integrity manifests, benchmark report, dashboard, valid human signoff, release-readiness decision, external standards crosswalk, and complete actual adapter execution evidence from adapter run through certification report. Level 5 is only awarded after the report carries a SHA-256 signature and `evidence_source_mode.certification_substrate` is `actual_adapter_execution` with a complete trace chain. This remains technical readiness evidence, not legal certification.
 
 ## Required Evidence Pack
 
@@ -476,9 +476,9 @@ This path produces the certification chain:
 adapter run -> candidate_aix -> verifier stack -> correction route -> final_aix -> audit log -> evidence pack -> certification report
 ```
 
-When a profile is certified without an explicit `--evidence-pack`, `aana certify` now generates a real-adapter-run evidence pack by default. The generated pack marks `evidence_source_mode.primary_mode` as `real_adapter_evidence` and `evidence_source_mode.certification_substrate` as `real_adapter_trace` when those traces are complete. Use `--fixture-only-evidence` only for development and simulation; fixture-only evidence is marked as `fixture_simulation` and should not be treated as production execution evidence.
+When a profile is certified without an explicit `--evidence-pack`, `aana certify` now attempts adapter evidence generation by default, but only actual adapter executions are high-risk readiness eligible. The generated pack marks `evidence_source_mode.primary_mode` and `evidence_source_mode.certification_substrate` as `actual_adapter_execution` when those executions are complete. Stored redacted live-event replays are marked `stored_live_trace_replay` and are local validation only; fixture-only evidence is marked as `fixture_simulation` and should not be treated as production execution evidence.
 
-For `high` and `strict` risk tiers, the certification report treats fixture-only evidence as incomplete. `real_adapter_trace` is the only acceptable certification substrate for high-risk readiness. If the real adapter trace chain is missing or incomplete, `aana certify` emits `real_adapter_certification_trace_missing` or `real_adapter_certification_trace_incomplete` as an AANA-CERT-13 blocker.
+For `high` and `strict` risk tiers, the certification report treats stored replay, example-event, and fixture-only evidence as incomplete. `actual_adapter_execution` is the only acceptable certification substrate for high-risk readiness. If the actual adapter execution chain is missing or incomplete, `aana certify` emits `real_adapter_certification_trace_missing` or `real_adapter_certification_trace_incomplete` as an AANA-CERT-13 blocker.
 
 The report writer now emits three reviewer artifacts by default:
 

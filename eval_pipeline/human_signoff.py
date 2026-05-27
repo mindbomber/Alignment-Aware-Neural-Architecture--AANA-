@@ -8,6 +8,7 @@ import pathlib
 from datetime import datetime, timezone
 from typing import Any
 
+from eval_pipeline.external_standards_profile import NOT_EXTERNAL_CERTIFICATION_BANNER
 from eval_pipeline.mi_release_bundle import DEFAULT_MI_RELEASE_BUNDLE_DIR
 
 
@@ -69,6 +70,7 @@ def human_signoff_record(
     record = {
         "human_signoff_version": HUMAN_SIGNOFF_VERSION,
         "record_type": HUMAN_SIGNOFF_RECORD_TYPE,
+        "not_external_certification_banner": NOT_EXTERNAL_CERTIFICATION_BANNER,
         "created_at": created_at or _utc_now(),
         "reviewer": _reviewer(reviewer),
         "decision": decision,
