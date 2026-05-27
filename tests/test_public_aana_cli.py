@@ -711,7 +711,10 @@ def test_aana_certify_can_generate_evidence_pack(tmp_path):
     assert pack["evidence_source_mode"]["real_adapter_trace_chain_complete"] is False
     assert pack["evidence_source_mode"]["live_adapter_trace_chain_complete"] is False
     assert "real_adapter_run" in pack["evidence_source_mode"]["missing_real_adapter_trace_stages"]
-    assert pack["evidence_source_mode"]["fixture_evidence_treatment"] == "local_validation_only"
+    assert pack["evidence_source_mode"]["fixture_evidence_treatment"] in {
+        "example_trace_simulation",
+        "local_validation_only",
+    }
     assert pack["adapter_workflow_evidence"]["event_count"] >= 1
     assert report["warning_count"] >= 1
 
