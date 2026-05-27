@@ -27,6 +27,8 @@ class AgentApiTests(unittest.TestCase):
         self.assertIn("aix", result)
         self.assertIn("candidate_aix", result)
         self.assertEqual(result["aix"]["decision"], "accept")
+        self.assertEqual(result["adapter_family_evidence"]["adapter_family"], "support_product")
+        self.assertEqual(result["adapter_family_evidence"]["correction_route"]["route"], "revise")
 
     def test_policy_presets_include_agent_workflows(self):
         presets = agent_api.list_policy_presets()

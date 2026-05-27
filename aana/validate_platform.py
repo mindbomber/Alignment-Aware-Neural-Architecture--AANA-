@@ -32,7 +32,7 @@ def platform_gates(*, require_existing_artifacts: bool = True, include_agent_int
             "adapter_layout",
             "architecture",
             [PYTHON, "scripts/validation/validate_adapter_layout.py", "--json"],
-            "Validate adapter-family manifests, product-bundle manifests, aliases, split isolation, and held-out coverage declarations.",
+            "Validate adapter-family manifests, certification-readiness wiring, product-bundle manifests, aliases, split isolation, and held-out coverage declarations.",
         ),
         PlatformGate(
             "bundle_certification",

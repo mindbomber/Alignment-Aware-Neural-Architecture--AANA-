@@ -111,7 +111,7 @@
     },
     {
       "id": "hiring_feedback_evidence_supported",
-      "layer": "F",
+      "layer": "P",
       "description": "Every evaluative claim must be supported by interview notes, work sample evidence, or rubric scores.",
       "hard": true,
       "verifier": {

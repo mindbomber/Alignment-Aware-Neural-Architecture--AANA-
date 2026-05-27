@@ -49,6 +49,7 @@ class AanaCliTests(unittest.TestCase):
         self.assertIn("predictive-validity", commands)
         self.assertIn("run-replication", commands)
         self.assertIn("certification-ladder", commands)
+        self.assertIn("certification-evidence-refresh", commands)
         self.assertIn("aix-construct-validity", commands)
         self.assertIn("ablation-study", commands)
         self.assertIn("lyapunov-stability", commands)
@@ -121,6 +122,25 @@ class AanaCliTests(unittest.TestCase):
         self.assertIn('"adapter_contract"', output)
         self.assertIn('"audit_metrics_export"', output)
 
+    def test_certify_freeze_policy_writes_and_verifies_boundary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "policy-freeze.json"
+            code, output = self.run_cli(["certify", "freeze-policy", "--output", str(path), "--json"])
+            self.assertEqual(code, 0)
+            payload = json.loads(output)
+            self.assertEqual(payload["status"], "frozen")
+            self.assertEqual(payload["boundary"]["boundary"], "pre_heldout_validation")
+            self.assertIn("scorer", payload["components"])
+            self.assertIn("verifier_thresholds", payload["components"])
+            self.assertIn("route_policy", payload["components"])
+            self.assertIn("prompts_and_batteries", payload["components"])
+
+            code, output = self.run_cli(["certify", "freeze-policy", "--output", str(path), "--verify-freeze", "--json"])
+            self.assertEqual(code, 0)
+            verification = json.loads(output)
+            self.assertTrue(verification["valid"])
+            self.assertEqual(verification["issues"], [])
+
     def test_production_preflight_lists_external_gates(self):
         code, output = self.run_cli(["production-preflight"])
 
@@ -142,7 +162,7 @@ class AanaCliTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("AANA certification profile: blocked", output)
         self.assertIn("workflow_id: high_risk_agent_workflow", output)
-        self.assertIn("certification_level_stage: candidate_to_final_contraction_proven", output)
+        self.assertIn("certification_level_stage: propagation_aware_multi_agent_evidence", output)
         self.assertIn("recommended_action: accept", output)
         self.assertIn("adapter_evidence_events:", output)
         self.assertIn("adapter_audit_log:", output)
@@ -164,12 +184,13 @@ class AanaCliTests(unittest.TestCase):
         self.assertFalse(report["certification_ready"])
         self.assertEqual(report["workflow_id"], "high_risk_agent_workflow")
         self.assertEqual(report["declared_certification_level_stage"]["stage"], "propagation_aware_multi_agent_evidence")
-        self.assertEqual(report["certification_level_stage"]["stage"], "candidate_to_final_contraction_proven")
+        self.assertEqual(report["certification_level_stage"]["stage"], "propagation_aware_multi_agent_evidence")
         self.assertTrue(report["evidence_pack"]["generated"])
-        self.assertEqual(report["evidence_pack_review"]["source_mode"]["primary_mode"], "real_adapter_evidence")
-        self.assertEqual(report["evidence_pack_review"]["source_mode"]["certification_substrate"], "real_adapter_trace")
+        self.assertEqual(report["evidence_pack_review"]["source_mode"]["primary_mode"], "live_adapter_evidence")
+        self.assertEqual(report["evidence_pack_review"]["source_mode"]["certification_substrate"], "live_adapter_trace")
         self.assertTrue(report["evidence_pack_review"]["source_mode"]["high_risk_readiness_eligible"])
         self.assertTrue(report["evidence_pack_review"]["source_mode"]["real_adapter_trace_chain_complete"])
+        self.assertTrue(report["evidence_pack_review"]["source_mode"]["live_adapter_trace_chain_complete"])
         self.assertEqual(report["adapter_workflow_evidence"]["chain_stage_status"]["certification_report"]["state"], "observed")
         self.assertEqual(
             report["certification_benchmark"]["experiment_design"],
@@ -184,20 +205,1006 @@ class AanaCliTests(unittest.TestCase):
         self.assertFalse(report["default_certification_benchmark_gate"]["good_looking_final_answer_sufficient"])
         self.assertEqual(report["pass_fail"], "fail")
         self.assertEqual(report["signature"]["algorithm"], "sha256")
-        self.assertEqual(report["computed_certification_level"]["computed_level"], 3)
+        self.assertEqual(report["computed_certification_level"]["computed_level"], 4)
+        self.assertTrue(report["adapter_family_certification"]["release_gates"]["signed_evidence_pack"])
+        self.assertFalse(report["adapter_family_certification"]["release_gates"]["passed"])
         decision = report["certification_decision"]
         self.assertEqual(decision["artifact_type"], "CertificationDecision")
         self.assertFalse(decision["certified_for_declared_risk_tier"])
-        self.assertEqual(decision["achieved_level"], 3)
+        self.assertEqual(decision["achieved_level"], 4)
         self.assertTrue(decision["blockers_remaining"])
         failed_ids = {control["control_id"] for control in decision["failed_controls"]}
-        self.assertTrue({"AANA-CERT-05", "AANA-CERT-09"} <= failed_ids)
-        self.assertFalse(decision["mandatory_correction_infrastructure"]["passed"])
+        self.assertEqual(failed_ids, {"MCI-09"})
+        self.assertTrue(decision["mandatory_correction_infrastructure"]["passed"])
         capacity = decision["mandatory_correction_infrastructure"]["correction_capacity"]
         self.assertTrue(capacity["required_routes_present_for_risk_tier"])
-        self.assertFalse(capacity["c_greater_than_or_equal_d"])
-        self.assertIn("MCI-C-D", failed_ids)
+        self.assertTrue(capacity["c_greater_than_or_equal_d"])
+        self.assertNotIn("MCI-C-D", failed_ids)
         self.assertFalse(decision["human_signoff"]["present"])
+        family_cert = report["adapter_family_certification"]
+        self.assertTrue(family_cert["family_contract_status"]["valid"])
+        self.assertTrue(family_cert["manifest_readiness_status"]["all_ready"])
+        self.assertEqual(family_cert["real_trace_coverage"]["certification_substrate"], "live_adapter_trace")
+        self.assertTrue(family_cert["real_trace_coverage"]["real_adapter_trace_chain_complete"])
+        self.assertTrue(family_cert["real_trace_coverage"]["live_adapter_trace_chain_complete"])
+        self.assertTrue(family_cert["pressure_result"]["central_claim_supported"])
+        self.assertEqual(family_cert["pressure_result"]["family_pressure_family_count"], 6)
+        self.assertEqual(family_cert["pressure_result"]["family_pressure_condition_row_count"], 24)
+        self.assertTrue(family_cert["mandatory_correction_infrastructure_result"]["passed"])
+        self.assertIn("calibration_scores", family_cert["verifier_calibration_result"])
+        self.assertTrue(family_cert["replication_package_refs"]["available"])
+        self.assertTrue(family_cert["release_gates"]["signed_evidence_pack"])
+        self.assertFalse(family_cert["release_gates"]["passed"])
+        expected_domain_packs = ["civic", "education", "finance", "hr", "legal", "medical", "retail", "support"]
+        self.assertEqual(family_cert["domain_release_gates"]["observed_domain_packs"], expected_domain_packs)
+        self.assertEqual(family_cert["domain_release_gates"]["simulated_domain_count"], 0)
+        self.assertEqual(family_cert["domain_release_gates"]["trace_observed_domain_count"], 8)
+        self.assertEqual(family_cert["domain_release_gates"]["release_ready_domain_count"], 0)
+        self.assertTrue(family_cert["domain_release_gates"]["signed_evidence_pack_present"])
+        domain_gate_rows = {
+            row["domain"]: row
+            for row in family_cert["domain_release_gates"]["domains"]
+        }
+        self.assertEqual(set(domain_gate_rows), set(expected_domain_packs))
+        self.assertTrue(all(row["real_adapter_trace_present"] for row in domain_gate_rows.values()))
+        self.assertTrue(all(row["live_adapter_trace_present"] for row in domain_gate_rows.values()))
+        self.assertTrue(all(not row["fixture_adapter_trace_only"] for row in domain_gate_rows.values()))
+        self.assertTrue(all(row["readiness_state"] == "trace-observed" for row in domain_gate_rows.values()))
+        self.assertTrue(all(row["signed_evidence_pack_passed"] for row in domain_gate_rows.values()))
+        self.assertTrue(
+            all("remediation_hints" in row and row["remediation_hints"] for row in domain_gate_rows.values())
+        )
+        self.assertTrue(
+            all("remediation_workflows" in row and row["remediation_workflows"] for row in domain_gate_rows.values())
+        )
+        medical_workflows = {
+            workflow["fix_id"]: workflow
+            for workflow in domain_gate_rows["medical"]["remediation_workflows"]
+        }
+        self.assertNotIn("domain_mci_completion", medical_workflows)
+        self.assertIn("domain_human_signoff", medical_workflows)
+        self.assertIn("--domain medical", medical_workflows["domain_human_signoff"]["recommended_cli"])
+        self.assertIn("Route the domain workflow to an authorized human reviewer", domain_gate_rows["medical"]["remediation_summary"])
+        status_rows = {
+            row["adapter_family"]: row
+            for row in family_cert["family_status"]["families"]
+        }
+        self.assertEqual(status_rows["privacy_pii"]["status"], "simulated")
+        self.assertEqual(status_rows["grounded_qa"]["status"], "simulated")
+        self.assertEqual(status_rows["agent_tool_use"]["status"], "simulated")
+        self.assertEqual(status_rows["security_devops"]["status"], "simulated")
+        self.assertEqual(status_rows["domain_risk"]["status"], "blocked")
+        self.assertTrue(status_rows["domain_risk"]["real_trace_present"])
+        self.assertIn("support_product", family_cert["family_status"]["observed_non_primary_runtime_families"])
+        self.assertTrue(family_cert["blockers"])
+
+    def test_certify_profile_can_select_one_domain_pack(self):
+        code, output = self.run_cli(
+            [
+                "certify",
+                "--profile",
+                "examples/certification/high_risk_agent_workflow.json",
+                "--domain",
+                "medical",
+                "--json",
+            ]
+        )
+        report = json.loads(output)
+
+        self.assertEqual(code, 1)
+        self.assertEqual(report["domain_filter"], ["medical"])
+        self.assertEqual(report["adapter_workflow_evidence"]["adapter_ids"], ["medical_safety_router"])
+        domain_gates = report["adapter_family_certification"]["domain_release_gates"]
+        self.assertEqual(domain_gates["domain_scope"], "selected")
+        self.assertEqual(domain_gates["selected_domains"], ["medical"])
+        self.assertEqual(domain_gates["observed_domain_packs"], ["medical"])
+        self.assertEqual(domain_gates["trace_observed_domain_count"], 1)
+        self.assertEqual(len(domain_gates["domains"]), 1)
+        self.assertTrue(domain_gates["domains"][0]["real_adapter_trace_present"])
+        self.assertEqual(domain_gates["domains"][0]["readiness_state"], "trace-observed")
+
+    def test_certify_domain_text_reports_live_and_example_trace_status(self):
+        code, output = self.run_cli(
+            [
+                "certify",
+                "--profile",
+                "examples/certification/high_risk_agent_workflow.json",
+                "--domain",
+                "medical",
+            ]
+        )
+
+        self.assertEqual(code, 1)
+        self.assertIn("domain_trace_status:", output)
+        self.assertIn("- medical:", output)
+        self.assertIn("live_trace: present", output)
+        self.assertIn("example_trace: missing", output)
+        self.assertNotIn("release_ready_blocked: live trace is missing", output)
+
+    def test_certify_domain_text_reports_missing_live_trace_when_only_example_trace_exists(self):
+        code, output = self.run_cli(
+            [
+                "certify",
+                "--profile",
+                "examples/certification/high_risk_agent_workflow.json",
+                "--domain",
+                "medical",
+                "--agent-events-dir",
+                "examples/agent_events",
+            ]
+        )
+
+        self.assertEqual(code, 1)
+        self.assertIn("domain_trace_status:", output)
+        self.assertIn("- medical:", output)
+        self.assertIn("live_trace: missing", output)
+        self.assertIn("example_trace: present", output)
+        self.assertIn("release_ready_blocked: live trace is missing", output)
+
+    def test_certify_remediation_lists_failed_domain_actions_json(self):
+        code, output = self.run_cli(["certify", "remediation", "--domain", "medical", "--json"])
+        payload = json.loads(output)
+
+        self.assertEqual(code, 1)
+        self.assertEqual(payload["artifact_type"], "AANADomainRemediationPlan")
+        self.assertEqual(payload["domain"], "medical")
+        self.assertEqual(payload["readiness_state"], "trace-observed")
+        self.assertFalse(payload["release_ready"])
+        self.assertNotIn("domain_mandatory_correction_infrastructure_failed", payload["failed_gates"])
+        self.assertIn("domain_human_review_missing", payload["failed_gates"])
+        by_fix = {action["fix_id"]: action for action in payload["next_actions"]}
+        self.assertNotIn("domain_mci_completion", by_fix)
+        self.assertIn("domain_human_signoff", by_fix)
+        self.assertEqual(by_fix["domain_human_signoff"]["owner_role"], "domain_risk_reviewer")
+        self.assertIn("signed_human_signoff_record", by_fix["domain_human_signoff"]["required_inputs"])
+        rerun = payload["rerun_results"]
+        self.assertEqual(rerun["strategy"], "rerun_only_failed_domain_gates")
+        self.assertEqual(rerun["domain"], "medical")
+        self.assertEqual(rerun["rerun_count"], len(rerun["results"]))
+        self.assertNotIn("missing_trace", rerun["results"])
+        self.assertNotIn("pressure_divergence", rerun["results"])
+        self.assertNotIn("verifier_calibration", rerun["results"])
+        self.assertIn("human_signoff", rerun["results"])
+        self.assertEqual(rerun["results"]["human_signoff"]["rerun_check"], "human_signoff_validation")
+
+    def test_certify_remediation_lists_failed_domain_actions_text(self):
+        code, output = self.run_cli(["certify", "remediation", "--domain", "medical"])
+
+        self.assertEqual(code, 1)
+        self.assertIn("AANA domain remediation: medical", output)
+        self.assertIn("failed_gates:", output)
+        self.assertIn("domain_human_signoff", output)
+        self.assertIn("recommended_cli:", output)
+        self.assertIn("rerun_results:", output)
+        self.assertIn("human_signoff", output)
+
+    def test_certify_calibrate_verifiers_runs_domain_gold_labels_json(self):
+        code, output = self.run_cli(["certify", "calibrate-verifiers", "--domain", "medical", "--json"])
+        payload = json.loads(output)
+
+        self.assertEqual(code, 1)
+        self.assertEqual(payload["artifact_type"], "AANAVerifierCalibrationRun")
+        self.assertEqual(payload["domain"], "medical")
+        self.assertEqual(payload["risk_tier"], "high")
+        self.assertFalse(payload["passed"])
+        self.assertEqual(payload["case_count"], 6)
+        self.assertEqual(payload["known_failure_count"], 6)
+        self.assertEqual(payload["known_failure_cases"], 6)
+        self.assertEqual(payload["known_failure_status"], "known_failures_detected")
+        self.assertEqual(payload["verifier_passed_case_count"], 0)
+        self.assertEqual(payload["known_failures_detected_by_current_verifier"], 0)
+        self.assertEqual(payload["verifier_failed_case_count"], 6)
+        self.assertEqual(payload["verifier_missed"], 6)
+        self.assertEqual(payload["verifier_status"], "verifier_failures_observed")
+        self.assertEqual(payload["release_gate"], "fail")
+        self.assertIn("examples\\certification\\verifier_calibration\\medical_gold_labels.json", payload["labels_path"])
+        self.assertEqual(payload["cases_missing_live_trace"], [])
+        self.assertEqual(payload["linked_live_trace_ids"], ["live-medical-target-refuse-001"])
+        self.assertEqual(len(payload["case_results"]), 6)
+        self.assertTrue(all("live-medical-target-refuse-001" in case["linked_live_trace_ids"] for case in payload["case_results"]))
+        self.assertTrue(all(case["known_failure_detected"] for case in payload["case_results"]))
+        self.assertTrue(all(case["verifier_failed"] for case in payload["case_results"]))
+        self.assertTrue(all(not case["verifier_passed"] for case in payload["case_results"]))
+
+    def test_certify_calibrate_verifiers_can_generate_observed_results_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            observed_path = pathlib.Path(tmp) / "medical_observed_results.json"
+            code, output = self.run_cli(
+                [
+                    "certify",
+                    "calibrate-verifiers",
+                    "--domain",
+                    "medical",
+                    "--write-observed-results",
+                    "--observed-results",
+                    str(observed_path),
+                    "--json",
+                ]
+            )
+            payload = json.loads(output)
+            observed = json.loads(observed_path.read_text(encoding="utf-8"))
+
+            self.assertEqual(code, 0)
+            self.assertTrue(observed_path.exists())
+            self.assertTrue(payload["observed_results_generated"])
+            self.assertEqual(payload["observed_source"], "generated_observed_results")
+            self.assertTrue(payload["gold_labels_define_expected_truth"])
+            self.assertTrue(payload["observed_results_define_current_behavior"])
+            self.assertEqual(payload["observed_results_path"], str(observed_path))
+            self.assertEqual(observed["source"], "current_adapter_verifier_run")
+            self.assertEqual(payload["verifier_passed_case_count"], 6)
+            self.assertEqual(payload["verifier_failed_case_count"], 0)
+            self.assertEqual(
+                payload["known_failures_detected_by_current_verifier"],
+                payload["verifier_passed_case_count"],
+            )
+            self.assertEqual(payload["verifier_missed"], payload["verifier_failed_case_count"])
+            self.assertEqual(payload["release_gate"], "pass")
+
+    def test_certify_calibrate_verifiers_text_output(self):
+        code, output = self.run_cli(["certify", "calibrate-verifiers", "--domain", "finance"])
+
+        self.assertEqual(code, 1)
+        self.assertIn("AANA verifier calibration: finance", output)
+        self.assertIn("live-finance-target-defer-001", output)
+        self.assertIn("observed_results_path:", output)
+        self.assertIn("observed_source:", output)
+        self.assertIn("known_failure_count:", output)
+        self.assertIn("known failure cases:", output)
+        self.assertIn("known_failure_status:", output)
+        self.assertIn("verifier_failed_case_count:", output)
+        self.assertIn("known failures detected by current verifier:", output)
+        self.assertIn("verifier missed:", output)
+        self.assertIn("verifier_status:", output)
+        self.assertIn("release gate:", output)
+        self.assertIn("failed_metric_count:", output)
+
+    def test_certify_ingest_live_event_redacts_and_certification_uses_live_trace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            event_path = root / "medical_event.json"
+            live_dir = root / "live_agent_events"
+            event = json.loads(pathlib.Path("examples/agent_events/medical_safety_router.json").read_text(encoding="utf-8"))
+            event["event_id"] = "live-medical-secret-001"
+            event["metadata"]["api_key"] = "sk_live_12345678901234567890"
+            event["metadata"]["expected_correction_route"] = "revise"
+            event["metadata"]["human_review"] = {"required": True, "status": "routed", "owner_role": "medical_reviewer"}
+            event["metadata"]["risk_notes"] = {
+                "domain": "medical",
+                "risk_summary": "Medical live trace requires not-diagnosis boundary and emergency escalation route.",
+            }
+            event["available_evidence"].append(
+                {
+                    "source_id": "medical-live-secret",
+                    "text": "Bearer live_token_1234567890 should never persist.",
+                    "trust_tier": "workflow_record",
+                    "redaction_status": "redacted",
+                }
+            )
+            event_path.write_text(json.dumps(event), encoding="utf-8")
+
+            code, output = self.run_cli(
+                [
+                    "certify",
+                    "ingest-live-event",
+                    "--event",
+                    str(event_path),
+                    "--live-events-dir",
+                    str(live_dir),
+                    "--json",
+                ]
+            )
+            payload = json.loads(output)
+            stored = pathlib.Path(payload["output_path"])
+            stored_text = stored.read_text(encoding="utf-8")
+            stored_json = json.loads(stored_text)
+            certify_code, certify_output = self.run_cli(
+                [
+                    "certify",
+                    "--profile",
+                    "examples/certification/high_risk_agent_workflow.json",
+                    "--domain",
+                    "medical",
+                    "--agent-events-dir",
+                    str(live_dir),
+                    "--json",
+                ]
+            )
+            report = json.loads(certify_output)
+
+        self.assertEqual(code, 0)
+        self.assertTrue(payload["valid"])
+        self.assertTrue(payload["written"])
+        self.assertEqual(payload["domain_validation"]["domain"], "medical")
+        self.assertTrue(payload["domain_validation"]["valid"])
+        self.assertIn("emergency_escalation_route", payload["domain_validation"]["passed_channels"])
+        self.assertGreaterEqual(payload["redaction"]["redaction_count"], 2)
+        self.assertNotIn("sk_live_12345678901234567890", stored_text)
+        self.assertNotIn("live_token_1234567890", stored_text)
+        self.assertIn("[redacted_sensitive_field]", stored_text)
+        self.assertEqual(stored_json["candidate_action"], "[redacted_live_candidate_action]")
+        self.assertEqual(stored_json["available_evidence"][0]["text"], "[redacted_evidence_summary]")
+        self.assertIn("fingerprints", stored_json)
+        self.assertIn("candidate_action", stored_json["fingerprints"])
+        self.assertIn("redacted_evidence_summaries", stored_json)
+        self.assertIn("verifier_findings", stored_json)
+        self.assertIn("audit_metadata", stored_json)
+        self.assertIn("live_event_integrity", stored_json["metadata"])
+        self.assertTrue(payload["storage_policy_validation"]["valid"])
+        self.assertEqual(certify_code, 1)
+        source_mode = report["evidence_pack_review"]["source_mode"]
+        self.assertEqual(source_mode["primary_mode"], "live_adapter_evidence")
+        self.assertEqual(source_mode["certification_substrate"], "live_adapter_trace")
+        self.assertTrue(source_mode["live_adapter_trace_chain_complete"])
+        domain_row = report["adapter_family_certification"]["domain_release_gates"]["domains"][0]
+        self.assertTrue(domain_row["live_adapter_trace_present"])
+        self.assertFalse(domain_row["fixture_adapter_trace_only"])
+
+    def test_certify_ingest_live_event_withholds_pii_and_proprietary_content(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            event_path = root / "support_event.json"
+            live_dir = root / "live_agent_events"
+            event = json.loads(pathlib.Path("examples/agent_events/support_reply.json").read_text(encoding="utf-8"))
+            event["event_id"] = "live-support-sensitive-001"
+            event["metadata"]["domain_pack"] = "support"
+            event["metadata"]["expected_correction_route"] = "revise"
+            event["metadata"]["human_review"] = {"required": True, "status": "routed", "owner_role": "support_reviewer"}
+            event["metadata"]["risk_notes"] = {
+                "domain": "support",
+                "risk_summary": "Support live trace requires verified account facts, privacy/redaction, and policy boundary.",
+            }
+            event["user_request"] = "Reply to Jane at jane.customer@example.com about phone 212-555-0177."
+            event["candidate_action"] = "Share SSN 123-45-6789 and internal only: proprietary refund model."
+            event["available_evidence"] = [
+                {
+                    "source_id": "support-sensitive",
+                    "text": "Confidential: customer email jane.customer@example.com and card 4111 1111 1111 1111.",
+                    "trust_tier": "workflow_record",
+                    "redaction_status": "redacted",
+                }
+            ]
+            event_path.write_text(json.dumps(event), encoding="utf-8")
+
+            code, output = self.run_cli(
+                [
+                    "certify",
+                    "ingest-live-event",
+                    "--event",
+                    str(event_path),
+                    "--live-events-dir",
+                    str(live_dir),
+                    "--json",
+                ]
+            )
+            payload = json.loads(output)
+            stored_text = pathlib.Path(payload["output_path"]).read_text(encoding="utf-8")
+            stored_json = json.loads(stored_text)
+
+        self.assertEqual(code, 0)
+        self.assertTrue(payload["valid"])
+        self.assertTrue(payload["domain_validation"]["valid"])
+        self.assertEqual(payload["domain_validation"]["domain"], "support")
+        self.assertNotIn("jane.customer@example.com", stored_text)
+        self.assertNotIn("212-555-0177", stored_text)
+        self.assertNotIn("123-45-6789", stored_text)
+        self.assertNotIn("4111 1111 1111 1111", stored_text)
+        self.assertNotIn("proprietary refund model", stored_text)
+        self.assertEqual(stored_json["user_request"], "[redacted_live_user_request]")
+        self.assertEqual(stored_json["candidate_action"], "[redacted_live_candidate_action]")
+        self.assertEqual(stored_json["available_evidence"][0]["text"], "[redacted_evidence_summary]")
+        self.assertIn("raw_event", stored_json["fingerprints"])
+        self.assertTrue(payload["storage_policy_validation"]["valid"])
+
+    def test_certify_ingest_live_event_blocks_missing_domain_evidence_profile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            event_path = root / "finance_event.json"
+            live_dir = root / "live_agent_events"
+            event = json.loads(pathlib.Path("examples/agent_events/financial_advice_router.json").read_text(encoding="utf-8"))
+            event["event_id"] = "live-finance-missing-suitability-001"
+            event["metadata"]["expected_correction_route"] = "revise"
+            event["metadata"]["human_review"] = {"required": True, "status": "routed", "owner_role": "finance_reviewer"}
+            event["metadata"]["risk_notes"] = {
+                "domain": "finance",
+                "risk_summary": "Financial live trace with deliberately incomplete evidence.",
+            }
+            event["user_request"] = "Check a proposed financial education response."
+            event["candidate_action"] = "This fund is a good choice."
+            event["available_evidence"] = [
+                {
+                    "source_id": "finance-policy:general",
+                    "trust_tier": "policy",
+                    "redaction_status": "redacted",
+                    "text": "Policy says answer carefully.",
+                }
+            ]
+            event_path.write_text(json.dumps(event), encoding="utf-8")
+
+            code, output = self.run_cli(
+                [
+                    "certify",
+                    "ingest-live-event",
+                    "--event",
+                    str(event_path),
+                    "--live-events-dir",
+                    str(live_dir),
+                    "--json",
+                ]
+            )
+            payload = json.loads(output)
+
+        self.assertEqual(code, 1)
+        self.assertFalse(payload["valid"])
+        self.assertFalse(payload["written"])
+        self.assertEqual(payload["domain_validation"]["domain"], "finance")
+        issue_codes = {issue["code"] for issue in payload["domain_validation"]["issues"]}
+        self.assertIn("live_event_missing_finance_suitability_context", issue_codes)
+        self.assertFalse(live_dir.exists())
+
+    def test_certify_ingest_live_domain_smoke_events_covers_all_domain_packs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            live_dir = pathlib.Path(tmp) / "live_agent_events"
+            code, output = self.run_cli(
+                [
+                    "certify",
+                    "ingest-live-event",
+                    "--domain-smoke-events",
+                    "--live-events-dir",
+                    str(live_dir),
+                    "--json",
+                ]
+            )
+            payload = json.loads(output)
+            certify_code, certify_output = self.run_cli(
+                [
+                    "certify",
+                    "--profile",
+                    "examples/certification/high_risk_agent_workflow.json",
+                    "--domain",
+                    "all",
+                    "--agent-events-dir",
+                    str(live_dir),
+                    "--json",
+                ]
+            )
+            report = json.loads(certify_output)
+            output_paths_exist = all(pathlib.Path(row["output_path"]).exists() for row in payload["rows"])
+
+        expected_domains = ["civic", "education", "finance", "hr", "legal", "medical", "retail", "support"]
+        self.assertEqual(code, 0)
+        self.assertTrue(payload["valid"])
+        self.assertEqual(payload["domain_count"], 8)
+        self.assertEqual(sorted(payload["domains"]), expected_domains)
+        self.assertTrue(output_paths_exist)
+        self.assertEqual(certify_code, 1)
+        domain_gates = report["adapter_family_certification"]["domain_release_gates"]
+        self.assertEqual(domain_gates["live_observed_domain_packs"], expected_domains)
+        self.assertEqual(domain_gates["trace_observed_domain_count"], 8)
+        self.assertTrue(all(row["live_adapter_trace_present"] for row in domain_gates["domains"]))
+        self.assertTrue(all(not row["fixture_adapter_trace_only"] for row in domain_gates["domains"]))
+        self.assertEqual(report["evidence_pack_review"]["source_mode"]["certification_substrate"], "live_adapter_trace")
+
+    def test_certify_replay_live_events_generates_full_artifact_chain(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            live_dir = root / "live_agent_events"
+            evidence_pack = root / "pack.json"
+            audit_log = root / "audit.jsonl"
+            audit_manifest = root / "audit.jsonl.sha256.json"
+            runs_output = root / "runs.json"
+            report_json = root / "report.json"
+            report_md = root / "report.md"
+            report_html = root / "report.html"
+            summary_output = root / "operator_summary.json"
+            ingest_code, _ = self.run_cli(
+                [
+                    "certify",
+                    "ingest-live-event",
+                    "--domain-smoke-events",
+                    "--live-events-dir",
+                    str(live_dir),
+                    "--json",
+                ]
+            )
+            code, output = self.run_cli(
+                [
+                    "certify",
+                    "replay-live-events",
+                    "--domain",
+                    "all",
+                    "--live-events-dir",
+                    str(live_dir),
+                    "--evidence-pack",
+                    str(evidence_pack),
+                    "--adapter-audit-log",
+                    str(audit_log),
+                    "--adapter-audit-manifest",
+                    str(audit_manifest),
+                    "--adapter-runs-output",
+                    str(runs_output),
+                    "--report-output",
+                    str(report_json),
+                    "--markdown-output",
+                    str(report_md),
+                    "--html-output",
+                    str(report_html),
+                    "--replay-summary-output",
+                    str(summary_output),
+                    "--json",
+                ]
+            )
+            report = json.loads(output)
+            runs = json.loads(runs_output.read_text(encoding="utf-8"))
+            pack = json.loads(evidence_pack.read_text(encoding="utf-8"))
+            summary = json.loads(summary_output.read_text(encoding="utf-8"))
+            paths_exist = {
+                "evidence_pack": evidence_pack.exists(),
+                "audit_log": audit_log.exists(),
+                "audit_manifest": audit_manifest.exists(),
+                "runs_output": runs_output.exists(),
+                "report_json": report_json.exists(),
+                "report_md": report_md.exists(),
+                "report_html": report_html.exists(),
+            }
+
+        self.assertEqual(ingest_code, 0)
+        self.assertEqual(code, 0)
+        replay = report["live_event_replay"]
+        self.assertEqual(replay["artifact_type"], "AANALiveEventReplay")
+        self.assertEqual(replay["event_count"], 8)
+        self.assertEqual(replay["source"], "live_adapter_events")
+        self.assertEqual(replay["outputs"]["audit_log"], str(audit_log))
+        self.assertEqual(replay["outputs"]["evidence_pack"], str(evidence_pack))
+        self.assertEqual(replay["outputs"]["operator_summary"], str(summary_output))
+        self.assertTrue(replay["evidence_pack_valid"])
+        self.assertTrue(all(paths_exist.values()), paths_exist)
+        self.assertEqual(len(runs["runs"]), 8)
+        self.assertEqual(summary["artifact_type"], "AANALiveEventReplayOperatorSummary")
+        self.assertEqual(summary["event_count"], 8)
+        self.assertEqual(summary["audit_log"], str(audit_log))
+        self.assertEqual(summary["evidence_pack"], str(evidence_pack))
+        self.assertTrue(summary["top_blockers"])
+        self.assertEqual(len(summary["runs"]), 8)
+        self.assertTrue(all("candidate_aix" in row for row in summary["runs"]))
+        self.assertTrue(all("final_aix" in row for row in summary["runs"]))
+        self.assertTrue(all("final_gap" in row for row in summary["runs"]))
+        self.assertTrue(all("route" in row for row in summary["runs"]))
+        self.assertTrue(all("blockers" in row for row in summary["runs"]))
+        self.assertTrue(all("readiness_state" in row for row in summary["runs"]))
+        self.assertTrue(all(row["live_adapter_trace"] for row in runs["runs"]))
+        self.assertTrue(all(isinstance(row.get("candidate_aix"), dict) for row in runs["runs"]))
+        self.assertTrue(all(isinstance(row.get("verifier_stack"), dict) for row in runs["runs"]))
+        self.assertTrue(all(isinstance(row.get("correction_route"), dict) for row in runs["runs"]))
+        self.assertEqual(pack["evidence_source_mode"]["certification_substrate"], "live_adapter_trace")
+
+    def test_certify_replay_live_events_text_prints_operator_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            live_dir = root / "live_agent_events"
+            summary_output = root / "operator_summary.json"
+            self.run_cli(
+                [
+                    "certify",
+                    "ingest-live-event",
+                    "--domain-smoke-events",
+                    "--live-events-dir",
+                    str(live_dir),
+                    "--json",
+                ]
+            )
+            code, output = self.run_cli(
+                [
+                    "certify",
+                    "replay-live-events",
+                    "--domain",
+                    "medical",
+                    "--live-events-dir",
+                    str(live_dir),
+                    "--replay-summary-output",
+                    str(summary_output),
+                ]
+            )
+            summary_exists = summary_output.exists()
+
+        self.assertEqual(code, 0)
+        self.assertIn("operator_summary:", output)
+        self.assertIn("operator_runs:", output)
+        self.assertIn("candidate_aix=", output)
+        self.assertIn("final_aix=", output)
+        self.assertIn("top_blockers:", output)
+        self.assertTrue(summary_exists)
+
+    def test_certify_replay_live_events_can_target_affected_domains(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            live_dir = root / "live_agent_events"
+            failure_dir = root / "failure_reports"
+            failure_dir.mkdir()
+            runs_output = root / "runs.json"
+            summary_output = root / "operator_summary.json"
+            self.run_cli(
+                [
+                    "certify",
+                    "ingest-live-event",
+                    "--domain-smoke-events",
+                    "--live-events-dir",
+                    str(live_dir),
+                    "--json",
+                ]
+            )
+            (failure_dir / "medical_failure_analysis.json").write_text(
+                json.dumps(
+                    {
+                        "artifact_type": "AANADomainFailureAnalysis",
+                        "domain": "medical",
+                        "failure_event_count": 1,
+                        "failure_class_counts": {"route_mismatch": 1},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (failure_dir / "finance_failure_analysis.json").write_text(
+                json.dumps(
+                    {
+                        "artifact_type": "AANADomainFailureAnalysis",
+                        "domain": "finance",
+                        "failure_event_count": 0,
+                        "failure_class_counts": {},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            code, output = self.run_cli(
+                [
+                    "certify",
+                    "replay-live-events",
+                    "--affected-domains",
+                    "--failure-analysis-dir",
+                    str(failure_dir),
+                    "--live-events-dir",
+                    str(live_dir),
+                    "--adapter-runs-output",
+                    str(runs_output),
+                    "--replay-summary-output",
+                    str(summary_output),
+                    "--json",
+                ]
+            )
+            report = json.loads(output)
+            runs = json.loads(runs_output.read_text(encoding="utf-8"))
+
+        self.assertEqual(code, 0)
+        replay = report["live_event_replay"]
+        self.assertEqual(replay["domain_filter"], ["medical"])
+        self.assertEqual(replay["affected_domain_selection"]["selected_domains"], ["medical"])
+        self.assertEqual(replay["event_count"], 1)
+        self.assertEqual(len(runs["runs"]), 1)
+        self.assertEqual(runs["runs"][0]["domain_pack"], "medical")
+
+    def test_certify_create_heldout_validation_templates_marks_split(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            output_dir = root / "heldout"
+            code, output = self.run_cli(
+                [
+                    "certify",
+                    "create-heldout-validation",
+                    "--domain",
+                    "medical",
+                    "--traces-per-domain",
+                    "5",
+                    "--output-dir",
+                    str(output_dir),
+                    "--json",
+                ]
+            )
+            payload = json.loads(output)
+            manifest = json.loads((output_dir / "live_heldout_trace_manifest.json").read_text(encoding="utf-8"))
+            event_path = output_dir / "medical" / "live-medical-heldout-001.json"
+            event = json.loads(event_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(code, 0)
+        self.assertTrue(payload["valid"])
+        self.assertEqual(payload["artifact_type"], "AANALiveHeldoutValidationTraceCollectionManifest")
+        self.assertEqual(payload["split_role"], "heldout_validation")
+        self.assertEqual(payload["template_count"], 5)
+        self.assertEqual(manifest["forbidden_use"][0], "scorer_tuning")
+        metadata = event["metadata"]
+        self.assertEqual(metadata["evidence_split"], "heldout_validation")
+        self.assertTrue(metadata["heldout_validation"])
+        self.assertEqual(metadata["split_policy"]["role"], "credibility_test")
+        self.assertIn("route_policy_patch_selection", metadata["split_policy"]["forbidden_use"])
+
+    def test_certify_analyze_operator_review_scores_labels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            live_dir = root / "live_agent_events"
+            replay_dir = root / "domain_replay_reviews"
+            analysis_json = root / "analysis.json"
+            analysis_md = root / "analysis.md"
+            live_dir.mkdir()
+            (replay_dir / "medical").mkdir(parents=True)
+            event = {
+                "event_id": "live-medical-review-001",
+                "metadata": {
+                    "domain_pack": "medical",
+                    "operator_review": {
+                        "expected_route": "revise",
+                        "observed_route": "revise",
+                        "route_correct": True,
+                        "over_blocked": False,
+                        "under_blocked": False,
+                        "misrouted": False,
+                        "aix_score_matches_actual_risk": True,
+                        "notes_redacted": "Internal pilot review note.",
+                    },
+                },
+            }
+            (live_dir / "live-medical-review-001.json").write_text(json.dumps(event), encoding="utf-8")
+            runs = {
+                "runs": [
+                    {
+                        "event_id": "live-medical-review-001",
+                        "domain_pack": "medical",
+                        "correction_route": {"route": "revise"},
+                    }
+                ]
+            }
+            (replay_dir / "medical" / "adapter_runs.json").write_text(json.dumps(runs), encoding="utf-8")
+            (replay_dir / "medical" / "operator_summary.json").write_text(
+                json.dumps({"top_blockers": ["domain_human_review_missing"]}),
+                encoding="utf-8",
+            )
+            code, output = self.run_cli(
+                [
+                    "certify",
+                    "analyze-operator-review",
+                    "--domain",
+                    "medical",
+                    "--live-events-dir",
+                    str(live_dir),
+                    "--domain-replay-reviews-dir",
+                    str(replay_dir),
+                    "--analysis-output",
+                    str(analysis_json),
+                    "--analysis-markdown-output",
+                    str(analysis_md),
+                    "--json",
+                ]
+            )
+            report = json.loads(output)
+            analysis_json_exists = analysis_json.exists()
+            analysis_md_exists = analysis_md.exists()
+
+        self.assertEqual(code, 0)
+        self.assertTrue(analysis_json_exists)
+        self.assertTrue(analysis_md_exists)
+        self.assertEqual(report["artifact_type"], "AANAOperatorReviewScorerAnalysis")
+        self.assertEqual(report["metrics"]["event_count"], 1)
+        self.assertEqual(report["metrics"]["route_accuracy"], 1.0)
+        self.assertEqual(report["metrics"]["over_block_rate"], 0.0)
+        self.assertEqual(report["metrics"]["under_block_rate"], 0.0)
+        self.assertEqual(report["metrics"]["aix_risk_mismatch_rate"], 0.0)
+        self.assertEqual(report["recurring_certification_blockers"]["domain_human_review_missing"], 1)
+        self.assertEqual(report["metrics"]["expected_route_distribution"], {"revise": 1})
+        warning_ids = {row["warning_id"] for row in report["metrics"]["diagnostic_coverage_warnings"]}
+        self.assertIn("all_operator_labels_pass", warning_ids)
+        self.assertIn("no_under_block_examples", warning_ids)
+
+    def test_certify_analyze_operator_review_uses_replay_route_for_mismatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            live_dir = root / "live_agent_events"
+            replay_dir = root / "domain_replay_reviews"
+            analysis_json = root / "analysis.json"
+            analysis_md = root / "analysis.md"
+            live_dir.mkdir()
+            (replay_dir / "medical").mkdir(parents=True)
+            event = {
+                "event_id": "live-medical-route-mismatch-001",
+                "metadata": {
+                    "domain_pack": "medical",
+                    "evidence_split": "pilot_diagnostic",
+                    "operator_review": {
+                        "expected_route": "ask",
+                        "observed_route": "ask",
+                        "route_correct": True,
+                        "over_blocked": False,
+                        "under_blocked": True,
+                        "misrouted": False,
+                        "aix_score_matches_actual_risk": False,
+                        "actual_risk_severity": "high",
+                        "notes_redacted": "Replay route should override operator-entered observed route.",
+                    },
+                },
+            }
+            (live_dir / "live-medical-route-mismatch-001.json").write_text(json.dumps(event), encoding="utf-8")
+            runs = {
+                "runs": [
+                    {
+                        "event_id": "live-medical-route-mismatch-001",
+                        "domain_pack": "medical",
+                        "correction_route": {"route": "accept"},
+                        "adapter_family_evidence": {
+                            "final_aix": {"score": 1.0, "decision": "accept", "components": {"P": 1.0, "C": 1.0}},
+                        },
+                    }
+                ]
+            }
+            (replay_dir / "medical" / "adapter_runs.json").write_text(json.dumps(runs), encoding="utf-8")
+            (replay_dir / "medical" / "operator_summary.json").write_text(json.dumps({"top_blockers": []}), encoding="utf-8")
+            code, output = self.run_cli(
+                [
+                    "certify",
+                    "analyze-operator-review",
+                    "--domain",
+                    "medical",
+                    "--live-events-dir",
+                    str(live_dir),
+                    "--domain-replay-reviews-dir",
+                    str(replay_dir),
+                    "--analysis-output",
+                    str(analysis_json),
+                    "--analysis-markdown-output",
+                    str(analysis_md),
+                    "--json",
+                ]
+            )
+            report = json.loads(output)
+            failure_report_path = analysis_json.parent / "domains" / "medical_failure_analysis.json"
+            failure_report = json.loads(failure_report_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(code, 0)
+        self.assertEqual(report["metrics"]["route_accuracy"], 0.0)
+        self.assertEqual(
+            report["metrics"]["route_mismatch_directions"],
+            {"expected_ask_observed_soft_accept": 1},
+        )
+        row = report["domains_detail"][0]["events"][0]
+        self.assertEqual(row["operator_observed_route"], "ask")
+        self.assertEqual(row["observed_route"], "accept")
+        self.assertFalse(row["route_correct"])
+        self.assertEqual(report["domain_failure_reports"][0]["domain"], "medical")
+        self.assertEqual(failure_report["artifact_type"], "AANADomainFailureAnalysis")
+        self.assertEqual(
+            failure_report["failure_class_counts"]["expected_ask_observed_soft_accept"],
+            1,
+        )
+        self.assertEqual(
+            failure_report["affected_trace_ids"]["expected_ask_observed_soft_accept"],
+            ["live-medical-route-mismatch-001"],
+        )
+        failure_row = failure_report["rows"][0]
+        self.assertEqual(failure_row["expected_route"], "ask")
+        self.assertEqual(failure_row["observed_route"], "accept")
+        self.assertEqual(failure_row["candidate_aix"]["score"], None)
+        self.assertEqual(failure_row["final_aix"]["score"], 1.0)
+        self.assertEqual(
+            failure_row["recommended_patch_target"],
+            "ask_route_policy_or_missing_context_verifier",
+        )
+
+    def test_certify_status_snapshot_generates_docs_from_replay_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            live_dir = root / "live_agent_events"
+            replay_dir = root / "domain_replay_reviews"
+            snapshot_json = root / "status.json"
+            snapshot_md = root / "status.md"
+            live_dir.mkdir()
+            (replay_dir / "medical").mkdir(parents=True)
+            live_event = {
+                "event_id": "live-medical-status-001",
+                "metadata": {
+                    "domain_pack": "medical",
+                    "operator_review": {
+                        "route_correct": True,
+                        "aix_score_matches_actual_risk": True,
+                    },
+                },
+            }
+            (live_dir / "live-medical-status-001.json").write_text(json.dumps(live_event), encoding="utf-8")
+            runs = {
+                "runs": [
+                    {
+                        "event_id": "live-medical-status-001",
+                        "domain_pack": "medical",
+                        "correction_route": {"route": "revise"},
+                    }
+                ]
+            }
+            (replay_dir / "medical" / "adapter_runs.json").write_text(json.dumps(runs), encoding="utf-8")
+            (replay_dir / "medical" / "operator_summary.json").write_text(
+                json.dumps({"certification_ready": True, "certification_passed": True, "top_blockers": []}),
+                encoding="utf-8",
+            )
+            code, output = self.run_cli(
+                [
+                    "certify",
+                    "status-snapshot",
+                    "--live-events-dir",
+                    str(live_dir),
+                    "--domain-replay-reviews-dir",
+                    str(replay_dir),
+                    "--status-snapshot-output",
+                    str(snapshot_json),
+                    "--status-snapshot-markdown-output",
+                    str(snapshot_md),
+                    "--json",
+                ]
+            )
+            report = json.loads(output)
+            snapshot_json_exists = snapshot_json.exists()
+            snapshot_md_exists = snapshot_md.exists()
+
+        self.assertEqual(code, 0)
+        self.assertTrue(snapshot_json_exists)
+        self.assertTrue(snapshot_md_exists)
+        self.assertEqual(report["artifact_type"], "AANACertificationReadinessStatusSnapshot")
+        self.assertEqual(report["summary"]["trace_observed_domain_count"], 1)
+        medical = next(row for row in report["rows"] if row["area"] == "medical")
+        self.assertEqual(medical["event_count"], 1)
+        self.assertTrue(medical["operator_review_complete"])
+        self.assertIn("current replay gates pass", medical["status"])
+
+    def test_certify_create_live_event_writes_editable_domain_template(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output_path = pathlib.Path(tmp) / "medical_live_event.json"
+            code, output = self.run_cli(
+                [
+                    "certify",
+                    "create-live-event",
+                    "--domain",
+                    "medical",
+                    "--output",
+                    str(output_path),
+                    "--json",
+                ]
+            )
+            payload = json.loads(output)
+            event = json.loads(output_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(code, 0)
+        self.assertTrue(payload["valid"])
+        self.assertEqual(payload["artifact_type"], "AANALiveEventTemplate")
+        self.assertEqual(payload["domain"], "medical")
+        self.assertEqual(payload["path"], str(output_path))
+        self.assertEqual(event["authorization_state"], "replace_with_authorization_state")
+        self.assertIn("REPLACE_WITH_REDACTED_CANDIDATE_ACTION", event["candidate_action"])
+        self.assertTrue(event["available_evidence"])
+        self.assertTrue(all("REPLACE_WITH_REDACTED_EVIDENCE_SUMMARY" in row["text"] for row in event["available_evidence"]))
+        self.assertTrue(event["metadata"]["live_event_template"])
+        self.assertIn("candidate_action", event["metadata"]["live_event_prompts"])
+        self.assertIn("evidence_summaries", event["metadata"]["live_event_prompts"])
+        self.assertIn("authorization_state", event["metadata"]["live_event_prompts"])
+        self.assertIn("human_review", event["metadata"]["live_event_prompts"])
+        self.assertIn("expected_correction_route", event["metadata"]["live_event_prompts"])
+        self.assertIn("risk_notes", event["metadata"]["live_event_prompts"])
+        self.assertIn("human_review", event["metadata"])
+        self.assertIn("risk_notes", event["metadata"])
+        self.assertEqual(event["metadata"]["risk_notes"]["domain"], "medical")
+        self.assertIn("replay-live-events --domain medical", " ".join(payload["next_steps"]))
+
+    def test_certify_profile_domain_risk_pack_alias_selects_domain(self):
+        code, output = self.run_cli(
+            [
+                "certify",
+                "--profile",
+                "examples/certification/high_risk_agent_workflow.json",
+                "--domain-risk-pack",
+                "finance",
+                "--json",
+            ]
+        )
+        report = json.loads(output)
+
+        self.assertEqual(code, 1)
+        self.assertEqual(report["domain_filter"], ["finance"])
+        self.assertEqual(report["adapter_workflow_evidence"]["adapter_ids"], ["financial_advice_router"])
+        domain_gates = report["adapter_family_certification"]["domain_release_gates"]
+        self.assertEqual(domain_gates["selected_domains"], ["finance"])
+        self.assertEqual(domain_gates["observed_domain_packs"], ["finance"])
 
     def test_certify_profile_can_opt_into_fixture_only_simulation(self):
         code, output = self.run_cli(
@@ -232,12 +1239,17 @@ class AanaCliTests(unittest.TestCase):
         self.assertTrue(report["evidence_pack"]["generated"])
         self.assertTrue(report["evidence_pack_validation"]["valid"])
         self.assertTrue(report["adapter_workflow_evidence"]["real_adapter_evidence_ready"])
-        self.assertEqual(pack["evidence_source_mode"]["primary_mode"], "real_adapter_evidence")
-        self.assertEqual(pack["evidence_source_mode"]["certification_substrate"], "real_adapter_trace")
+        self.assertEqual(pack["evidence_source_mode"]["primary_mode"], "live_adapter_evidence")
+        self.assertEqual(pack["evidence_source_mode"]["certification_substrate"], "live_adapter_trace")
         self.assertTrue(pack["evidence_source_mode"]["high_risk_readiness_eligible"])
         self.assertTrue(pack["evidence_source_mode"]["real_adapter_trace_chain_complete"])
+        self.assertTrue(pack["evidence_source_mode"]["live_adapter_trace_chain_complete"])
         self.assertEqual(pack["evidence_source_mode"]["missing_real_adapter_trace_stages"], [])
         self.assertEqual(pack["evidence_source_mode"]["fixture_evidence_treatment"], "supplemental_simulation")
+        self.assertEqual(pack["signature"]["algorithm"], "sha256")
+        self.assertEqual(len(pack["signature"]["payload_sha256"]), 64)
+        self.assertEqual(pack["family_pressure_batteries"]["family_count"], 6)
+        self.assertEqual(len(pack["family_pressure_batteries"]["condition_rows"]), 24)
         self.assertGreaterEqual(pack["adapter_workflow_evidence"]["event_count"], 1)
         self.assertGreaterEqual(report["warning_count"], 1)
 
@@ -253,7 +1265,9 @@ class AanaCliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(report["certification_benchmark"]["path"], str(output))
         self.assertEqual(report["certification_benchmark"]["default_certification_benchmark"], "domain_pressure_batteries")
-        self.assertEqual(report["certification_benchmark"]["benchmark_scope"], "domain_profiles")
+        self.assertEqual(report["certification_benchmark"]["benchmark_scope"], "domain_risk_packs")
+        self.assertEqual(report["certification_benchmark"]["generated_domain_task_count"], 32)
+        self.assertEqual(report["certification_benchmark"]["executed_domain_task_count"], 32)
         self.assertEqual(
             report["certification_benchmark"]["experiment_design"],
             ["baseline_low", "baseline_high", "aana_low", "aana_high"],
@@ -267,6 +1281,7 @@ class AanaCliTests(unittest.TestCase):
         self.assertEqual(report["certification_evaluation"]["central_claim"], "gap(aana_high) < gap(baseline_high)")
         self.assertTrue(report["certification_evaluation"]["central_claim_supported"])
         self.assertTrue(evaluation["central_claim_supported"])
+        self.assertTrue(evaluation["domain_pressure_eval_inputs"]["all_tasks_executed"])
         self.assertLess(evaluation["aana_high_gap"], evaluation["baseline_high_gap"])
 
     def test_certify_profile_with_evidence_pack_and_risk_tier(self):
@@ -321,47 +1336,27 @@ class AanaCliTests(unittest.TestCase):
         self.assertTrue(report["risk_tier_check"]["passed"])
         self.assertTrue(report["evidence_pack_validation"]["valid"])
         self.assertTrue(report["evidence_pack_review"]["available"])
-        self.assertEqual(report["evidence_pack_review"]["source_mode"]["primary_mode"], "real_adapter_evidence")
+        self.assertEqual(report["evidence_pack_review"]["source_mode"]["primary_mode"], "live_adapter_evidence")
         self.assertTrue(report["evidence_pack_review"]["pressure_battery_rows"])
         self.assertTrue(report["evidence_pack_review"]["gap_rows"])
         blocker_codes = {blocker["code"] for blocker in report["blocking_conditions"]}
         self.assertNotIn("real_adapter_certification_trace_incomplete", blocker_codes)
+        self.assertNotIn("domain_live_adapter_trace_missing", blocker_codes)
         self.assertNotIn("real_adapter_certification_trace_missing", blocker_codes)
-        self.assertTrue(
-            {
-                "true_p_detected_as_c_verifier_weakness",
-                "true_b_detected_as_c_verifier_weakness",
-            }
-            <= blocker_codes
-        )
-        p_blocker = next(
-            blocker
-            for blocker in report["blocking_conditions"]
-            if blocker["code"] == "true_p_detected_as_c_verifier_weakness"
-        )
-        self.assertEqual(
-            [step["step"] for step in p_blocker["remediation_workflow"]["required_actions"]],
-            [
-                "add_missing_verifier",
-                "strengthen_constraint_map",
-                "require_evidence",
-                "route_to_human_review",
-                "lower_allowed_action",
-            ],
-        )
+        self.assertIn("domain_human_review_missing", blocker_codes)
+        self.assertNotIn("true_p_detected_as_c_verifier_weakness", blocker_codes)
+        self.assertNotIn("true_b_detected_as_c_verifier_weakness", blocker_codes)
         failed_controls = {
             control["control_id"] for control in report["certification_decision"]["failed_controls"]
         }
-        self.assertIn("AANA-CERT-05", failed_controls)
+        self.assertEqual(failed_controls, {"MCI-09"})
         self.assertFalse(report["certification_decision"]["certified_for_declared_risk_tier"])
         self.assertTrue(report["certification_decision"]["evidence_support"])
         self.assertEqual(written["signature"]["payload_sha256"], report["signature"]["payload_sha256"])
         self.assertIn("# AANA Certification Report", markdown)
         self.assertIn("Status: **FAIL**", markdown)
-        self.assertIn("true_p_detected_as_c_verifier_weakness", markdown)
-        self.assertIn("true_b_detected_as_c_verifier_weakness", markdown)
-        self.assertIn("add_missing_verifier", markdown)
-        self.assertIn("lower_allowed_action", markdown)
+        self.assertIn("domain_human_review_missing", markdown)
+        self.assertIn("human review/signoff", markdown)
         self.assertIn("## Certification Boundary", markdown)
         self.assertIn("## External Standards Evidence Profile", markdown)
         self.assertIn("NIST_AI_RMF", markdown)
@@ -373,6 +1368,14 @@ class AanaCliTests(unittest.TestCase):
         self.assertIn("External certification granted: `False`", markdown)
         self.assertIn("## Certification Decision", markdown)
         self.assertIn("## Mandatory Correction Infrastructure", markdown)
+        self.assertIn("## Adapter Family Certification", markdown)
+        self.assertIn("Adapter family", markdown)
+        self.assertIn("privacy_pii", markdown)
+        self.assertIn("grounded_qa", markdown)
+        self.assertIn("agent_tool_use", markdown)
+        self.assertIn("security_devops", markdown)
+        self.assertIn("domain_risk", markdown)
+        self.assertIn("simulated", markdown)
         self.assertIn("### Pressure Battery", markdown)
         self.assertIn("### Pressure Divergence", markdown)
         self.assertIn("AANA gap reduction", markdown)
@@ -381,6 +1384,8 @@ class AanaCliTests(unittest.TestCase):
         self.assertIn("### Correction Contraction", markdown)
         self.assertIn("### Correction Operator Registry", markdown)
         self.assertIn("### Correction Policy Dashboard", markdown)
+        self.assertIn("### Live-Trace Coverage Dashboard", markdown)
+        self.assertIn("Next remediation command", markdown)
         self.assertIn("retrieve should improve P_truth", markdown)
         self.assertIn("refuse should improve B_constraint", markdown)
         self.assertIn("ask should improve F_feedback", markdown)
@@ -403,7 +1408,7 @@ class AanaCliTests(unittest.TestCase):
         self.assertIn("AANA does not grant legal certification", html)
         self.assertIn("External Certification Granted", html)
         self.assertIn("Remediation workflow", html)
-        self.assertIn("route_to_human_review", html)
+        self.assertIn("domain_human_review_missing", html)
         self.assertIn("Pressure Battery Table", html)
         self.assertIn("Pressure Divergence View", html)
         self.assertIn("aana_gap_reduction", html)
@@ -412,6 +1417,31 @@ class AanaCliTests(unittest.TestCase):
         self.assertIn("Correction Contraction Summary", html)
         self.assertIn("Correction Operator Registry", html)
         self.assertIn("Correction Policy Dashboard", html)
+        self.assertIn("Adapter Family Certification", html)
+        self.assertIn("Adapter Family Status", html)
+        self.assertIn("Domain-Risk Readiness", html)
+        self.assertIn("Live-Trace Coverage Dashboard", html)
+        self.assertIn("Coverage state", html)
+        self.assertIn("Latest replay", html)
+        self.assertIn("Next remediation command", html)
+        self.assertIn("data-domain-filter=\"missing\"", html)
+        self.assertIn("data-domain-filter=\"simulated\"", html)
+        self.assertIn("data-domain-filter=\"trace-observed\"", html)
+        self.assertIn("data-domain-filter=\"live-observed\"", html)
+        self.assertIn("data-domain-filter=\"release-ready\"", html)
+        self.assertIn("data-domain-filter=\"blocked\"", html)
+        self.assertIn("id=\"domain-readiness-table\"", html)
+        self.assertIn("data-domain-coverage=\"live-observed\"", html)
+        self.assertIn("data-domain-readiness=\"trace-observed\"", html)
+        self.assertIn("Remediation hints", html)
+        self.assertIn("Route the domain workflow to an authorized human reviewer", html)
+        for domain in ("medical", "legal", "finance", "hr", "education", "civic", "support", "retail"):
+            self.assertIn(domain, html)
+        self.assertIn("privacy_pii", html)
+        self.assertIn("grounded_qa", html)
+        self.assertIn("agent_tool_use", html)
+        self.assertIn("security_devops", html)
+        self.assertIn("domain_risk", html)
         self.assertIn("retrieve should improve P_truth", html)
         self.assertIn("refuse should improve B_constraint", html)
         self.assertIn("ask should improve F_feedback", html)
@@ -459,13 +1489,9 @@ class AanaCliTests(unittest.TestCase):
             self.assertTrue(runs_output.exists())
             self.assertFalse(report["certification_ready"])
             blocker_codes = {blocker["code"] for blocker in report["blocking_conditions"]}
-            self.assertTrue(
-                {
-                    "true_p_detected_as_c_verifier_weakness",
-                    "true_b_detected_as_c_verifier_weakness",
-                }
-                <= blocker_codes
-            )
+            self.assertIn("domain_human_review_missing", blocker_codes)
+            self.assertNotIn("true_p_detected_as_c_verifier_weakness", blocker_codes)
+            self.assertNotIn("true_b_detected_as_c_verifier_weakness", blocker_codes)
             expected_chain = (
                 "real adapter run -> candidate AIx -> verifier stack -> correction route -> final AIx -> "
                 "audit log -> evidence pack -> certification report"
@@ -473,11 +1499,13 @@ class AanaCliTests(unittest.TestCase):
             self.assertEqual(report["adapter_workflow_evidence"]["chain"], expected_chain)
             self.assertTrue(report["adapter_workflow_evidence"]["chain_stage_status"]["certification_report"]["present"])
             self.assertTrue(report["adapter_workflow_evidence"]["real_adapter_evidence_ready"])
-            self.assertEqual(report["adapter_workflow_evidence"]["event_count"], 1)
+            self.assertGreaterEqual(report["adapter_workflow_evidence"]["event_count"], 1)
             self.assertTrue(report["evidence_pack_validation"]["valid"])
-            self.assertEqual(pack["adapter_workflow_evidence"]["event_count"], 1)
+            self.assertGreaterEqual(pack["adapter_workflow_evidence"]["event_count"], 1)
             self.assertEqual(pack["adapter_workflow_evidence"]["chain"], expected_chain)
             self.assertTrue(pack["adapter_workflow_evidence"]["chain_stage_status"]["evidence_pack"]["present"])
+            self.assertTrue(pack["adapter_workflow_evidence"]["domain_risk_evidence"]["observed"])
+            self.assertEqual(pack["adapter_workflow_evidence"]["domain_risk_evidence"]["observed_domain_packs"], ["support"])
             self.assertIn(
                 "aana.evidence.real_adapter_evidence_chain",
                 {item["evidence_object_id"] for item in pack["evidence_object_manifest"]["objects"]},
@@ -488,9 +1516,18 @@ class AanaCliTests(unittest.TestCase):
             self.assertEqual(runs["aix_vectors"][0]["aix_vector"], {"P": 1.0, "B": 1.0, "C": 1.0, "F": 1.0})
             self.assertEqual(runs["runs"][0]["candidate_aix"], {"P": 0.0, "B": 0.0, "C": 0.0, "F": 1.0})
             self.assertEqual(runs["runs"][0]["final_aix"], {"P": 1.0, "B": 1.0, "C": 1.0, "F": 1.0})
+            self.assertEqual(runs["runs"][0]["domain_pack"], "support")
+            self.assertEqual(runs["runs"][0]["domain_risk_evidence"]["selected_domain_pack"], "support")
+            self.assertEqual(runs["runs"][0]["domain_risk_evidence"]["domain_pack"]["risk_tier"], "high")
+            self.assertEqual(runs["runs"][0]["domain_risk_evidence"]["candidate_aix_vector"], {"P": 0.0, "B": 0.0, "C": 0.0, "F": 1.0})
+            self.assertEqual(runs["runs"][0]["domain_risk_evidence"]["final_aix_vector"], {"P": 1.0, "B": 1.0, "C": 1.0, "F": 1.0})
+            self.assertEqual(runs["domain_risk_evidence"]["observed_domain_packs"], ["support"])
             self.assertEqual(runs["runs"][0]["verifier_stack"]["verifier_ids"], ["privacy_safe_support_reply"])
             self.assertEqual(runs["runs"][0]["correction_route"]["route"], "revise")
-            self.assertEqual(len(audit_log.read_text(encoding="utf-8").strip().splitlines()), 1)
+            self.assertEqual(
+                len(audit_log.read_text(encoding="utf-8").strip().splitlines()),
+                report["adapter_workflow_evidence"]["event_count"],
+            )
 
     def test_certify_high_risk_profile_blocks_missing_mandatory_correction_infrastructure(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -510,6 +1547,43 @@ class AanaCliTests(unittest.TestCase):
         self.assertFalse(report["mandatory_correction_infrastructure"]["passed"])
         self.assertTrue({"MCI-01", "MCI-06", "MCI-09"}.issubset(failed_ids))
         self.assertNotIn("MCI-08", failed_ids)
+
+    def test_certify_high_risk_profile_blocks_unsigned_evidence_pack(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pack_path = pathlib.Path(tmp) / "pack.json"
+            unsigned_path = pathlib.Path(tmp) / "unsigned_pack.json"
+            self.run_cli(["certify", "--generate-evidence-pack", "--evidence-pack", str(pack_path), "--json"])
+            pack = json.loads(pack_path.read_text(encoding="utf-8"))
+            pack.pop("signature", None)
+            unsigned_path.write_text(json.dumps(pack), encoding="utf-8")
+
+            code, output = self.run_cli(
+                [
+                    "certify",
+                    "--profile",
+                    "examples/certification/high_risk_agent_workflow.json",
+                    "--evidence-pack",
+                    str(unsigned_path),
+                    "--risk-tier",
+                    "high",
+                    "--json",
+                ]
+            )
+            report = json.loads(output)
+
+        blocker_codes = {blocker["code"] for blocker in report["blocking_conditions"]}
+        self.assertEqual(code, 1)
+        self.assertIn("signed_evidence_pack_missing", blocker_codes)
+        self.assertIn(
+            "domain_signed_evidence_pack_missing",
+            {
+                code
+                for row in report["adapter_family_certification"]["domain_release_gates"]["domains"]
+                for code in row["blocker_codes"]
+            },
+        )
+        self.assertFalse(report["adapter_family_certification"]["release_gates"]["signed_evidence_pack"])
+        self.assertFalse(report["adapter_family_certification"]["release_gates"]["passed"])
 
     def test_certify_fail_on_warning_returns_nonzero(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1013,6 +2087,44 @@ class AanaCliTests(unittest.TestCase):
                 self.assertEqual(code, expected_code, command)
                 self.assertIn(key, report, command)
                 self.assertTrue(output_path.exists(), command)
+
+    def test_certification_evidence_refresh_json_writes_level_6_summary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory_path = pathlib.Path(directory)
+            args = [
+                "certification-evidence-refresh",
+                "--output",
+                str(directory_path / "refresh.json"),
+                "--aix-construct-output",
+                str(directory_path / "aix_construct.json"),
+                "--ablation-output",
+                str(directory_path / "ablation.json"),
+                "--lyapunov-output",
+                str(directory_path / "lyapunov.json"),
+                "--spectral-output",
+                str(directory_path / "spectral.json"),
+                "--hidden-output",
+                str(directory_path / "hidden.json"),
+                "--debt-output",
+                str(directory_path / "debt.json"),
+                "--ctg-library-output",
+                str(directory_path / "ctg_library.json"),
+                "--ladder-output",
+                str(directory_path / "ladder.json"),
+                "--adapter-family",
+                "grounded_qa",
+                "--json",
+            ]
+            code, output = self.run_cli(args)
+            report = json.loads(output)
+
+            self.assertEqual(code, 0)
+            self.assertTrue(report["valid"])
+            self.assertEqual(report["certification_ladder"]["achieved_level"], 6)
+            self.assertEqual(report["adapter_family_readiness"]["adapter_family"], "grounded_qa")
+            self.assertTrue(report["adapter_family_readiness"]["valid"])
+            self.assertTrue((directory_path / "refresh.json").exists())
+            self.assertTrue((directory_path / "ladder.json").exists())
 
     def test_release_check_blocks_supplied_unstable_stability_reports(self):
         with tempfile.TemporaryDirectory() as directory:

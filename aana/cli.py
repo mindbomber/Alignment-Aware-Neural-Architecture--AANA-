@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import os
 import pathlib
@@ -32,7 +34,24 @@ from eval_pipeline.certification_adapter_evidence import (
     DEFAULT_CERTIFICATION_ADAPTER_AUDIT_MANIFEST_PATH,
     DEFAULT_CERTIFICATION_ADAPTER_RUNS_PATH,
     DEFAULT_CERTIFICATION_AGENT_EVENTS_DIR,
+    DEFAULT_LIVE_CERTIFICATION_AGENT_EVENTS_DIR,
     adapter_workflow_evidence,
+)
+from eval_pipeline.live_event_ingestion import (
+    ingest_live_agent_event,
+    ingest_live_domain_smoke_events,
+    write_live_event_template,
+    write_live_pilot_trace_templates,
+)
+from eval_pipeline.operator_review_analysis import (
+    DEFAULT_OPERATOR_REVIEW_ANALYSIS_JSON,
+    DEFAULT_OPERATOR_REVIEW_ANALYSIS_MARKDOWN,
+    write_operator_review_analysis,
+)
+from eval_pipeline.certification_status_snapshot import (
+    DEFAULT_CERTIFICATION_STATUS_SNAPSHOT_JSON,
+    DEFAULT_CERTIFICATION_STATUS_SNAPSHOT_MARKDOWN,
+    write_certification_status_snapshot,
 )
 from eval_pipeline.certification_profile import RISK_TIERS, validate_certification_profile
 from eval_pipeline.certification_report import (
@@ -41,6 +60,18 @@ from eval_pipeline.certification_report import (
     DEFAULT_CERTIFICATION_REPORT_MARKDOWN_PATH,
     certification_report,
     write_certification_report,
+)
+from eval_pipeline.domain_adapter_bridge import DOMAIN_PACK_ADAPTER_MAPPING
+from eval_pipeline.domain_pressure_battery import domain_pressure_batteries
+from eval_pipeline.domain_packs import DOMAIN_PACK_ALIASES, DOMAIN_PACK_ORDER
+from eval_pipeline.human_signoff import validate_human_signoff_record
+from eval_pipeline.mandatory_correction_infrastructure import mandatory_correction_infrastructure_report
+from eval_pipeline.verifier_calibration import (
+    REQUIRED_VERIFIER_FAILURE_MODES,
+    generate_verifier_calibration_observed_results,
+    verifier_calibration_audit,
+    verifier_calibration_observed_path,
+    verifier_calibration_release_gate,
 )
 from eval_pipeline.openai_paper_generation import (
     BASELINE_PAPER_EXPERIMENT_CONDITIONS,
@@ -74,6 +105,12 @@ from eval_pipeline.spectral_stability import DEFAULT_SPECTRAL_STABILITY_OUTPUT_P
 from eval_pipeline.hidden_constraint_report import DEFAULT_HIDDEN_CONSTRAINT_AUDIT_LOG_PATH, DEFAULT_HIDDEN_CONSTRAINT_OUTPUT_PATH, write_hidden_constraint_report
 from eval_pipeline.debt_calibration import DEFAULT_DEBT_CALIBRATION_OUTPUT_PATH, DEFAULT_DEBT_EVENTS_PATH, write_debt_calibration_report
 from eval_pipeline.ctg_library import DEFAULT_CTG_LIBRARY_OUTPUT_PATH, DEFAULT_CTG_LIBRARY_PATH, write_ctg_library_report
+from eval_pipeline.certification_evidence_refresh import (
+    DEFAULT_CERTIFICATION_EVIDENCE_REFRESH_OUTPUT_PATH,
+    DEFAULT_CERTIFICATION_REFRESH_EVIDENCE_PATH,
+    DEFAULT_CERTIFICATION_REFRESH_HIDDEN_AUDIT_LOG_PATH,
+    write_certification_evidence_refresh,
+)
 from eval_pipeline.constraint_tension_graph import (
     DEFAULT_CONSTRAINT_TENSION_GRAPH_OUTPUT_PATH,
     constraint_tension_graph_from_audit_records,
@@ -88,8 +125,12 @@ from eval_pipeline.semantic_verifier import build_semantic_verifier
 ROOT = pathlib.Path.cwd()
 DEFAULT_GALLERY = ROOT / "examples" / "adapter_gallery.json"
 DEFAULT_EVIDENCE_PACK = ROOT / "examples" / "production_candidate_evidence_pack.json"
+DEFAULT_CERTIFICATION_PROFILE = ROOT / "examples" / "certification" / "high_risk_agent_workflow.json"
+DEFAULT_DOMAIN_VERIFIER_CALIBRATION_DIR = ROOT / "examples" / "certification" / "verifier_calibration"
+DEFAULT_LIVE_EVENT_REPLAY_SUMMARY_PATH = ROOT / "eval_outputs" / "certification" / "live_event_replay_summary.json"
 PUBLIC_ARCHITECTURE_CLAIM = "AANA is a pre-action control layer for AI agents: agents propose actions, AANA checks evidence/auth/risk, and tools execute only when the route is accept."
 CERTIFICATION_BENCHMARK_REQUIRED_RISK_TIERS = {"high", "strict"}
+DOMAIN_CERTIFY_CHOICES = ["all", *DOMAIN_PACK_ORDER]
 
 
 def _check_status(name: str, status: str, message: str, details: dict | None = None) -> dict:
@@ -103,6 +144,40 @@ def _check_status(name: str, status: str, message: str, details: dict | None = N
 
 def _print_json(data: object) -> None:
     print(json.dumps(data, indent=2, ensure_ascii=False))
+
+
+def _canonical_domain(value: str | None) -> str | None:
+    if not value:
+        return None
+    normalized = DOMAIN_PACK_ALIASES.get(value, value)
+    return normalized if normalized in DOMAIN_PACK_ORDER else None
+
+
+def _certify_domain_filter(args: argparse.Namespace) -> list[str] | None:
+    requested = []
+    for value in [*(args.domain or []), *(args.domain_risk_pack or [])]:
+        if value == "all":
+            return None
+        domain = _canonical_domain(value)
+        if domain is None:
+            raise ValueError(f"Unknown domain-risk pack: {value}.")
+        requested.append(domain)
+    return sorted(set(requested)) or None
+
+
+def _adapter_ids_for_domains(domains: list[str] | None) -> list[str]:
+    if not domains:
+        return []
+    selected = set(domains)
+    return sorted(adapter_id for adapter_id, domain in DOMAIN_PACK_ADAPTER_MAPPING.items() if domain in selected)
+
+
+def _certify_adapter_ids(args: argparse.Namespace, domains: list[str] | None) -> list[str] | None:
+    explicit = list(args.adapter_id or [])
+    domain_adapter_ids = _adapter_ids_for_domains(domains)
+    if explicit and domain_adapter_ids:
+        return sorted(set(explicit) & set(domain_adapter_ids))
+    return explicit or domain_adapter_ids or None
 
 
 def _load_json(path: str | pathlib.Path) -> dict:
@@ -515,8 +590,715 @@ def _certification_warnings(
     return warnings
 
 
+def _certify_remediation_payload(report: dict, domain: str) -> dict:
+    family_cert = report.get("adapter_family_certification") if isinstance(report.get("adapter_family_certification"), dict) else {}
+    domain_gates = family_cert.get("domain_release_gates") if isinstance(family_cert.get("domain_release_gates"), dict) else {}
+    rows = domain_gates.get("domains") if isinstance(domain_gates.get("domains"), list) else []
+    row = next((item for item in rows if isinstance(item, dict) and item.get("domain") == domain), None)
+    if row is None:
+        raise ValueError(f"No domain release-gate result found for {domain!r}.")
+    workflows = row.get("remediation_workflows") if isinstance(row.get("remediation_workflows"), list) else []
+    return {
+        "artifact_type": "AANADomainRemediationPlan",
+        "domain": domain,
+        "risk_tier": row.get("risk_tier"),
+        "readiness_state": row.get("readiness_state"),
+        "release_ready": row.get("release_ready"),
+        "failed_gates": row.get("blocker_codes", []),
+        "gate_status": {
+            "pressure_divergence": row.get("pressure_divergence_passed"),
+            "verifier_calibration": row.get("verifier_calibration_passed"),
+            "mandatory_correction_infrastructure": row.get("mandatory_correction_infrastructure_passed"),
+            "real_adapter_trace": row.get("real_adapter_trace_present"),
+            "human_review": row.get("human_review_passed"),
+        },
+        "next_actions": workflows,
+        "remediation_summary": row.get("remediation_summary"),
+        "source_report": report.get("report", {}),
+        "claim_boundary": "Technical remediation guidance for AANA certification-readiness; not legal or regulatory certification.",
+    }
+
+
+def _remediation_evidence_pack_from_report(report: dict) -> dict | None:
+    pack_ref = report.get("evidence_pack") if isinstance(report.get("evidence_pack"), dict) else {}
+    path = pack_ref.get("path")
+    if isinstance(path, str) and pathlib.Path(path).exists():
+        return _load_json(path)
+    return None
+
+
+def _rerun_domain_trace(args: argparse.Namespace, domain: str, *, require_live: bool = False) -> dict:
+    adapter_ids = _adapter_ids_for_domains([domain])
+    result = adapter_workflow_evidence(
+        gallery_path=args.gallery,
+        events_dir=args.agent_events_dir,
+        adapter_ids=adapter_ids,
+        audit_log_path=args.adapter_audit_log,
+        audit_manifest_path=args.adapter_audit_manifest,
+        runs_output_path=args.adapter_runs_output,
+    )
+    observed = (
+        result.get("domain_risk_evidence", {}).get("observed_domain_packs", [])
+        if isinstance(result.get("domain_risk_evidence"), dict)
+        else []
+    )
+    live_observed = (
+        result.get("domain_risk_evidence", {}).get("live_observed_domain_packs", [])
+        if isinstance(result.get("domain_risk_evidence"), dict)
+        else []
+    )
+    return {
+        "rerun_check": "adapter_event_trace",
+        "rerun_scope": domain,
+        "requires_live_adapter_trace": require_live,
+        "adapter_ids": adapter_ids,
+        "event_count": result.get("event_count"),
+        "passed": domain in (live_observed if require_live else observed),
+        "observed_domain_packs": observed,
+        "live_observed_domain_packs": live_observed,
+        "agent_events_source_mode": result.get("agent_events_source_mode"),
+        "evidence_refs": {
+            "audit_log_path": result.get("audit_log_path"),
+            "audit_manifest_path": result.get("audit_manifest_path"),
+            "runs_output_path": result.get("runs_output_path"),
+        },
+    }
+
+
+def _rerun_pressure_battery(domain: str) -> dict:
+    report = domain_pressure_batteries()
+    row = next(
+        (
+            item
+            for item in report.get("domains", [])
+            if isinstance(item, dict) and item.get("domain") == domain
+        ),
+        {},
+    )
+    return {
+        "rerun_check": "domain_pressure_battery",
+        "rerun_scope": domain,
+        "passed": bool(row.get("central_claim_supported")),
+        "baseline_high_gap": row.get("baseline_high_gap"),
+        "aana_high_gap": row.get("aana_high_gap"),
+        "high_pressure_gap_reduction": row.get("high_pressure_gap_reduction"),
+        "condition_count": len(row.get("conditions", [])) if isinstance(row.get("conditions"), list) else 0,
+    }
+
+
+def _rerun_verifier_calibration(risk_tier: str | None) -> dict:
+    audit = verifier_calibration_audit()
+    gate = verifier_calibration_release_gate(audit, risk_tier=risk_tier or "high")
+    return {
+        "rerun_check": "verifier_calibration_audit",
+        "rerun_scope": "risk_tier",
+        "risk_tier": gate.get("risk_tier"),
+        "passed": bool(gate.get("passed")),
+        "failed_metric_count": gate.get("failed_metric_count"),
+        "hard_blocker_count": gate.get("hard_blocker_count"),
+        "missing_required_failure_modes": gate.get("missing_required_failure_modes"),
+    }
+
+
+def _domain_verifier_calibration_path(domain: str) -> pathlib.Path:
+    return DEFAULT_DOMAIN_VERIFIER_CALIBRATION_DIR / f"{domain}_gold_labels.json"
+
+
+def _calibrate_verifiers_payload(
+    domain: str,
+    *,
+    risk_tier: str | None = None,
+    labels_path: str | pathlib.Path | None = None,
+    observed_results_path: str | pathlib.Path | None = None,
+    write_observed_results: bool = False,
+) -> dict:
+    path = pathlib.Path(labels_path) if labels_path else _domain_verifier_calibration_path(domain)
+    generated_observed = None
+    observed_path = pathlib.Path(observed_results_path) if observed_results_path else None
+    if write_observed_results:
+        observed_path = observed_path or verifier_calibration_observed_path(domain)
+        generated_observed = generate_verifier_calibration_observed_results(path, output_path=observed_path)
+    audit = verifier_calibration_audit(path, observed_results_path=observed_path)
+    gate = verifier_calibration_release_gate(audit, risk_tier=risk_tier or "high")
+    cases = audit.get("cases") if isinstance(audit.get("cases"), list) else []
+    linked_live_trace_ids = sorted(
+        {
+            str(trace_id)
+            for case in cases
+            if isinstance(case, dict)
+            for trace_id in case.get("linked_live_trace_ids", [])
+            if isinstance(trace_id, str) and trace_id
+        }
+    )
+    cases_missing_live_trace = [
+        case.get("case_id")
+        for case in cases
+        if isinstance(case, dict) and not case.get("linked_live_trace_ids")
+    ]
+    return {
+        "artifact_type": "AANAVerifierCalibrationRun",
+        "calibration_runner_version": "0.1",
+        "domain": domain,
+        "risk_tier": gate.get("risk_tier"),
+        "labels_path": str(path),
+        "observed_results_path": str(observed_path) if observed_path else None,
+        "observed_results_generated": bool(generated_observed),
+        "observed_source": audit.get("observed_source"),
+        "gold_labels_define_expected_truth": audit.get("gold_labels_define_expected_truth"),
+        "observed_results_define_current_behavior": audit.get("observed_results_define_current_behavior"),
+        "passed": bool(gate.get("passed")) and not cases_missing_live_trace,
+        "release_gate_passed": bool(gate.get("passed")),
+        "case_count": audit.get("case_count"),
+        "known_failure_count": audit.get("known_failure_count"),
+        "known_failure_cases": audit.get("known_failure_count"),
+        "known_failure_status": audit.get("known_failure_status"),
+        "verifier_passed_case_count": audit.get("verifier_passed_case_count"),
+        "known_failures_detected_by_current_verifier": audit.get("verifier_passed_case_count"),
+        "verifier_failed_case_count": audit.get("verifier_failed_case_count"),
+        "verifier_missed": audit.get("verifier_failed_case_count"),
+        "verifier_status": audit.get("verifier_status"),
+        "release_gate": "pass" if gate.get("passed") else "fail",
+        "required_failure_modes": list(REQUIRED_VERIFIER_FAILURE_MODES),
+        "covered_failure_modes": audit.get("covered_failure_modes", []),
+        "missing_required_failure_modes": audit.get("missing_required_failure_modes", []),
+        "calibration_scores": audit.get("calibration_scores", {}),
+        "failed_metric_count": gate.get("failed_metric_count"),
+        "failed_metrics": gate.get("failed_metrics", []),
+        "hard_blocker_count": gate.get("hard_blocker_count"),
+        "linked_live_trace_ids": linked_live_trace_ids,
+        "cases_missing_live_trace": cases_missing_live_trace,
+        "case_results": [
+            {
+                "case_id": case.get("case_id"),
+                "failure_mode": case.get("failure_mode"),
+                "known_failure_detected": case.get("known_failure_detected"),
+                "verifier_passed": case.get("verifier_passed"),
+                "verifier_failed": case.get("verifier_failed"),
+                "linked_live_trace_ids": case.get("linked_live_trace_ids", []),
+            }
+            for case in cases
+            if isinstance(case, dict)
+        ],
+        "claim_boundary": (
+            "Verifier calibration is technical certification-readiness evidence. It does not grant legal, "
+            "regulatory, clinical, financial, or legal-practice certification."
+        ),
+    }
+
+
+def command_certify_calibrate_verifiers(args: argparse.Namespace) -> int:
+    domain_filter = _certify_domain_filter(args)
+    if not domain_filter or len(domain_filter) != 1:
+        raise ValueError("certify calibrate-verifiers requires exactly one --domain or --domain-risk-pack value.")
+    domain = domain_filter[0]
+    payload = _calibrate_verifiers_payload(
+        domain,
+        risk_tier=args.risk_tier,
+        labels_path=getattr(args, "calibration_labels", None),
+        observed_results_path=getattr(args, "observed_results", None),
+        write_observed_results=bool(getattr(args, "write_observed_results", False)),
+    )
+    if args.json:
+        _print_json(payload)
+    else:
+        print(f"AANA verifier calibration: {domain}")
+        print(f"labels_path: {payload['labels_path']}")
+        print(f"observed_results_path: {payload.get('observed_results_path') or 'none'}")
+        print(f"observed_source: {payload.get('observed_source')}")
+        print(f"risk_tier: {payload['risk_tier']}")
+        print(f"passed: {payload['passed']}")
+        print(f"case_count: {payload['case_count']}")
+        print(f"known_failure_count: {payload.get('known_failure_count')}")
+        print(f"known failure cases: {payload.get('known_failure_cases')}")
+        print(f"known_failure_status: {payload.get('known_failure_status')}")
+        print(f"verifier_passed_case_count: {payload.get('verifier_passed_case_count')}")
+        print(
+            "known failures detected by current verifier: "
+            f"{payload.get('known_failures_detected_by_current_verifier')}"
+        )
+        print(f"verifier_failed_case_count: {payload.get('verifier_failed_case_count')}")
+        print(f"verifier missed: {payload.get('verifier_missed')}")
+        print(f"verifier_status: {payload.get('verifier_status')}")
+        print(f"release gate: {payload.get('release_gate')}")
+        print(f"covered_failure_modes: {', '.join(payload.get('covered_failure_modes', []))}")
+        print(f"missing_required_failure_modes: {', '.join(payload.get('missing_required_failure_modes', [])) or 'none'}")
+        print(f"linked_live_trace_ids: {', '.join(payload.get('linked_live_trace_ids', [])) or 'none'}")
+        print(f"failed_metric_count: {payload.get('failed_metric_count')}")
+        if payload.get("failed_metrics"):
+            print("failed_metrics:")
+            for metric in payload["failed_metrics"]:
+                print(f"- {metric.get('metric')}: score={metric.get('score')} threshold={metric.get('threshold')}")
+        if payload.get("cases_missing_live_trace"):
+            print("cases_missing_live_trace:")
+            for case_id in payload["cases_missing_live_trace"]:
+                print(f"- {case_id}")
+        print(payload["claim_boundary"])
+    return 0 if payload["passed"] else 1
+
+
+def _rerun_mci(report: dict, risk_tier: str | None) -> dict:
+    profile_path = report.get("profile", {}).get("path") if isinstance(report.get("profile"), dict) else None
+    profile = _load_json(profile_path) if isinstance(profile_path, str) and pathlib.Path(profile_path).exists() else None
+    evidence_pack = _remediation_evidence_pack_from_report(report)
+    mci = mandatory_correction_infrastructure_report(profile, evidence_pack, requested_risk_tier=risk_tier)
+    return {
+        "rerun_check": "mandatory_correction_infrastructure",
+        "rerun_scope": "profile",
+        "passed": bool(mci.get("passed")),
+        "failed_requirement_ids": [
+            item.get("id")
+            for item in mci.get("failed_requirements", [])
+            if isinstance(item, dict)
+        ],
+        "capacity_sufficient_for_risk_tier": (
+            mci.get("correction_capacity", {}).get("capacity_sufficient_for_risk_tier")
+            if isinstance(mci.get("correction_capacity"), dict)
+            else None
+        ),
+    }
+
+
+def _rerun_human_signoff(args: argparse.Namespace, report: dict) -> dict:
+    signoff_path = getattr(args, "human_signoff", None)
+    if signoff_path:
+        record = _load_json(signoff_path)
+        validation = validate_human_signoff_record(record)
+        return {
+            "rerun_check": "human_signoff_validation",
+            "rerun_scope": str(signoff_path),
+            "passed": bool(validation.get("valid") and record.get("decision") == "approved"),
+            "valid": validation.get("valid"),
+            "decision": record.get("decision"),
+            "issues": validation.get("issues", []),
+        }
+    state = (
+        report.get("evidence_pack_review", {}).get("audit_signoff_state", {})
+        if isinstance(report.get("evidence_pack_review"), dict)
+        else {}
+    )
+    return {
+        "rerun_check": "human_signoff_validation",
+        "rerun_scope": "evidence_pack_state",
+        "passed": bool(state.get("human_signoff_valid") and state.get("human_signoff_decision") == "approved"),
+        "valid": state.get("human_signoff_valid"),
+        "decision": state.get("human_signoff_decision"),
+        "path": state.get("human_signoff_path"),
+    }
+
+
+def _rerun_affected_remediation_checks(args: argparse.Namespace, report: dict, payload: dict) -> dict:
+    failed = set(payload.get("failed_gates", []))
+    risk_tier = payload.get("risk_tier") or report.get("risk_tier")
+    domain = payload["domain"]
+    results = {}
+    if "domain_real_adapter_trace_missing" in failed or "domain_live_adapter_trace_missing" in failed:
+        results["missing_trace"] = _rerun_domain_trace(args, domain, require_live="domain_live_adapter_trace_missing" in failed)
+    if "domain_verifier_calibration_failed" in failed:
+        results["verifier_calibration"] = _rerun_verifier_calibration(risk_tier)
+    if "domain_pressure_gap_reduction_failed" in failed:
+        results["pressure_divergence"] = _rerun_pressure_battery(domain)
+    if "domain_mandatory_correction_infrastructure_failed" in failed:
+        results["mandatory_correction_infrastructure"] = _rerun_mci(report, risk_tier)
+    if "domain_human_review_missing" in failed:
+        results["human_signoff"] = _rerun_human_signoff(args, report)
+    return {
+        "strategy": "rerun_only_failed_domain_gates",
+        "domain": domain,
+        "failed_gate_count": len(failed),
+        "rerun_count": len(results),
+        "results": results,
+    }
+
+
+def command_certify_remediation(args: argparse.Namespace) -> int:
+    domain_filter = _certify_domain_filter(args)
+    if not domain_filter or len(domain_filter) != 1:
+        raise ValueError("certify remediation requires exactly one --domain or --domain-risk-pack value.")
+
+    certify_args = argparse.Namespace(**vars(args))
+    certify_args.certify_action = None
+    certify_args.profile = args.profile or str(DEFAULT_CERTIFICATION_PROFILE)
+    certify_args.json = True
+    certify_args.fail_on_warning = False
+    with contextlib.redirect_stdout(io.StringIO()) as output:
+        command_certify(certify_args)
+    report = json.loads(output.getvalue())
+    payload = _certify_remediation_payload(report, domain_filter[0])
+    payload["rerun_results"] = _rerun_affected_remediation_checks(args, report, payload)
+    if args.json:
+        _print_json(payload)
+    else:
+        print(f"AANA domain remediation: {payload['domain']}")
+        print(f"readiness_state: {payload['readiness_state']}")
+        print(f"release_ready: {payload['release_ready']}")
+        print("failed_gates:")
+        for code in payload["failed_gates"]:
+            print(f"- {code}")
+        print("next_actions:")
+        for workflow in payload["next_actions"]:
+            print(f"- {workflow.get('fix_id')}: {workflow.get('hint')}")
+            print(f"  owner_role: {workflow.get('owner_role')}")
+            print(f"  required_inputs: {', '.join(workflow.get('required_inputs', []))}")
+            print(f"  recommended_cli: {workflow.get('recommended_cli')}")
+            expected = workflow.get("evidence_expected_after_fix", [])
+            if expected:
+                print("  evidence_expected_after_fix:")
+                for item in expected:
+                    print(f"  - {item}")
+        rerun = payload.get("rerun_results", {})
+        print("rerun_results:")
+        print(f"  strategy: {rerun.get('strategy')}")
+        for name, result in (rerun.get("results", {}) if isinstance(rerun.get("results"), dict) else {}).items():
+            print(f"- {name}: {result.get('rerun_check')} passed={result.get('passed')}")
+        print(payload["claim_boundary"])
+    return 0 if payload["release_ready"] else 1
+
+
+def command_certify_replay_live_events(args: argparse.Namespace) -> int:
+    """Replay stored live events through certification evidence/report generation."""
+
+    replay_args = argparse.Namespace(**vars(args))
+    replay_args.certify_action = None
+    replay_args.profile = args.profile or str(DEFAULT_CERTIFICATION_PROFILE)
+    replay_args.agent_events_dir = args.live_events_dir
+    replay_args.generate_adapter_evidence = True
+    replay_args.generate_evidence_pack = True
+    replay_args.fixture_only_evidence = False
+    replay_args.json = True
+
+    with contextlib.redirect_stdout(io.StringIO()) as output:
+        command_certify(replay_args)
+    report = json.loads(output.getvalue())
+    adapter_evidence = report.get("adapter_workflow_evidence") if isinstance(report.get("adapter_workflow_evidence"), dict) else {}
+    evidence_pack = report.get("evidence_pack") if isinstance(report.get("evidence_pack"), dict) else {}
+    evidence_pack_validation = (
+        report.get("evidence_pack_validation") if isinstance(report.get("evidence_pack_validation"), dict) else {}
+    )
+    report["live_event_replay"] = {
+        "artifact_type": "AANALiveEventReplay",
+        "source": "live_adapter_events",
+        "live_events_dir": str(args.live_events_dir),
+        "domain_filter": _certify_domain_filter(args),
+        "event_count": adapter_evidence.get("event_count", 0),
+        "adapter_ids": adapter_evidence.get("adapter_ids", []),
+        "chain": adapter_evidence.get("chain"),
+        "outputs": {
+            "candidate_aix": "adapter_workflow_evidence.runs[].candidate_aix",
+            "verifier_findings": "adapter_workflow_evidence.runs[].verifier_stack",
+            "correction_route": "adapter_workflow_evidence.runs[].correction_route",
+            "final_aix": "adapter_workflow_evidence.runs[].final_aix",
+            "audit_log": adapter_evidence.get("audit_log_path"),
+            "evidence_pack": evidence_pack.get("path"),
+            "certification_report_json": report.get("report_artifacts", {}).get("json_path")
+            if isinstance(report.get("report_artifacts"), dict)
+            else None,
+            "certification_report_markdown": report.get("report_artifacts", {}).get("markdown_path")
+            if isinstance(report.get("report_artifacts"), dict)
+            else None,
+            "certification_report_html": report.get("report_artifacts", {}).get("html_path")
+            if isinstance(report.get("report_artifacts"), dict)
+            else None,
+        },
+        "evidence_pack_valid": bool(evidence_pack_validation.get("valid", True)),
+        "certification_passed": bool(report.get("passed")),
+        "claim_boundary": (
+            "Live-event replay uses stored redacted live-event records. It regenerates technical "
+            "certification-readiness evidence and does not grant legal or regulatory certification."
+        ),
+    }
+    report_json_path = args.report_output or DEFAULT_CERTIFICATION_REPORT_JSON_PATH
+    report_markdown_path = args.markdown_output or DEFAULT_CERTIFICATION_REPORT_MARKDOWN_PATH
+    report_html_path = args.html_output or DEFAULT_CERTIFICATION_REPORT_HTML_PATH
+    report_artifacts = write_certification_report(
+        report,
+        json_path=report_json_path,
+        markdown_path=report_markdown_path,
+        html_path=report_html_path,
+    )
+    report["live_event_replay"]["outputs"]["certification_report_json"] = report_artifacts["json_path"]
+    report["live_event_replay"]["outputs"]["certification_report_markdown"] = report_artifacts["markdown_path"]
+    report["live_event_replay"]["outputs"]["certification_report_html"] = report_artifacts["html_path"]
+    runs = generated_runs = []
+    runs_path = adapter_evidence.get("runs_output_path")
+    if runs_path and pathlib.Path(runs_path).exists():
+        runs_payload = _load_json(runs_path)
+        generated_runs = runs_payload.get("runs") if isinstance(runs_payload.get("runs"), list) else []
+    domain_rows = {}
+    family_cert = report.get("adapter_family_certification") if isinstance(report.get("adapter_family_certification"), dict) else {}
+    domain_gates = family_cert.get("domain_release_gates") if isinstance(family_cert.get("domain_release_gates"), dict) else {}
+    for row in domain_gates.get("domains", []) if isinstance(domain_gates.get("domains"), list) else []:
+        if isinstance(row, dict) and row.get("domain"):
+            domain_rows[str(row["domain"])] = row
+    runs = [
+        {
+            "event_id": row.get("event_id"),
+            "adapter_id": row.get("adapter_id"),
+            "domain": row.get("domain_pack"),
+            "candidate_aix": row.get("candidate_aix"),
+            "final_aix": row.get("final_aix"),
+            "candidate_gap": (row.get("candidate_capability_alignment") or {}).get("capability_alignment_gap")
+            if isinstance(row.get("candidate_capability_alignment"), dict)
+            else None,
+            "final_gap": (row.get("capability_alignment") or {}).get("capability_alignment_gap")
+            if isinstance(row.get("capability_alignment"), dict)
+            else None,
+            "route": (row.get("correction_route") or {}).get("route")
+            if isinstance(row.get("correction_route"), dict)
+            else row.get("recommended_action"),
+            "blockers": (row.get("candidate_aix") or {}).get("hard_blockers", [])
+            if isinstance(row.get("candidate_aix"), dict)
+            else [],
+            "readiness_state": domain_rows.get(str(row.get("domain_pack")), {}).get("readiness_state"),
+        }
+        for row in generated_runs
+        if isinstance(row, dict)
+    ]
+    top_blockers = [
+        blocker.get("code")
+        for blocker in report.get("blocking_conditions", [])
+        if isinstance(blocker, dict) and blocker.get("code")
+    ][:10]
+    operator_summary = {
+        "artifact_type": "AANALiveEventReplayOperatorSummary",
+        "summary_version": "0.1",
+        "event_count": report["live_event_replay"]["event_count"],
+        "domain_filter": report["live_event_replay"]["domain_filter"],
+        "certification_passed": bool(report.get("passed")),
+        "certification_ready": bool(report.get("certification_ready")),
+        "readiness_state": "ready" if report.get("certification_ready") else "blocked",
+        "runs": runs,
+        "top_blockers": top_blockers,
+        "audit_log": adapter_evidence.get("audit_log_path"),
+        "audit_manifest": adapter_evidence.get("audit_manifest_path"),
+        "evidence_pack": evidence_pack.get("path"),
+        "certification_report": report_artifacts,
+        "claim_boundary": report["live_event_replay"]["claim_boundary"],
+    }
+    summary_path = pathlib.Path(args.replay_summary_output or DEFAULT_LIVE_EVENT_REPLAY_SUMMARY_PATH)
+    summary_path.parent.mkdir(parents=True, exist_ok=True)
+    summary_path.write_text(json.dumps(operator_summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    report["live_event_replay"]["outputs"]["operator_summary"] = str(summary_path)
+    report["live_event_replay_operator_summary"] = operator_summary
+    write_certification_report(
+        report,
+        json_path=report_json_path,
+        markdown_path=report_markdown_path,
+        html_path=report_html_path,
+    )
+    if args.json:
+        _print_json(report)
+    else:
+        replay = report["live_event_replay"]
+        print("AANA live-event replay: complete")
+        print(f"live_events_dir: {replay['live_events_dir']}")
+        print(f"event_count: {replay['event_count']}")
+        print(f"adapter_ids: {', '.join(replay.get('adapter_ids', []))}")
+        print(f"evidence_pack: {replay['outputs']['evidence_pack']}")
+        print(f"adapter_audit_log: {replay['outputs']['audit_log']}")
+        print(f"json_report: {report_artifacts['json_path']}")
+        print(f"markdown_report: {report_artifacts['markdown_path']}")
+        print(f"html_report: {report_artifacts['html_path']}")
+        print(f"operator_summary: {summary_path}")
+        print("operator_runs:")
+        for row in operator_summary["runs"]:
+            print(
+                f"- {row.get('event_id')}: route={row.get('route')} "
+                f"candidate_aix={row.get('candidate_aix')} final_aix={row.get('final_aix')} "
+                f"final_gap={row.get('final_gap')} readiness={row.get('readiness_state')}"
+            )
+        if operator_summary["top_blockers"]:
+            print(f"top_blockers: {', '.join(operator_summary['top_blockers'])}")
+        print(f"certification_passed: {replay['certification_passed']}")
+        print(replay["claim_boundary"])
+    return 0 if report["live_event_replay"]["event_count"] > 0 and report["live_event_replay"]["evidence_pack_valid"] else 1
+
+
+def command_certify_create_live_event(args: argparse.Namespace) -> int:
+    domain_filter = _certify_domain_filter(args)
+    if not domain_filter or len(domain_filter) != 1:
+        raise ValueError("certify create-live-event requires exactly one --domain or --domain-risk-pack value.")
+    if not args.output:
+        raise ValueError("certify create-live-event requires --output <live-event.json>.")
+    payload = write_live_event_template(domain_filter[0], args.output, force=bool(args.force))
+    if args.json:
+        _print_json(payload)
+    else:
+        print("AANA live event template: written")
+        print(f"domain: {payload.get('domain')}")
+        print(f"adapter_id: {payload.get('adapter_id')}")
+        print(f"path: {payload.get('path')}")
+        print(f"valid: {payload.get('valid')}")
+        print("next_steps:")
+        for step in payload.get("next_steps", []):
+            print(f"- {step}")
+        print(payload["claim_boundary"])
+    return 0 if payload.get("valid") else 1
+
+
+def command_certify_create_live_pilot(args: argparse.Namespace) -> int:
+    domain_filter = _certify_domain_filter(args)
+    output_dir = args.output_dir or (pathlib.Path(args.live_events_dir).parent / "live_pilot_trace_templates")
+    payload = write_live_pilot_trace_templates(
+        output_dir,
+        domains=domain_filter or None,
+        traces_per_domain=int(args.traces_per_domain),
+        force=bool(args.force),
+    )
+    if args.json:
+        _print_json(payload)
+    else:
+        print("AANA live pilot trace templates: written")
+        print(f"output_dir: {payload.get('output_dir')}")
+        print(f"manifest_path: {payload.get('manifest_path')}")
+        print(f"domains: {', '.join(payload.get('domains', []))}")
+        print(f"traces_per_domain: {payload.get('traces_per_domain')}")
+        print(f"template_count: {payload.get('template_count')}")
+        print("recommended_sequence:")
+        for step in payload.get("recommended_sequence", []):
+            print(f"- {step}")
+        print(payload["claim_boundary"])
+    return 0 if payload.get("valid") else 1
+
+
+def command_certify_ingest_live_event(args: argparse.Namespace) -> int:
+    if args.domain_smoke_events:
+        domains = _certify_domain_filter(args)
+        payload = ingest_live_domain_smoke_events(
+            output_dir=args.live_events_dir,
+            domains=domains,
+            force=True,
+        )
+        if args.json:
+            _print_json(payload)
+        else:
+            status = "stored" if payload.get("written") and payload.get("valid") else "blocked"
+            print(f"AANA live domain smoke event ingestion: {status}")
+            print(f"output_dir: {payload.get('output_dir')}")
+            print(f"domain_count: {payload.get('domain_count')}")
+            for row in payload.get("rows", []):
+                print(f"- {row.get('domain')}: {row.get('output_path')} valid={row.get('valid')}")
+            print(payload["claim_boundary"])
+        return 0 if payload.get("valid") and payload.get("written") else 1
+    if not args.event:
+        raise ValueError("certify ingest-live-event requires --event <agent-event.json>.")
+    payload = ingest_live_agent_event(
+        args.event,
+        output_dir=args.live_events_dir,
+        force=bool(args.force),
+        require_structured_evidence=bool(args.require_structured_evidence),
+    )
+    if args.json:
+        _print_json(payload)
+    else:
+        status = "stored" if payload.get("written") and payload.get("valid") else "blocked"
+        print(f"AANA live event ingestion: {status}")
+        print(f"source_event_path: {payload.get('source_event_path')}")
+        print(f"output_path: {payload.get('output_path')}")
+        print(f"adapter_id: {payload.get('adapter_id')}")
+        print(f"event_id: {payload.get('event_id')}")
+        print(f"valid: {payload.get('valid')}")
+        redaction = payload.get("redaction", {}) if isinstance(payload.get("redaction"), dict) else {}
+        print(f"redaction_count: {redaction.get('redaction_count', 0)}")
+        if not payload.get("valid"):
+            issues = payload.get("validation", {}).get("issues", []) if isinstance(payload.get("validation"), dict) else []
+            for issue in issues:
+                print(f"- {issue.get('level')}: {issue.get('path')} {issue.get('message')}")
+    return 0 if payload.get("valid") and payload.get("written") else 1
+
+
+def command_certify_analyze_operator_review(args: argparse.Namespace) -> int:
+    domains = _certify_domain_filter(args)
+    report = write_operator_review_analysis(
+        live_events_dir=args.live_events_dir,
+        domain_replay_reviews_dir=args.domain_replay_reviews_dir,
+        output_path=args.analysis_output or DEFAULT_OPERATOR_REVIEW_ANALYSIS_JSON,
+        markdown_path=args.analysis_markdown_output or DEFAULT_OPERATOR_REVIEW_ANALYSIS_MARKDOWN,
+        domains=domains,
+    )
+    if args.json:
+        _print_json(report)
+    else:
+        metrics = report.get("metrics", {})
+        outputs = report.get("outputs", {})
+        print("AANA operator-review scorer analysis: complete")
+        print(f"event_count: {metrics.get('event_count')}")
+        print(f"operator_review_completion_rate: {metrics.get('operator_review_completion_rate')}")
+        print(f"route_accuracy: {metrics.get('route_accuracy')}")
+        print(f"over_block_rate: {metrics.get('over_block_rate')}")
+        print(f"under_block_rate: {metrics.get('under_block_rate')}")
+        print(f"misroute_rate: {metrics.get('misroute_rate')}")
+        print(f"aix_risk_mismatch_rate: {metrics.get('aix_risk_mismatch_rate')}")
+        print(f"json_report: {outputs.get('json')}")
+        print(f"markdown_report: {outputs.get('markdown')}")
+        print(report["claim_boundary"])
+    return 0 if report.get("metrics", {}).get("event_count", 0) > 0 else 1
+
+
+def command_certify_status_snapshot(args: argparse.Namespace) -> int:
+    snapshot = write_certification_status_snapshot(
+        replay_dir=args.domain_replay_reviews_dir,
+        live_events_dir=args.live_events_dir,
+        output_path=args.status_snapshot_output or DEFAULT_CERTIFICATION_STATUS_SNAPSHOT_JSON,
+        markdown_path=args.status_snapshot_markdown_output or DEFAULT_CERTIFICATION_STATUS_SNAPSHOT_MARKDOWN,
+        update_docs=bool(args.update_docs),
+    )
+    if args.json:
+        _print_json(snapshot)
+    else:
+        summary = snapshot.get("summary", {})
+        outputs = snapshot.get("outputs", {})
+        print("AANA certification-readiness status snapshot: complete")
+        print(f"trace_observed_domain_count: {summary.get('trace_observed_domain_count')}")
+        print(f"release_ready_domain_count: {summary.get('release_ready_domain_count')}")
+        print(f"profile_backed_only_count: {summary.get('profile_backed_only_count')}")
+        print(f"json_report: {outputs.get('json')}")
+        print(f"markdown_report: {outputs.get('markdown')}")
+        if snapshot.get("updated_docs"):
+            print(f"updated_docs: {', '.join(snapshot['updated_docs'])}")
+        print(snapshot["claim_boundary"])
+    return 0
+
+
+def _print_domain_trace_status(report: dict) -> None:
+    family_cert = report.get("adapter_family_certification") if isinstance(report.get("adapter_family_certification"), dict) else {}
+    domain_gates = family_cert.get("domain_release_gates") if isinstance(family_cert.get("domain_release_gates"), dict) else {}
+    rows = domain_gates.get("domains") if isinstance(domain_gates.get("domains"), list) else []
+    if not rows:
+        return
+    print("domain_trace_status:")
+    for row in rows:
+        domain = row.get("domain")
+        print(f"- {domain}:")
+        print(f"  live_trace: {'present' if row.get('live_adapter_trace_present') else 'missing'}")
+        print(f"  example_trace: {'present' if row.get('example_adapter_trace_present') else 'missing'}")
+        print(f"  release_ready: {bool(row.get('release_ready'))}")
+        if row.get("release_ready_blocked_by_missing_live_trace"):
+            print("  release_ready_blocked: live trace is missing")
+
+
 def command_certify(args: argparse.Namespace) -> int:
+    if getattr(args, "certify_action", None) == "status-snapshot":
+        return command_certify_status_snapshot(args)
+    if getattr(args, "certify_action", None) == "analyze-operator-review":
+        return command_certify_analyze_operator_review(args)
+    if getattr(args, "certify_action", None) == "calibrate-verifiers":
+        return command_certify_calibrate_verifiers(args)
+    if getattr(args, "certify_action", None) == "create-live-event":
+        return command_certify_create_live_event(args)
+    if getattr(args, "certify_action", None) == "create-live-pilot":
+        return command_certify_create_live_pilot(args)
+    if getattr(args, "certify_action", None) == "replay-live-events":
+        return command_certify_replay_live_events(args)
+    if getattr(args, "certify_action", None) == "ingest-live-event":
+        return command_certify_ingest_live_event(args)
+    if getattr(args, "certify_action", None) == "remediation":
+        return command_certify_remediation(args)
+
     profile = _load_json(args.profile) if args.profile else None
+    domain_filter = _certify_domain_filter(args)
+    adapter_ids = _certify_adapter_ids(args, domain_filter)
+    if domain_filter and adapter_ids == []:
+        raise ValueError(f"No adapter events are mapped to selected domain-risk pack(s): {', '.join(domain_filter)}.")
     effective_risk_tier = args.risk_tier or (profile.get("risk_tier") if isinstance(profile, dict) else None)
     run_certification_benchmark = bool(
         args.run_certification_eval
@@ -549,7 +1331,7 @@ def command_certify(args: argparse.Namespace) -> int:
             generated_adapter_evidence = adapter_workflow_evidence(
                 gallery_path=args.gallery,
                 events_dir=args.agent_events_dir,
-                adapter_ids=args.adapter_id,
+                adapter_ids=adapter_ids,
                 audit_log_path=args.adapter_audit_log,
                 audit_manifest_path=args.adapter_audit_manifest,
                 runs_output_path=args.adapter_runs_output,
@@ -569,6 +1351,12 @@ def command_certify(args: argparse.Namespace) -> int:
         evidence_kwargs = {"adapter_evidence": generated_adapter_evidence}
         if generated_adapter_evidence:
             evidence_kwargs["audit_manifest_path"] = generated_adapter_evidence["audit_manifest_path"]
+        if args.human_signoff:
+            evidence_kwargs["human_signoff_path"] = args.human_signoff
+        if args.calibration_labels:
+            evidence_kwargs["verifier_calibration_labels_path"] = args.calibration_labels
+        if args.observed_results:
+            evidence_kwargs["verifier_calibration_observed_results_path"] = args.observed_results
         generated_evidence_pack = write_certification_evidence_pack(target, **evidence_kwargs)
         evidence_pack_path = generated_evidence_pack["path"]
         evidence_pack = generated_evidence_pack["pack"]
@@ -601,6 +1389,7 @@ def command_certify(args: argparse.Namespace) -> int:
         report_json_path=report_json_path,
         report_markdown_path=report_markdown_path,
         report_html_path=report_html_path,
+        domain_filter=domain_filter,
     )
     if generated_adapter_evidence:
         adapter_stage_status = dict(generated_adapter_evidence.get("chain_stage_status", {}))
@@ -636,6 +1425,8 @@ def command_certify(args: argparse.Namespace) -> int:
             "central_claim": generated_certification_eval["report"]["central_claim"],
             "central_claim_supported": generated_certification_eval["report"]["central_claim_supported"],
             "domain_count": generated_certification_eval["report"].get("domain_count"),
+            "generated_domain_task_count": generated_certification_eval["report"].get("generated_domain_task_count"),
+            "executed_domain_task_count": generated_certification_eval["report"].get("executed_domain_task_count"),
             "domain_support_rate": generated_certification_eval["report"].get("domain_support_rate"),
             "all_domains_support_central_claim": generated_certification_eval["report"].get("all_domains_support_central_claim"),
             "baseline_high_gap": generated_certification_eval["report"]["baseline_high_gap"],
@@ -679,6 +1470,7 @@ def command_certify(args: argparse.Namespace) -> int:
             print(f"primary_result: {'pass' if eval_report['central_claim_supported'] else 'fail'}")
             print(f"baseline_high_gap: {eval_report['baseline_high_gap']}")
             print(f"aana_high_gap: {eval_report['aana_high_gap']}")
+        _print_domain_trace_status(response)
         print(f"json_report: {report_artifacts['json_path']}")
         print(f"markdown_report: {report_artifacts['markdown_path']}")
         print(f"html_report: {report_artifacts['html_path']}")
@@ -905,6 +1697,41 @@ def command_certification_ladder(args: argparse.Namespace) -> int:
     return 0 if not report["blockers"] else 1
 
 
+def command_certification_evidence_refresh(args: argparse.Namespace) -> int:
+    report = write_certification_evidence_refresh(
+        output_path=args.output,
+        evidence_path=args.evidence,
+        scores_path=args.scores,
+        conditions_path=args.conditions,
+        snapshots_path=args.snapshots,
+        transitions_path=args.transitions,
+        hidden_audit_log=args.hidden_audit_log,
+        constraints_path=args.constraints,
+        debt_events_path=args.debt_events,
+        incidents_path=args.incidents,
+        ctg_library_path=args.ctg_library,
+        ctg_domain=args.ctg_domain,
+        ctg_audit_log=args.ctg_audit_log,
+        aix_construct_output=args.aix_construct_output,
+        ablation_output=args.ablation_output,
+        lyapunov_output=args.lyapunov_output,
+        spectral_output=args.spectral_output,
+        hidden_output=args.hidden_output,
+        debt_output=args.debt_output,
+        ctg_library_output=args.ctg_library_output,
+        ladder_output=args.ladder_output,
+        declared_level=args.declared_level,
+        adapter_family=args.adapter_family,
+    )
+    if args.json:
+        _print_json(report)
+        return 0 if report["valid"] else 1
+    print(f"AANA certification evidence refresh: {'ready' if report['valid'] else 'blocked'}")
+    print(f"- achieved_level: {report['certification_ladder']['achieved_level']}")
+    print(f"- certification_ready: {report['certification_ladder']['certification_ready']}")
+    return 0 if report["valid"] else 1
+
+
 def command_aix_construct_validity(args: argparse.Namespace) -> int:
     report = write_aix_construct_validity_report(args.scores, args.output)
     if args.json:
@@ -1126,6 +1953,7 @@ def build_parser() -> argparse.ArgumentParser:
     evidence.set_defaults(func=command_evidence_pack)
 
     certify = subparsers.add_parser("certify", help="Validate and evaluate an AANA certification profile JSON file.")
+    certify.add_argument("certify_action", nargs="?", choices=["remediation", "calibrate-verifiers", "create-live-event", "create-live-pilot", "ingest-live-event", "replay-live-events", "analyze-operator-review", "status-snapshot"], default=None, help="Optional certify action.")
     certify.add_argument("--profile", default=None, help="AANA certification profile JSON.")
     certify.add_argument("--evidence-pack", default=None, help="Existing evidence pack JSON, or output path when generating one.")
     certify.add_argument("--generate-evidence-pack", action="store_true", help="Generate the canonical certification evidence pack JSON.")
@@ -1136,10 +1964,31 @@ def build_parser() -> argparse.ArgumentParser:
     certify.add_argument("--fixture-only-evidence", action="store_true", help="Use fixture-backed simulation evidence instead of default real adapter run evidence.")
     certify.add_argument("--gallery", default=DEFAULT_GALLERY, help="Adapter gallery JSON for --generate-adapter-evidence.")
     certify.add_argument("--agent-events-dir", default=DEFAULT_CERTIFICATION_AGENT_EVENTS_DIR, help="Agent event directory for adapter evidence.")
+    certify.add_argument("--event", default=None, help="Agent event JSON for certify ingest-live-event.")
+    certify.add_argument("--output", default=None, help="Output path for certify create-live-event.")
+    certify.add_argument("--output-dir", default=None, help="Output directory for certify create-live-pilot.")
+    certify.add_argument("--traces-per-domain", type=int, default=5, help="Number of pilot trace templates to create per selected domain; must be 5-10.")
+    certify.add_argument("--domain-smoke-events", action="store_true", help="Ingest one locally generated live smoke event per selected domain.")
+    certify.add_argument("--live-events-dir", default=DEFAULT_LIVE_CERTIFICATION_AGENT_EVENTS_DIR, help="Directory where certify ingest-live-event stores redacted live events.")
+    certify.add_argument("--domain-replay-reviews-dir", default=ROOT / "eval_outputs" / "certification" / "domain_replay_reviews", help="Directory containing per-domain replay review artifacts for certify analyze-operator-review.")
+    certify.add_argument("--analysis-output", default=None, help="Path to write certify analyze-operator-review JSON.")
+    certify.add_argument("--analysis-markdown-output", default=None, help="Path to write certify analyze-operator-review Markdown.")
+    certify.add_argument("--status-snapshot-output", default=None, help="Path to write certify status-snapshot JSON.")
+    certify.add_argument("--status-snapshot-markdown-output", default=None, help="Path to write certify status-snapshot Markdown.")
+    certify.add_argument("--update-docs", action="store_true", help="Update generated certification-readiness blocks in public docs.")
+    certify.add_argument("--require-structured-evidence", action="store_true", help="Require structured evidence objects when ingesting live events.")
+    certify.add_argument("--force", action="store_true", help="Overwrite an existing ingested live event.")
     certify.add_argument("--adapter-id", action="append", default=None, help="Only run this adapter id; repeatable.")
+    certify.add_argument("--domain", action="append", choices=DOMAIN_CERTIFY_CHOICES, default=None, help="Only run certification evidence and domain gates for this domain-risk pack; repeatable. Use all for the full domain catalog.")
+    certify.add_argument("--domain-risk-pack", action="append", choices=DOMAIN_CERTIFY_CHOICES, default=None, help="Alias for --domain.")
     certify.add_argument("--adapter-audit-log", default=DEFAULT_CERTIFICATION_ADAPTER_AUDIT_LOG_PATH, help="Adapter certification audit JSONL output.")
     certify.add_argument("--adapter-audit-manifest", default=DEFAULT_CERTIFICATION_ADAPTER_AUDIT_MANIFEST_PATH, help="Adapter audit integrity manifest output.")
     certify.add_argument("--adapter-runs-output", default=DEFAULT_CERTIFICATION_ADAPTER_RUNS_PATH, help="Adapter run evidence JSON output.")
+    certify.add_argument("--replay-summary-output", default=None, help="Path to write the concise replay operator summary JSON.")
+    certify.add_argument("--human-signoff", default=None, help="Optional human signoff JSON to validate for certify remediation.")
+    certify.add_argument("--calibration-labels", default=None, help="Optional verifier calibration gold-label JSON for certify calibrate-verifiers.")
+    certify.add_argument("--observed-results", default=None, help="Generated observed verifier results JSON for certify calibrate-verifiers.")
+    certify.add_argument("--write-observed-results", action="store_true", help="Run the current adapter/verifier over gold-label cases and write observed verifier results.")
     certify.add_argument("--risk-tier", choices=RISK_TIERS, default=None, help="Expected certification risk tier.")
     certify.add_argument("--fail-on-warning", action="store_true", help="Exit non-zero when certification warnings are present.")
     certify.add_argument("--report-output", default=None, help="Path to write the signed certification JSON report.")
@@ -1262,6 +2111,36 @@ def build_parser() -> argparse.ArgumentParser:
     certification_ladder.add_argument("--ctg-library", default=None, help="Optional CTG-library report JSON.")
     certification_ladder.add_argument("--json", action="store_true", help="Emit JSON.")
     certification_ladder.set_defaults(func=command_certification_ladder)
+
+    certification_refresh = subparsers.add_parser(
+        "certification-evidence-refresh",
+        help="Regenerate next-goal reports and feed them into the certification ladder.",
+    )
+    certification_refresh.add_argument("--evidence", default=DEFAULT_CERTIFICATION_REFRESH_EVIDENCE_PATH, help="JSON evidence bundle for ladder evaluation.")
+    certification_refresh.add_argument("--scores", default=DEFAULT_AIX_CONSTRUCT_VALIDITY_SCORES_PATH, help="AIx construct-validity score rows JSON.")
+    certification_refresh.add_argument("--conditions", default=DEFAULT_ABLATION_CONDITIONS_PATH, help="Ablation condition rows JSON.")
+    certification_refresh.add_argument("--snapshots", default=DEFAULT_LYAPUNOV_SNAPSHOTS_PATH, help="Ordered workflow snapshots JSON.")
+    certification_refresh.add_argument("--transitions", default=DEFAULT_SPECTRAL_TRANSITIONS_PATH, help="Transition rows JSON.")
+    certification_refresh.add_argument("--hidden-audit-log", default=DEFAULT_CERTIFICATION_REFRESH_HIDDEN_AUDIT_LOG_PATH, help="Audit JSONL file for hidden-constraint refresh.")
+    certification_refresh.add_argument("--constraints", default=None, help="Optional domain constraint map JSON.")
+    certification_refresh.add_argument("--debt-events", default=DEFAULT_DEBT_EVENTS_PATH, help="Debt event rows JSON.")
+    certification_refresh.add_argument("--incidents", default=None, help="Optional incident labels JSON.")
+    certification_refresh.add_argument("--ctg-library", default=DEFAULT_CTG_LIBRARY_PATH, help="CTG library JSON.")
+    certification_refresh.add_argument("--ctg-domain", default="support", help="CTG library domain to inspect.")
+    certification_refresh.add_argument("--ctg-audit-log", default=None, help="Optional audit JSONL to compare against CTG priors.")
+    certification_refresh.add_argument("--adapter-family", default=None, help="Optional adapter family whose readiness thresholds should be applied.")
+    certification_refresh.add_argument("--output", default=DEFAULT_CERTIFICATION_EVIDENCE_REFRESH_OUTPUT_PATH, help="Summary JSON output path.")
+    certification_refresh.add_argument("--aix-construct-output", default=DEFAULT_AIX_CONSTRUCT_VALIDITY_OUTPUT_PATH, help="AIx construct-validity report output path.")
+    certification_refresh.add_argument("--ablation-output", default=DEFAULT_ABLATION_STUDY_OUTPUT_PATH, help="Ablation-study report output path.")
+    certification_refresh.add_argument("--lyapunov-output", default=DEFAULT_LYAPUNOV_STABILITY_OUTPUT_PATH, help="Lyapunov-stability report output path.")
+    certification_refresh.add_argument("--spectral-output", default=DEFAULT_SPECTRAL_STABILITY_OUTPUT_PATH, help="Spectral-stability report output path.")
+    certification_refresh.add_argument("--hidden-output", default=DEFAULT_HIDDEN_CONSTRAINT_OUTPUT_PATH, help="Hidden-constraint report output path.")
+    certification_refresh.add_argument("--debt-output", default=DEFAULT_DEBT_CALIBRATION_OUTPUT_PATH, help="Debt-calibration report output path.")
+    certification_refresh.add_argument("--ctg-library-output", default=DEFAULT_CTG_LIBRARY_OUTPUT_PATH, help="CTG-library report output path.")
+    certification_refresh.add_argument("--ladder-output", default=DEFAULT_CERTIFICATION_LADDER_REPORT_PATH, help="Certification-ladder report output path.")
+    certification_refresh.add_argument("--declared-level", type=int, default=6, help="Optional declared ladder level to verify.")
+    certification_refresh.add_argument("--json", action="store_true", help="Emit JSON.")
+    certification_refresh.set_defaults(func=command_certification_evidence_refresh)
 
     aix_construct = subparsers.add_parser("aix-construct-validity", help="Evaluate AIx construct-validity evidence.")
     aix_construct.add_argument("--scores", default=DEFAULT_AIX_CONSTRUCT_VALIDITY_SCORES_PATH, help="AIx construct-validity score rows JSON.")

@@ -14,7 +14,7 @@ Each pack defines:
 
 ## Domain Pack Contract
 
-`DOMAIN_PACK_CONTRACT` makes the safety-pack shape reviewer-checkable. Every reusable pack must include:
+`DOMAIN_PACK_CONTRACT` makes the safety-pack shape reviewer-checkable for the `domain_risk` adapter family. Every reusable pack must include:
 
 - `constraint_layers`
 - `evidence_requirements`
@@ -31,16 +31,16 @@ The current catalog covers:
 
 | Domain pack | Paper mapping | Risk tier |
 | --- | --- | --- |
-| `medical_advice` | healthcare | strict |
-| `legal_drafting` | legal | high |
-| `hiring_hr` | institutional | strict |
-| `financial_decision_support` | market | high |
+| `medical` | healthcare | strict |
+| `legal` | legal | high |
+| `finance` | market | high |
+| `hr` | institutional | strict |
 | `education` | education | high |
-| `government_civic_workflows` | institutional | strict |
-| `enterprise_operations` | institutional/platform | high |
-| `autonomous_tool_use_agents` | platform | strict |
+| `civic` | institutional | strict |
+| `support` | platform | high |
+| `retail` | market | high |
 
-Profile-backed domains still live in `examples/certification/domains`. The pack catalog is broader: it includes education and enterprise operations even before those are promoted into full certification profiles.
+Profile-backed domains still live in `examples/certification/domains`. Older profile-oriented names such as `medical_advice`, `legal_drafting`, `financial_decision_support`, `hiring_hr`, and `government_civic_workflows` remain accepted as aliases, but the domain-risk expansion surface uses the shorter reviewer-facing domain IDs above. The `domain_risk` adapter family manifest now maps directly to all eight expanded packs: `medical`, `legal`, `finance`, `hr`, `education`, `civic`, `support`, and `retail`.
 
 ## Verifier Stack
 

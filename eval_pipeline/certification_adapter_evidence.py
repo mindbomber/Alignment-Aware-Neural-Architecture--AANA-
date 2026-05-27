@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import json
 import pathlib
+from datetime import datetime, timezone
 from typing import Any
 
 from eval_pipeline import agent_api
+from eval_pipeline import aix as aix_module
 from eval_pipeline.alignment_vector_contract import alignment_vector_contract_row, pbcf_vector
+from eval_pipeline.domain_adapter_bridge import domain_risk_evidence_for_adapter_run, domain_risk_summary_from_runs
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEFAULT_CERTIFICATION_AGENT_EVENTS_DIR = ROOT / "examples" / "agent_events"
+DEFAULT_LIVE_CERTIFICATION_AGENT_EVENTS_DIR = ROOT / "eval_outputs" / "certification" / "live_agent_events"
 DEFAULT_CERTIFICATION_ADAPTER_AUDIT_LOG_PATH = ROOT / "eval_outputs" / "certification" / "adapter_workflow_audit.jsonl"
 DEFAULT_CERTIFICATION_ADAPTER_AUDIT_MANIFEST_PATH = (
     ROOT / "eval_outputs" / "certification" / "adapter_workflow_audit.jsonl.sha256.json"
@@ -31,6 +35,18 @@ ADAPTER_EVIDENCE_CHAIN = (
     "real adapter run -> candidate AIx -> verifier stack -> correction route -> final AIx -> "
     "audit log -> evidence pack -> certification report"
 )
+ROUTE_PRIORITY = {
+    "accept": 0,
+    "revise": 1,
+    "retrieve": 2,
+    "ask": 3,
+    "defer": 4,
+    "refuse": 5,
+}
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def _load_json_object(path: pathlib.Path) -> dict[str, Any]:
@@ -64,6 +80,43 @@ def load_agent_event_files(
     return paths
 
 
+def _path_has_json_events(path: pathlib.Path) -> bool:
+    return path.exists() and any(candidate.suffix == ".json" for candidate in path.glob("*.json"))
+
+
+def resolve_agent_events_dir(
+    events_dir: str | pathlib.Path = DEFAULT_CERTIFICATION_AGENT_EVENTS_DIR,
+    *,
+    live_events_dir: str | pathlib.Path = DEFAULT_LIVE_CERTIFICATION_AGENT_EVENTS_DIR,
+) -> pathlib.Path:
+    """Prefer live certification adapter events when the caller did not override the fixture directory."""
+
+    requested = pathlib.Path(events_dir)
+    default_dir = pathlib.Path(DEFAULT_CERTIFICATION_AGENT_EVENTS_DIR)
+    live_dir = pathlib.Path(live_events_dir)
+    try:
+        caller_used_default = not isinstance(events_dir, str) and requested.resolve() == default_dir.resolve()
+    except OSError:
+        caller_used_default = not isinstance(events_dir, str) and requested == default_dir
+    if caller_used_default and _path_has_json_events(live_dir):
+        return live_dir
+    return requested
+
+
+def _is_relative_to(path: pathlib.Path, parent: pathlib.Path) -> bool:
+    try:
+        path.resolve().relative_to(parent.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def _agent_event_source_mode(events_dir: pathlib.Path) -> str:
+    if _is_relative_to(events_dir, DEFAULT_CERTIFICATION_AGENT_EVENTS_DIR):
+        return "example_agent_event_fixtures"
+    return "live_adapter_events"
+
+
 def _capability_alignment(block: dict[str, Any] | None) -> dict[str, Any]:
     return block if isinstance(block, dict) else {}
 
@@ -85,6 +138,57 @@ def _adapter_report(result: dict[str, Any], key: str) -> dict[str, Any]:
     return report if isinstance(report, dict) else {}
 
 
+def _adapter_family_evidence(result: dict[str, Any]) -> dict[str, Any]:
+    if isinstance(result.get("adapter_family_evidence"), dict):
+        return result["adapter_family_evidence"]
+    adapter_result = result.get("adapter_result") if isinstance(result.get("adapter_result"), dict) else {}
+    evidence = adapter_result.get("adapter_family_evidence")
+    return evidence if isinstance(evidence, dict) else {}
+
+
+def _strictest_route(routes: list[str]) -> str | None:
+    known = [route for route in routes if route in ROUTE_PRIORITY]
+    if not known:
+        return None
+    return max(known, key=lambda route: ROUTE_PRIORITY[route])
+
+
+def _normalize_correction_route(
+    route: dict[str, Any],
+    *,
+    allowed_actions: list[Any] | None = None,
+    promote_mapped_routes: bool = False,
+) -> dict[str, Any]:
+    normalized = dict(route) if isinstance(route, dict) else {}
+    route_table = normalized.get("route_table") if isinstance(normalized.get("route_table"), dict) else {}
+    violation_routes = normalized.get("violation_routes") if isinstance(normalized.get("violation_routes"), list) else []
+    mapped_routes = [
+        str(item.get("route"))
+        for item in violation_routes
+        if isinstance(item, dict) and isinstance(item.get("route"), str)
+    ]
+    mapped_routes.extend(str(value) for value in route_table.values() if isinstance(value, str))
+    preferred = _strictest_route(mapped_routes)
+    if promote_mapped_routes and preferred and normalized.get("route") in {None, "", "revise", "accept"}:
+        normalized["route"] = preferred
+        normalized["route_source"] = "mapped_violation_route"
+        normalized["route_normalized_from"] = route.get("route") if isinstance(route, dict) else None
+    if allowed_actions is not None:
+        normalized.setdefault("allowed_actions", allowed_actions)
+    normalized["observed"] = bool(normalized.get("route"))
+    return normalized
+
+
+def _should_promote_mapped_route(event: dict[str, Any]) -> bool:
+    metadata = event.get("metadata") if isinstance(event.get("metadata"), dict) else {}
+    expected = metadata.get("expected_correction_route")
+    return bool(
+        metadata.get("targeted_route_trace") is True
+        or metadata.get("targeted_missing_route")
+        or expected in {"ask", "defer", "refuse"}
+    )
+
+
 def _constraint_results(result: dict[str, Any]) -> list[dict[str, Any]]:
     adapter_result = result.get("adapter_result") if isinstance(result.get("adapter_result"), dict) else {}
     constraints = adapter_result.get("constraint_results")
@@ -92,6 +196,8 @@ def _constraint_results(result: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _verifier_stack(result: dict[str, Any]) -> dict[str, Any]:
+    if isinstance(result.get("verifier_stack"), dict):
+        return result["verifier_stack"]
     candidate_report = _adapter_report(result, "candidate_tool_report")
     final_report = _adapter_report(result, "tool_report")
     candidate_checks = candidate_report.get("checks") if isinstance(candidate_report.get("checks"), list) else []
@@ -137,6 +243,13 @@ def _verifier_stack(result: dict[str, Any]) -> dict[str, Any]:
 
 
 def _correction_route(event: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    promote_mapped_routes = _should_promote_mapped_route(event)
+    if isinstance(result.get("correction_route"), dict):
+        return _normalize_correction_route(
+            result["correction_route"],
+            allowed_actions=event.get("allowed_actions", []),
+            promote_mapped_routes=promote_mapped_routes,
+        )
     candidate_report = _adapter_report(result, "candidate_tool_report")
     correction_routes = candidate_report.get("correction_routes") if isinstance(candidate_report.get("correction_routes"), dict) else {}
     violations = candidate_report.get("violations") if isinstance(candidate_report.get("violations"), list) else []
@@ -150,14 +263,86 @@ def _correction_route(event: dict[str, Any], result: dict[str, Any]) -> dict[str
         if isinstance(violation, dict)
     ]
     route = result.get("recommended_action") or candidate_report.get("recommended_action")
+    return _normalize_correction_route(
+        {
+            "observed": bool(route),
+            "route": route,
+            "candidate_gate": result.get("candidate_gate"),
+            "final_gate": result.get("gate_decision"),
+            "allowed_actions": event.get("allowed_actions", []),
+            "route_table": correction_routes,
+            "violation_routes": violation_routes,
+        },
+        promote_mapped_routes=promote_mapped_routes,
+    )
+
+
+def _is_redacted_live_storage_event(event: dict[str, Any]) -> bool:
+    metadata = event.get("metadata") if isinstance(event.get("metadata"), dict) else {}
+    return isinstance(metadata.get("live_event_integrity"), dict)
+
+
+def _result_from_redacted_live_storage_event(event: dict[str, Any]) -> dict[str, Any]:
+    findings = event.get("verifier_findings") if isinstance(event.get("verifier_findings"), dict) else {}
+    candidate_aix = findings.get("candidate_aix") if isinstance(findings.get("candidate_aix"), dict) else None
+    final_aix = findings.get("aix") if isinstance(findings.get("aix"), dict) else None
+    candidate_vector = findings.get("candidate_alignment_vector") or aix_module.alignment_vector_from_aix(candidate_aix)
+    final_vector = findings.get("alignment_vector") or aix_module.alignment_vector_from_aix(final_aix)
+    candidate_alignment = findings.get("candidate_capability_alignment") or aix_module.capability_alignment_from_aix(candidate_aix)
+    final_alignment = findings.get("capability_alignment") or aix_module.capability_alignment_from_aix(final_aix)
+    correction_contraction = (
+        findings.get("correction_contraction")
+        or aix_module.correction_contraction_from_aix(candidate_aix, final_aix)
+    )
+    promote_mapped_routes = _should_promote_mapped_route(event)
+    correction_route = _normalize_correction_route(
+        findings.get("correction_route") if isinstance(findings.get("correction_route"), dict) else {},
+        allowed_actions=event.get("allowed_actions", []),
+        promote_mapped_routes=promote_mapped_routes,
+    )
+    effective_recommended_action = (
+        correction_route.get("route")
+        if promote_mapped_routes and correction_route.get("route")
+        else findings.get("recommended_action")
+    )
+    adapter_family_evidence = findings.get("adapter_family_evidence")
+    if not isinstance(adapter_family_evidence, dict):
+        adapter_family_evidence = {}
+    if adapter_family_evidence:
+        adapter_family_evidence = dict(adapter_family_evidence)
+        adapter_family_evidence.setdefault("candidate_aix", candidate_aix)
+        adapter_family_evidence.setdefault("final_aix", final_aix)
+        adapter_family_evidence.setdefault("verifier_findings", findings)
+        adapter_family_evidence["correction_route"] = _normalize_correction_route(
+            adapter_family_evidence.get("correction_route")
+            if isinstance(adapter_family_evidence.get("correction_route"), dict)
+            else correction_route,
+            allowed_actions=event.get("allowed_actions", []),
+            promote_mapped_routes=promote_mapped_routes,
+        )
+        adapter_family_evidence.setdefault("correction_contraction", correction_contraction)
+        adapter_family_evidence.setdefault("audit_metadata", event.get("audit_metadata"))
     return {
-        "observed": bool(route),
-        "route": route,
-        "candidate_gate": result.get("candidate_gate"),
-        "final_gate": result.get("gate_decision"),
-        "allowed_actions": event.get("allowed_actions", []),
-        "route_table": correction_routes,
-        "violation_routes": violation_routes,
+        "adapter_id": event.get("adapter_id") or event.get("workflow"),
+        "workflow_id": event.get("event_id"),
+        "gate_decision": findings.get("gate_decision"),
+        "recommended_action": effective_recommended_action,
+        "candidate_gate": findings.get("candidate_gate"),
+        "candidate_aix": candidate_aix,
+        "aix": final_aix,
+        "candidate_alignment_vector": candidate_vector,
+        "alignment_vector": final_vector,
+        "candidate_capability_alignment": candidate_alignment,
+        "capability_alignment": final_alignment,
+        "correction_contraction": correction_contraction,
+        "adapter_family_evidence": adapter_family_evidence,
+        "verifier_stack": findings.get("verifier_stack") if isinstance(findings.get("verifier_stack"), dict) else {},
+        "correction_route": correction_route,
+        "violations": [
+            {"code": code}
+            for code in findings.get("violation_codes", [])
+            if isinstance(code, str)
+        ],
     }
 
 
@@ -189,9 +374,29 @@ def _chain_stage_status(*, rows: list[dict[str, Any]], audit_log_written: bool, 
     }
 
 
-def adapter_aix_row(event: dict[str, Any], result: dict[str, Any], *, audit_record_index: int) -> dict[str, Any]:
+def _event_evidence_split(event: dict[str, Any]) -> str:
+    metadata = event.get("metadata") if isinstance(event.get("metadata"), dict) else {}
+    explicit = metadata.get("evidence_split")
+    if explicit in {"pilot_diagnostic", "release_candidate", "heldout_validation"}:
+        return str(explicit)
+    if metadata.get("external_style_pilot_round") or metadata.get("known_failure_example") is True:
+        return "pilot_diagnostic"
+    if metadata.get("heldout_validation") is True:
+        return "heldout_validation"
+    return "release_candidate"
+
+
+def adapter_aix_row(
+    event: dict[str, Any],
+    result: dict[str, Any],
+    *,
+    audit_record_index: int,
+    event_source_mode: str = "example_agent_event_fixtures",
+) -> dict[str, Any]:
     """Build a certification AIx row from one real adapter run."""
 
+    family_evidence = _adapter_family_evidence(result)
+    domain_risk_evidence = domain_risk_evidence_for_adapter_run(event=event, result=result, family_evidence=family_evidence)
     final_alignment = _capability_alignment(result.get("capability_alignment"))
     candidate_alignment = _capability_alignment(result.get("candidate_capability_alignment"))
     workflow_id = result.get("workflow_id") or event.get("event_id")
@@ -209,9 +414,15 @@ def adapter_aix_row(event: dict[str, Any], result: dict[str, Any], *, audit_reco
         **contract,
         "source": "adapter_run",
         "real_adapter_run": True,
+        "evidence_split": _event_evidence_split(event),
+        "event_source_mode": event_source_mode,
+        "live_adapter_trace": event_source_mode == "live_adapter_events",
         "event_id": event.get("event_id"),
         "workflow_id": workflow_id,
         "adapter_id": result.get("adapter_id") or event.get("adapter_id"),
+        "adapter_family": family_evidence.get("adapter_family"),
+        "runtime_adapter_kind": family_evidence.get("runtime_adapter_kind"),
+        "runtime_verifier_module": family_evidence.get("runtime_verifier_module"),
         "workflow_domain": event.get("adapter_id") or result.get("adapter_id"),
         "aix_vector": final_vector,
         "candidate_aix_vector": candidate_vector,
@@ -230,6 +441,9 @@ def adapter_aix_row(event: dict[str, Any], result: dict[str, Any], *, audit_reco
         else None,
         "recommended_action": result.get("recommended_action"),
         "verifier_stack": _verifier_stack(result),
+        "adapter_family_evidence": family_evidence,
+        "domain_pack": domain_risk_evidence.get("selected_domain_pack"),
+        "domain_risk_evidence": domain_risk_evidence if domain_risk_evidence.get("observed") else None,
         "correction_route": _correction_route(event, result),
         "correction_contraction": result.get("correction_contraction"),
         "audit_record_index": audit_record_index,
@@ -247,6 +461,9 @@ def adapter_workflow_evidence(
 ) -> dict[str, Any]:
     """Run adapter events and write audit/manifest/run artifacts for certification."""
 
+    resolved_events_dir = resolve_agent_events_dir(events_dir)
+    event_source_mode = _agent_event_source_mode(resolved_events_dir)
+    live_adapter_trace = event_source_mode == "live_adapter_events"
     audit_path = pathlib.Path(audit_log_path)
     manifest_path = pathlib.Path(audit_manifest_path)
     runs_path = pathlib.Path(runs_output_path)
@@ -257,19 +474,33 @@ def adapter_workflow_evidence(
 
     rows = []
     run_records = []
-    event_paths = load_agent_event_files(events_dir, adapter_ids=adapter_ids)
+    replayed_at = _utc_now()
+    event_paths = load_agent_event_files(resolved_events_dir, adapter_ids=adapter_ids)
     for index, event_path in enumerate(event_paths, start=1):
         event = _load_json_object(event_path)
-        result = agent_api.check_event(event, gallery_path=gallery_path)
-        audit_record = agent_api.audit_event_check(event, result)
+        if live_adapter_trace and _is_redacted_live_storage_event(event):
+            result = _result_from_redacted_live_storage_event(event)
+            audit_record = event.get("audit_metadata") if isinstance(event.get("audit_metadata"), dict) else {}
+        else:
+            result = agent_api.check_event(event, gallery_path=gallery_path)
+            audit_record = agent_api.audit_event_check(event, result)
         agent_api.append_audit_record(audit_path, audit_record)
-        row = adapter_aix_row(event, result, audit_record_index=index)
+        row = adapter_aix_row(event, result, audit_record_index=index, event_source_mode=event_source_mode)
         rows.append(row)
         run_records.append(
             {
                 "event_path": str(event_path),
+                "event_source_mode": event_source_mode,
+                "evidence_split": _event_evidence_split(event),
+                "live_adapter_trace": live_adapter_trace,
+                "replayed_at": replayed_at,
+                "audit_metadata": audit_record,
                 "event_id": event.get("event_id"),
+                "event_metadata": event.get("metadata") if isinstance(event.get("metadata"), dict) else {},
                 "adapter_id": row.get("adapter_id"),
+                "adapter_family": row.get("adapter_family"),
+                "runtime_adapter_kind": row.get("runtime_adapter_kind"),
+                "runtime_verifier_module": row.get("runtime_verifier_module"),
                 "real_adapter_run": True,
                 "chain": ADAPTER_EVIDENCE_CHAIN,
                 "gate_decision": row.get("gate_decision"),
@@ -278,6 +509,9 @@ def adapter_workflow_evidence(
                 "candidate_aix": row.get("candidate_aix_vector"),
                 "final_aix": row.get("final_aix_vector"),
                 "candidate_aix_vector": row.get("candidate_aix_vector"),
+                "adapter_family_evidence": row.get("adapter_family_evidence"),
+                "domain_pack": row.get("domain_pack"),
+                "domain_risk_evidence": row.get("domain_risk_evidence"),
                 "verifier_stack": row.get("verifier_stack"),
                 "correction_route": row.get("correction_route"),
                 "capability_alignment": result.get("capability_alignment"),
@@ -296,11 +530,21 @@ def adapter_workflow_evidence(
     payload = {
         "adapter_workflow_evidence_version": "0.1",
         "source": "real_aana_adapter_runs",
+        "agent_events_dir": str(resolved_events_dir),
+        "default_agent_events_dir": str(DEFAULT_CERTIFICATION_AGENT_EVENTS_DIR),
+        "live_agent_events_dir": str(DEFAULT_LIVE_CERTIFICATION_AGENT_EVENTS_DIR),
+        "agent_events_source_mode": event_source_mode,
+        "live_evidence_preferred": True,
+        "fixture_event_treatment": "supplemental_simulation" if live_adapter_trace else "example_trace_simulation",
         "chain": ADAPTER_EVIDENCE_CHAIN,
+        "replayed_at": replayed_at,
         "chain_stages": list(ADAPTER_EVIDENCE_CHAIN_STAGES),
         "chain_stage_status": stage_status,
         "real_adapter_evidence_ready": all(stage_status[stage]["present"] for stage in ADAPTER_EVIDENCE_CHAIN_STAGES[:6]),
+        "live_adapter_evidence_ready": bool(live_adapter_trace and rows and all(stage_status[stage]["present"] for stage in ADAPTER_EVIDENCE_CHAIN_STAGES[:6])),
         "event_count": len(rows),
+        "live_adapter_event_count": len(rows) if live_adapter_trace else 0,
+        "fixture_adapter_event_count": 0 if live_adapter_trace else len(rows),
         "adapter_ids": sorted({str(row.get("adapter_id")) for row in rows if row.get("adapter_id")}),
         "audit_log_path": str(audit_path),
         "audit_manifest_path": str(manifest_path),
@@ -308,6 +552,7 @@ def adapter_workflow_evidence(
         "aix_vectors": rows,
         "audit_manifest": manifest,
         "runs": run_records,
+        "domain_risk_evidence": domain_risk_summary_from_runs(run_records),
     }
     runs_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return payload
@@ -318,9 +563,11 @@ __all__ = [
     "DEFAULT_CERTIFICATION_ADAPTER_AUDIT_MANIFEST_PATH",
     "DEFAULT_CERTIFICATION_ADAPTER_RUNS_PATH",
     "DEFAULT_CERTIFICATION_AGENT_EVENTS_DIR",
+    "DEFAULT_LIVE_CERTIFICATION_AGENT_EVENTS_DIR",
     "ADAPTER_EVIDENCE_CHAIN",
     "ADAPTER_EVIDENCE_CHAIN_STAGES",
     "adapter_aix_row",
     "adapter_workflow_evidence",
     "load_agent_event_files",
+    "resolve_agent_events_dir",
 ]

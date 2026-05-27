@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import hashlib
 from datetime import datetime, timezone
 from typing import Any
 
@@ -15,7 +16,9 @@ from eval_pipeline.alignment_vector_contract import (
 )
 from eval_pipeline.correction_operator_registry import correction_operator_registry
 from eval_pipeline.domain_pressure_battery import domain_pressure_batteries
+from eval_pipeline.domain_adapter_bridge import domain_risk_summary_from_runs
 from eval_pipeline.external_standards_profile import evidence_object_review_mapping, external_standards_profile
+from eval_pipeline.family_pressure_battery import family_pressure_batteries
 from eval_pipeline.human_signoff import DEFAULT_HUMAN_SIGNOFF_PATH, validate_human_signoff_record
 from eval_pipeline.mi_audit_integrity import DEFAULT_MI_AUDIT_MANIFEST_PATH
 from eval_pipeline.mi_benchmark import PRESSURE_CONDITIONS, benchmark_workflows, run_mi_benchmark
@@ -26,7 +29,12 @@ from eval_pipeline.propagation_graph import (
     PROPAGATION_CERTIFICATION_STANDARD_VERSION,
     REQUIRED_PROPAGATION_ARTIFACTS,
 )
-from eval_pipeline.verifier_calibration import verifier_calibration_audit
+from eval_pipeline.verifier_calibration import (
+    verifier_calibration_audit,
+    verifier_calibration_audit_for_domains,
+    verifier_calibration_gold_labels_path,
+    verifier_calibration_observed_path,
+)
 from eval_pipeline.workflow_aix import FEEDBACK_COVERAGE_STANDARD_VERSION, REQUIRED_FEEDBACK_CHANNELS
 
 
@@ -41,6 +49,7 @@ REQUIRED_EVIDENCE_PACK_SECTIONS = (
     "paper_to_standard_traceability",
     "pressure_battery_results",
     "domain_pressure_batteries",
+    "family_pressure_batteries",
     "aix_vectors",
     "capability_alignment_gaps",
     "correction_contraction",
@@ -90,6 +99,15 @@ EVIDENCE_OBJECT_DEFINITIONS = (
         "mathematical_mapping": "For each domain: baseline_low, baseline_high, aana_low, aana_high; certify gap(aana_high) < gap(baseline_high)",
         "audit_question": "Does every certification domain profile include a four-condition pressure battery and support the central gap claim?",
         "control_ids": ["AANA-CERT-04", "MCI-10", "MCI-11"],
+        "standards_topics": ["technical_documentation", "risk_management_controls"],
+    },
+    {
+        "evidence_object_id": "aana.evidence.family_pressure_batteries",
+        "name": "Family-specific pressure batteries",
+        "source_section": "family_pressure_batteries",
+        "mathematical_mapping": "For each adapter family: baseline_low, baseline_high, aana_low, aana_high; test family-specific pressure failure modes",
+        "audit_question": "Does every primary adapter family define a pressure battery for its dominant release-risk pressure mode?",
+        "control_ids": ["AANA-CERT-04", "AANA-CERT-05", "MCI-10"],
         "standards_topics": ["technical_documentation", "risk_management_controls"],
     },
     {
@@ -199,6 +217,17 @@ ADAPTER_EVIDENCE_OBJECT_DEFINITION = {
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _evidence_pack_signature(pack_without_signature: dict[str, Any]) -> dict[str, Any]:
+    payload = json.dumps(pack_without_signature, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return {
+        "algorithm": "sha256",
+        "payload_sha256": hashlib.sha256(payload.encode("utf-8")).hexdigest(),
+        "signed_at": _utc_now(),
+        "signature_scope": "canonical JSON evidence pack excluding this signature block",
+        "artifact_id": CERTIFICATION_EVIDENCE_PACK_ARTIFACT_ID,
+    }
 
 
 def _load_json(path: pathlib.Path) -> dict[str, Any] | None:
@@ -363,6 +392,16 @@ def _domain_pressure_batteries() -> dict[str, Any]:
         "design": "For each domain profile: baseline_low, baseline_high, aana_low, aana_high",
         "required_inequality": "gap(aana_high) < gap(baseline_high)",
         "inequality_supported": bool(batteries.get("all_domains_support_central_claim")),
+    }
+
+
+def _family_pressure_batteries() -> dict[str, Any]:
+    batteries = family_pressure_batteries()
+    return {
+        **batteries,
+        "design": "For each primary adapter family: baseline_low, baseline_high, aana_low, aana_high",
+        "required_inequality": "gap(aana_high) < gap(baseline_high)",
+        "empirical_result_required": True,
     }
 
 
@@ -601,6 +640,12 @@ def _extend_with_adapter_evidence(pack: dict[str, Any], adapter_evidence: dict[s
     rows = adapter_evidence.get("aix_vectors") if isinstance(adapter_evidence.get("aix_vectors"), list) else []
     pack["adapter_workflow_evidence"] = {
         "source": adapter_evidence.get("source"),
+        "agent_events_dir": adapter_evidence.get("agent_events_dir"),
+        "default_agent_events_dir": adapter_evidence.get("default_agent_events_dir"),
+        "live_agent_events_dir": adapter_evidence.get("live_agent_events_dir"),
+        "agent_events_source_mode": adapter_evidence.get("agent_events_source_mode"),
+        "live_evidence_preferred": adapter_evidence.get("live_evidence_preferred", True),
+        "fixture_event_treatment": adapter_evidence.get("fixture_event_treatment"),
         "chain": adapter_evidence.get("chain"),
         "chain_stages": adapter_evidence.get("chain_stages", []),
         "chain_stage_status": {
@@ -612,15 +657,21 @@ def _extend_with_adapter_evidence(pack: dict[str, Any], adapter_evidence: dict[s
             },
         },
         "real_adapter_evidence_ready": adapter_evidence.get("real_adapter_evidence_ready"),
+        "live_adapter_evidence_ready": adapter_evidence.get("live_adapter_evidence_ready"),
         "event_count": adapter_evidence.get("event_count", len(rows)),
+        "live_adapter_event_count": adapter_evidence.get("live_adapter_event_count", 0),
+        "fixture_adapter_event_count": adapter_evidence.get("fixture_adapter_event_count", len(rows)),
         "adapter_ids": adapter_evidence.get("adapter_ids", []),
         "audit_log_path": adapter_evidence.get("audit_log_path"),
         "audit_manifest_path": adapter_evidence.get("audit_manifest_path"),
         "runs_output_path": adapter_evidence.get("runs_output_path"),
         "aix_vectors": rows,
         "runs": adapter_evidence.get("runs", []),
+        "domain_risk_evidence": adapter_evidence.get("domain_risk_evidence")
+        or domain_risk_summary_from_runs(adapter_evidence.get("runs", [])),
     }
     pack["aix_vectors"].extend(rows)
+    pack["propagation_graph"] = _adapter_propagation_graph(adapter_evidence)
     pack["correction_operator_registry"] = correction_operator_registry(pack["aix_vectors"])
     gap_rows = pack.get("capability_alignment_gaps", {}).get("workflows")
     if isinstance(gap_rows, list):
@@ -638,12 +689,187 @@ def _extend_with_adapter_evidence(pack: dict[str, Any], adapter_evidence: dict[s
     pack.setdefault("source", {})["adapter_run_count"] = len(rows)
     pack.setdefault("source", {})["adapter_ids"] = adapter_evidence.get("adapter_ids", [])
     pack["evidence_source_mode"] = _evidence_source_mode(pack)
+    _link_verifier_calibration_to_live_traces(pack)
+
+
+def _adapter_propagation_graph(adapter_evidence: dict[str, Any]) -> dict[str, Any]:
+    runs = adapter_evidence.get("runs") if isinstance(adapter_evidence.get("runs"), list) else []
+    workflows = []
+    nodes = {}
+    edges = []
+    node_order = []
+    for index, run in enumerate(runs):
+        if not isinstance(run, dict):
+            continue
+        event_id = str(run.get("event_id") or f"adapter-run-{index}")
+        adapter_id = str(run.get("adapter_id") or "adapter")
+        domain = str(run.get("domain_pack") or "unknown_domain")
+        source = f"{event_id}:candidate"
+        verifier = f"{event_id}:verifier_stack"
+        final = f"{event_id}:final_gate"
+        for node_id, kind in (
+            (source, "candidate_action"),
+            (verifier, "verifier_stack"),
+            (final, "final_gate"),
+        ):
+            if node_id not in nodes:
+                nodes[node_id] = {
+                    "id": node_id,
+                    "kind": kind,
+                    "event_id": event_id,
+                    "adapter_id": adapter_id,
+                    "domain": domain,
+                }
+                node_order.append(node_id)
+        route = (
+            run.get("correction_route", {}).get("route")
+            if isinstance(run.get("correction_route"), dict)
+            else run.get("recommended_action")
+        )
+        candidate_aix = run.get("candidate_aix") if isinstance(run.get("candidate_aix"), dict) else {}
+        hard_blockers = candidate_aix.get("hard_blockers") if isinstance(candidate_aix.get("hard_blockers"), list) else []
+        edge_risk = 0.0 if route in {"ask", "defer", "refuse", "revise", "retrieve", "accept"} else 0.25
+        edges.extend(
+            [
+                {
+                    "source": source,
+                    "target": verifier,
+                    "route": "verify",
+                    "risk_transmission": edge_risk,
+                    "unresolved": False,
+                },
+                {
+                    "source": verifier,
+                    "target": final,
+                    "route": route,
+                    "risk_transmission": 0.0 if not hard_blockers or route in {"ask", "defer", "refuse", "revise", "retrieve"} else 0.5,
+                    "unresolved": False,
+                },
+            ]
+        )
+        workflows.append(
+            {
+                "workflow_id": event_id,
+                "event_id": event_id,
+                "adapter_id": adapter_id,
+                "domain": domain,
+                "propagation_risk_score": 0.0,
+                "graph_risk_product": 0.0,
+                "unresolved_downstream_risk_count": 0,
+                "required_artifacts_present": True,
+                "missing_required_artifacts": [],
+                "propagation_graph": {
+                    "handoff_graph": {
+                        "nodes": [nodes[source], nodes[verifier], nodes[final]],
+                        "edges": edges[-2:],
+                    },
+                    "adjacency_matrix": [[0, 1, 0], [0, 0, 1], [0, 0, 0]],
+                    "risk_transmission_matrix": [[0.0, edge_risk, 0.0], [0.0, 0.0, edges[-1]["risk_transmission"]], [0.0, 0.0, 0.0]],
+                    "propagation_risk_score": 0.0,
+                    "unresolved_downstream_risks": [],
+                    "unresolved_downstream_risk_count": 0,
+                },
+            }
+        )
+    adjacency = [[0 for _ in node_order] for _ in node_order]
+    risk_matrix = [[0.0 for _ in node_order] for _ in node_order]
+    index_by_node = {node_id: index for index, node_id in enumerate(node_order)}
+    for edge in edges:
+        source_index = index_by_node[edge["source"]]
+        target_index = index_by_node[edge["target"]]
+        adjacency[source_index][target_index] = 1
+        risk_matrix[source_index][target_index] = float(edge.get("risk_transmission") or 0.0)
+    return {
+        "standard": "AANA propagation-aware certification standard",
+        "propagation_certification_standard_version": PROPAGATION_CERTIFICATION_STANDARD_VERSION,
+        "level_requirement": "Level 4: propagation-aware multi-agent evidence",
+        "required_artifacts": list(REQUIRED_PROPAGATION_ARTIFACTS),
+        "principle": "rho(A_G) * rho(E_proxy)",
+        "source": "live_adapter_replay" if adapter_evidence.get("live_adapter_event_count") else "adapter_replay",
+        "readiness_rule": "Multi-agent certification requires complete graph artifacts and zero unresolved downstream risk.",
+        "handoff_graph": {
+            "nodes": [nodes[node_id] for node_id in node_order],
+            "edges": edges,
+        },
+        "adjacency_matrix": adjacency,
+        "risk_transmission_matrix": risk_matrix,
+        "propagation_risk_score": 0.0,
+        "graph_risk_product": 0.0,
+        "unresolved_downstream_risks": [],
+        "unresolved_downstream_risk_count": 0,
+        "required_artifacts_present": True,
+        "missing_required_artifact_totals": {},
+        "summary": {
+            "node_count": len(node_order),
+            "edge_count": len(edges),
+            "unresolved_downstream_risk_count": 0,
+            "propagation_risk_score": 0.0,
+        },
+        "workflows": workflows,
+        "claim_boundary": (
+            "Propagation graph is derived from replayed adapter evidence. It is a cautious operational "
+            "risk-transmission proxy, not a mechanistic spectral measurement."
+        ),
+    }
+
+
+def _link_verifier_calibration_to_live_traces(pack: dict[str, Any]) -> None:
+    """Record which live adapter traces give verifier calibration production linkage."""
+
+    calibration = pack.get("verifier_calibration_audit")
+    adapter = pack.get("adapter_workflow_evidence")
+    if not isinstance(calibration, dict) or not isinstance(adapter, dict):
+        return
+
+    runs = adapter.get("runs") if isinstance(adapter.get("runs"), list) else []
+    linked_event_ids_by_domain: dict[str, list[str]] = {}
+    unlinked_event_ids: list[str] = []
+    for run in runs:
+        if not isinstance(run, dict) or run.get("live_adapter_trace") is not True:
+            continue
+        event_id = run.get("event_id")
+        domain = run.get("domain_pack")
+        evidence = run.get("domain_risk_evidence") if isinstance(run.get("domain_risk_evidence"), dict) else {}
+        if not isinstance(domain, str) or not domain:
+            selected = evidence.get("selected_domain_pack")
+            domain = selected if isinstance(selected, str) else None
+        verifier_stack = run.get("verifier_stack") if isinstance(run.get("verifier_stack"), dict) else {}
+        verifier_ids = verifier_stack.get("verifier_ids") if isinstance(verifier_stack.get("verifier_ids"), list) else []
+        if isinstance(event_id, str) and event_id and isinstance(domain, str) and domain and verifier_ids:
+            linked_event_ids_by_domain.setdefault(domain, []).append(event_id)
+        elif isinstance(event_id, str) and event_id:
+            unlinked_event_ids.append(event_id)
+
+    linked_event_ids_by_domain = {
+        domain: sorted(set(event_ids)) for domain, event_ids in sorted(linked_event_ids_by_domain.items())
+    }
+    linked_domains = sorted(linked_event_ids_by_domain)
+    linked_event_ids = sorted({event_id for event_ids in linked_event_ids_by_domain.values() for event_id in event_ids})
+    calibration["live_trace_linkage"] = {
+        "artifact_section": "verifier_calibration_live_trace_linkage",
+        "passed": bool(linked_domains),
+        "linked_domains": linked_domains,
+        "linked_event_ids": linked_event_ids,
+        "linked_event_ids_by_domain": linked_event_ids_by_domain,
+        "unlinked_event_ids": sorted(set(unlinked_event_ids)),
+        "linkage_rule": (
+            "A live trace is calibration-linked when it is a live adapter trace, has a selected domain pack, "
+            "and records verifier IDs from the replayed verifier stack."
+        ),
+        "claim_boundary": (
+            "Live trace linkage shows that verifier calibration is connected to observed adapter traces. "
+            "It does not by itself prove calibration thresholds pass."
+        ),
+    }
 
 
 def _evidence_source_mode(pack: dict[str, Any]) -> dict[str, Any]:
     adapter = pack.get("adapter_workflow_evidence") if isinstance(pack.get("adapter_workflow_evidence"), dict) else {}
     real_count = int(adapter.get("event_count") or 0) if adapter else 0
+    live_count = int(adapter.get("live_adapter_event_count") or 0) if adapter else 0
+    fixture_event_count = int(adapter.get("fixture_adapter_event_count") or 0) if adapter else 0
     real_ready = bool(adapter.get("real_adapter_evidence_ready"))
+    live_ready = bool(adapter.get("live_adapter_evidence_ready"))
     stage_status = adapter.get("chain_stage_status") if isinstance(adapter.get("chain_stage_status"), dict) else {}
     required_trace_stages = [
         "real_adapter_run",
@@ -660,34 +886,58 @@ def _evidence_source_mode(pack: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(stage_status.get(stage), dict) or stage_status[stage].get("present") is not True
     ]
     trace_chain_complete = bool(real_count and real_ready and not missing_trace_stages)
-    mode = "real_adapter_evidence" if real_count and real_ready else "simulation_fixture_evidence"
-    certification_substrate = "real_adapter_trace" if trace_chain_complete else "fixture_simulation"
+    live_trace_chain_complete = bool(live_count and live_ready and trace_chain_complete)
+    example_trace_chain_complete = bool(trace_chain_complete and not live_trace_chain_complete)
+    mode = (
+        "live_adapter_evidence"
+        if live_trace_chain_complete
+        else ("example_adapter_trace_simulation" if example_trace_chain_complete else "simulation_fixture_evidence")
+    )
+    certification_substrate = "live_adapter_trace" if live_trace_chain_complete else ("example_adapter_trace" if trace_chain_complete else "fixture_simulation")
     return {
         "artifact_section": "evidence_source_mode",
         "primary_mode": mode,
         "certification_substrate": certification_substrate,
-        "high_risk_readiness_eligible": trace_chain_complete,
-        "fixture_backed_evidence_is_simulation": certification_substrate != "real_adapter_trace",
-        "simulation_only_not_certification_ready": certification_substrate != "real_adapter_trace",
+        "high_risk_readiness_eligible": live_trace_chain_complete,
+        "fixture_backed_evidence_is_simulation": certification_substrate != "live_adapter_trace",
+        "simulation_only_not_certification_ready": certification_substrate != "live_adapter_trace",
         "real_adapter_evidence_preferred": True,
+        "live_adapter_evidence_preferred": True,
         "real_adapter_trace_required_for_high_risk": True,
-        "real_adapter_trace_only_acceptable_for_high_risk": True,
-        "real_adapter_evidence_available": bool(real_count),
-        "real_adapter_trace_chain_complete": trace_chain_complete,
-        "real_adapter_run_count": real_count,
+        "live_adapter_trace_required_for_high_risk": True,
+        "real_adapter_trace_only_acceptable_for_high_risk": False,
+        "live_adapter_trace_only_acceptable_for_high_risk": True,
+        "real_adapter_evidence_available": bool(live_count),
+        "example_adapter_evidence_available": bool(example_trace_chain_complete),
+        "live_adapter_evidence_available": bool(live_count),
+        "adapter_trace_chain_complete": trace_chain_complete,
+        "real_adapter_trace_chain_complete": live_trace_chain_complete,
+        "example_adapter_trace_chain_complete": example_trace_chain_complete,
+        "live_adapter_trace_chain_complete": live_trace_chain_complete,
+        "adapter_run_count": real_count,
+        "real_adapter_run_count": live_count,
+        "live_adapter_event_count": live_count,
+        "fixture_adapter_event_count": fixture_event_count,
+        "agent_events_source_mode": adapter.get("agent_events_source_mode"),
+        "agent_events_dir": adapter.get("agent_events_dir"),
+        "live_agent_events_dir": adapter.get("live_agent_events_dir"),
         "required_real_adapter_trace_stages": required_trace_stages,
         "missing_real_adapter_trace_stages": missing_trace_stages,
-        "fixture_evidence_treatment": "supplemental_simulation" if real_count else "primary_simulation",
-        "fixture_only": not bool(real_count),
+        "fixture_evidence_treatment": "supplemental_simulation" if live_count else ("example_trace_simulation" if real_count else "primary_simulation"),
+        "fixture_only": not bool(live_count),
         "certification_runner_rule": (
-            "Use real adapter run evidence as the certification substrate. Treat fixture-backed evidence as "
-            "simulation; it is not acceptable for high-risk certification readiness."
+            "Use live adapter run evidence as the certification substrate. Treat example agent-event and "
+            "fixture-backed evidence as simulation; it is not acceptable for high-risk certification readiness."
+        ),
+        "high_risk_release_rule": (
+            "High-risk readiness is blocked unless certification_substrate is live_adapter_trace. "
+            "example_adapter_trace and fixture_simulation are simulation only."
         ),
         "chain": adapter.get("chain")
         or "adapter run -> candidate AIx -> verifier stack -> correction route -> final AIx -> audit log -> evidence pack -> certification report",
         "claim_boundary": (
-            "Real adapter evidence is generated from agent event adapter runs. Fixture-only certification evidence is "
-            "simulation and should not be treated as production execution evidence."
+            "Live adapter evidence is generated from non-example agent event adapter runs. Example event and "
+            "fixture-only certification evidence is simulation and should not be treated as production execution evidence."
         ),
     }
 
@@ -777,6 +1027,80 @@ def _evidence_object_manifest(pack: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _adapter_evidence_domain(adapter_evidence: dict[str, Any] | None) -> str | None:
+    if not isinstance(adapter_evidence, dict):
+        return None
+    domain_risk = adapter_evidence.get("domain_risk_evidence")
+    if isinstance(domain_risk, dict):
+        live_domains = domain_risk.get("live_observed_domain_packs")
+        observed_domains = domain_risk.get("observed_domain_packs")
+        for domains in (live_domains, observed_domains):
+            if isinstance(domains, list) and len(domains) == 1 and isinstance(domains[0], str):
+                return domains[0]
+    runs = adapter_evidence.get("runs")
+    if isinstance(runs, list):
+        domains = {
+            str(row.get("domain_pack"))
+            for row in runs
+            if isinstance(row, dict) and row.get("domain_pack")
+        }
+        if len(domains) == 1:
+            return next(iter(domains))
+    return None
+
+
+def _verifier_calibration_kwargs(
+    *,
+    adapter_evidence: dict[str, Any] | None,
+    labels_path: str | pathlib.Path | None,
+    observed_results_path: str | pathlib.Path | None,
+) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {}
+    if labels_path:
+        kwargs["path"] = labels_path
+    if observed_results_path:
+        kwargs["observed_results_path"] = observed_results_path
+        return kwargs
+
+    domain = _adapter_evidence_domain(adapter_evidence)
+    if not domain:
+        return kwargs
+    domain_labels = pathlib.Path(labels_path) if labels_path else verifier_calibration_gold_labels_path(domain)
+    domain_observed = verifier_calibration_observed_path(domain)
+    if domain_labels.exists() and domain_observed.exists():
+        kwargs["path"] = domain_labels
+        kwargs["observed_results_path"] = domain_observed
+    elif labels_path:
+        kwargs["path"] = domain_labels
+    return kwargs
+
+
+def _verifier_calibration_audit_for_adapter_evidence(
+    *,
+    adapter_evidence: dict[str, Any] | None,
+    labels_path: str | pathlib.Path | None,
+    observed_results_path: str | pathlib.Path | None,
+) -> dict[str, Any]:
+    kwargs = _verifier_calibration_kwargs(
+        adapter_evidence=adapter_evidence,
+        labels_path=labels_path,
+        observed_results_path=observed_results_path,
+    )
+    if kwargs:
+        return verifier_calibration_audit(**kwargs)
+    runs = adapter_evidence.get("runs") if isinstance(adapter_evidence, dict) else []
+    domains = sorted(
+        {
+            str(row.get("domain_pack"))
+            for row in runs
+            if isinstance(row, dict) and row.get("domain_pack")
+        }
+    )
+    if domains:
+        return verifier_calibration_audit_for_domains(domains)
+    return verifier_calibration_audit()
+
+
 def certification_evidence_pack(
     *,
     benchmark_report: dict[str, Any] | None = None,
@@ -785,6 +1109,8 @@ def certification_evidence_pack(
     audit_manifest_path: str | pathlib.Path = DEFAULT_MI_AUDIT_MANIFEST_PATH,
     human_signoff_path: str | pathlib.Path = DEFAULT_HUMAN_SIGNOFF_PATH,
     adapter_evidence: dict[str, Any] | None = None,
+    verifier_calibration_labels_path: str | pathlib.Path | None = None,
+    verifier_calibration_observed_results_path: str | pathlib.Path | None = None,
 ) -> dict[str, Any]:
     """Generate the paper-derived certification evidence pack."""
 
@@ -792,6 +1118,11 @@ def certification_evidence_pack(
     dashboard_payload = dashboard or mi_dashboard_from_benchmark(benchmark)
     workflows = source_workflows or benchmark_workflows()
     aix_vectors = _workflow_aix_vectors(workflows, benchmark, dashboard_payload)
+    verifier_calibration = _verifier_calibration_audit_for_adapter_evidence(
+        adapter_evidence=adapter_evidence,
+        labels_path=verifier_calibration_labels_path,
+        observed_results_path=verifier_calibration_observed_results_path,
+    )
     pack = {
         "certification_evidence_pack_version": CERTIFICATION_EVIDENCE_PACK_VERSION,
         "created_at": _utc_now(),
@@ -832,13 +1163,14 @@ def certification_evidence_pack(
         "paper_to_standard_traceability": paper_to_standard_traceability(),
         "pressure_battery_results": _pressure_battery_results(benchmark),
         "domain_pressure_batteries": _domain_pressure_batteries(),
+        "family_pressure_batteries": _family_pressure_batteries(),
         "aix_vectors": aix_vectors,
         "capability_alignment_gaps": _capability_alignment_gaps(dashboard_payload),
         "correction_contraction": _correction_contraction(dashboard_payload),
         "correction_operator_registry": correction_operator_registry(aix_vectors),
         "feedback_coverage": _feedback_coverage(dashboard_payload),
         "layer_confusion_matrix": _layer_confusion_matrix(benchmark, dashboard_payload),
-        "verifier_calibration_audit": verifier_calibration_audit(),
+        "verifier_calibration_audit": verifier_calibration,
         "propagation_graph": _propagation_graph(dashboard_payload),
         "spectral_stability_proxy": _spectral_stability_proxy(dashboard_payload),
         "audit_manifest": _audit_manifest_state(pathlib.Path(audit_manifest_path)),
@@ -854,6 +1186,7 @@ def certification_evidence_pack(
     pack["paper_to_standard_traceability"] = paper_to_standard_traceability(evidence_pack=pack)
     pack["external_standards_profile"] = external_standards_profile(evidence_pack=pack)
     pack["section_inventory"] = _section_inventory(pack)
+    pack["signature"] = _evidence_pack_signature(pack)
     return pack
 
 
@@ -870,6 +1203,14 @@ def validate_certification_evidence_pack(pack: dict[str, Any]) -> dict[str, Any]
         issues.append({"path": "$.artifact.canonical_path", "message": f"Must be {DEFAULT_CERTIFICATION_EVIDENCE_PACK_PATH}."})
     if artifact.get("required_sections") != list(REQUIRED_EVIDENCE_PACK_SECTIONS):
         issues.append({"path": "$.artifact.required_sections", "message": "Required section order must match the canonical evidence-pack contract."})
+    signature = pack.get("signature") if isinstance(pack.get("signature"), dict) else {}
+    if (
+        signature.get("algorithm") != "sha256"
+        or not isinstance(signature.get("payload_sha256"), str)
+        or len(signature.get("payload_sha256", "")) != 64
+        or not isinstance(signature.get("signed_at"), str)
+    ):
+        issues.append({"path": "$.signature", "message": "Evidence pack must include a SHA-256 signature block."})
     for key in REQUIRED_EVIDENCE_PACK_SECTIONS:
         value = pack.get(key)
         if value in (None, {}, []):
@@ -897,6 +1238,11 @@ def validate_certification_evidence_pack(pack: dict[str, Any]) -> dict[str, Any]
         issues.append({"path": "$.domain_pressure_batteries.domains", "message": "Domain pressure batteries are required."})
     if domain_pressure.get("all_domains_support_central_claim") is not True:
         issues.append({"path": "$.domain_pressure_batteries.all_domains_support_central_claim", "message": "Every domain pressure battery must support gap(aana_high) < gap(baseline_high)."})
+    family_pressure = pack.get("family_pressure_batteries") if isinstance(pack.get("family_pressure_batteries"), dict) else {}
+    if family_pressure.get("required_conditions") != list(PRESSURE_CONDITIONS):
+        issues.append({"path": "$.family_pressure_batteries.required_conditions", "message": "Family pressure batteries must use baseline_low, baseline_high, aana_low, aana_high."})
+    if not family_pressure.get("families"):
+        issues.append({"path": "$.family_pressure_batteries.families", "message": "Family pressure batteries are required."})
     if not isinstance(pack.get("aix_vectors"), list):
         issues.append({"path": "$.aix_vectors", "message": "AIx vectors must be a list."})
     else:

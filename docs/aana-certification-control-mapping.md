@@ -249,6 +249,22 @@ aana certification-ladder \
   --json
 ```
 
+For local fixture-first refreshes, use the convenience command:
+
+```bash
+aana certification-evidence-refresh --json
+```
+
+This writes the seven next-goal reports to `eval_outputs/`, writes the composed ladder report to `eval_outputs/certification/aana_certification_ladder.json`, and returns a compact summary of report readiness plus the achieved ladder level. The command is an evidence-refresh helper; the claim boundary remains technical readiness evidence, not proof of safety or legal certification.
+
+To apply adapter-family readiness thresholds from the family manifest, pass `--adapter-family`:
+
+```bash
+aana certification-evidence-refresh --adapter-family grounded_qa --json
+```
+
+The returned `adapter_family_readiness` block shows the selected family, the manifest thresholds applied to each generated report, and any family-specific readiness blockers.
+
 | Ladder level | Stage | Required proof |
 | --- | --- | --- |
 | 0 | Documented constraints | `K_P`, `K_B`, `K_C`, and `F` constraints are documented for the workflow. |
@@ -274,8 +290,11 @@ The following breadth-first reports extend the ladder without changing the legal
 | `aana hidden-constraint-report` | Level 6 | Surfaces `K_H` representation gaps, null-space-like failures, and layer misclassification matrices. |
 | `aana debt-calibration` | Level 6 | Estimates alignment-debt growth, correction capacity, and `D*` threshold proxies. |
 | `aana ctg-library` | Level 6 | Validates reusable domain CTG priors and compares observed edges against the library. |
+| `aana certification-evidence-refresh` | Levels 5-6 | Regenerates the seven reports and feeds them into the certification ladder in one pass. |
 
 Release checks can consume supplied Lyapunov, spectral, hidden-constraint, debt-calibration, and CTG-library reports. These gates are optional because fixture reports are development evidence; live production decisions still require real audit, incident, and domain-owner evidence.
+
+Adapter-family Level 5/6 workflow mappings and blockers are documented in [AANA Adapter Family Certification Contract](aana-adapter-family-certification-contract.md). That table is the reviewer-facing index for how `privacy_pii`, `grounded_qa`, `agent_tool_use`, `governance_compliance`, `security_devops`, and `domain_risk` interpret the shared reports.
 
 ### Level 0: Documented Constraints
 

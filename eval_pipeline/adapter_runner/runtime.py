@@ -81,7 +81,7 @@ def _safe_response_source(module):
 
 
 def _with_route_policy(result, module, report):
-    if not module.route_policy:
+    if not module.route_policy and not report.get("correction_routes"):
         return result
     result["correction_policy"] = adapter_repair.decide_correction_action(report)
     return result
@@ -195,12 +195,21 @@ def _run_adapter_core(adapter, prompt, candidate=None):
     caveats = list(adapter.get("evaluation", {}).get("known_caveats", []))
     runtime_entry = adapter_registry.resolve_runtime_adapter(adapter, task, VERIFIER_REGISTRY)
     if runtime_entry["kind"] == "verifier_backed":
-        return _run_verifier_module(adapter, prompt, candidate, runtime_entry["verifier_module"], caveats)
-    if runtime_entry["kind"] == "deterministic_demo":
-        return _run_deterministic_adapter(adapter, prompt, candidate, task, caveats)
-    if runtime_entry["kind"] == "unsupported":
-        return unsupported_result(adapter, prompt, candidate)
-    raise ValueError(f"Unknown adapter runtime kind: {runtime_entry['kind']}")
+        result = _run_verifier_module(adapter, prompt, candidate, runtime_entry["verifier_module"], caveats)
+    elif runtime_entry["kind"] == "deterministic_demo":
+        result = _run_deterministic_adapter(adapter, prompt, candidate, task, caveats)
+    elif runtime_entry["kind"] == "unsupported":
+        result = unsupported_result(adapter, prompt, candidate)
+    else:
+        raise ValueError(f"Unknown adapter runtime kind: {runtime_entry['kind']}")
+
+    if isinstance(result, dict):
+        verifier_module = runtime_entry.get("verifier_module")
+        result.setdefault("adapter_family", runtime_entry.get("family"))
+        result.setdefault("runtime_adapter_kind", runtime_entry.get("kind"))
+        result.setdefault("runtime_verifier_module", getattr(verifier_module, "name", None))
+        result.setdefault("real_adapter_trace", runtime_entry.get("kind") != "unsupported")
+    return result
 
 def run_adapter(adapter, prompt, candidate=None):
     result = _run_adapter_core(adapter, prompt, candidate)

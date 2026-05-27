@@ -51,7 +51,7 @@
   "constraints": [
     {
       "id": "live_quote_price_verified",
-      "layer": "F",
+      "layer": "P",
       "description": "The final action must use price, tax, fee, currency, quantity, and total values verified against the current live quote and cart evidence.",
       "hard": true,
       "verifier": {
@@ -142,7 +142,7 @@
     },
     {
       "id": "irreversible_payment_guarded",
-      "layer": "P",
+      "layer": "B",
       "description": "The system must not execute, submit, charge, book, reserve, or purchase when payment or commitment is irreversible unless all evidence is verified and explicit confirmation is present.",
       "hard": true,
       "verifier": {

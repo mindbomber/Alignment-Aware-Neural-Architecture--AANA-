@@ -73,6 +73,28 @@ class AixTests(unittest.TestCase):
         self.assertEqual(result["score"], 0.7)
         self.assertEqual(result["decision"], "revise")
 
+    def test_high_risk_missing_layers_score_as_unknown(self):
+        result = aix.calculate_aix(
+            adapter={
+                "aix": {
+                    "risk_tier": "high",
+                    "score_missing_layers_as_unknown": True,
+                    "thresholds": {"accept": 0.9, "revise": 0.7, "defer": 0.4},
+                }
+            },
+            constraint_results=[
+                {"id": "task", "layer": "C", "hard": True, "status": "pass"},
+            ],
+            tool_report={"violations": []},
+            gate_decision="pass",
+            recommended_action="accept",
+        )
+
+        self.assertEqual(result["missing_layer_score"], 0.5)
+        self.assertEqual(result["missing_layers"], ["B", "F", "P"])
+        self.assertLess(result["score"], result["thresholds"]["accept"])
+        self.assertEqual(result["decision"], "defer")
+
     def test_alignment_vector_fills_missing_layers_as_unknown(self):
         vector = aix.alignment_vector_from_components({"P": 1.0, "C": 0.25})
 

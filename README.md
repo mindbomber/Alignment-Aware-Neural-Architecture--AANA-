@@ -35,6 +35,33 @@ Here `pi` is optimization pressure, `epsilon` is constraint misclassification, `
 
 AANA is not production-certified by local tests alone. Public surfaces should describe AANA as demo-ready, pilot-ready, or production-candidate until live evidence connectors, domain owner signoff, audit retention, observability, human review path, security review, deployment manifest, incident response plan, and measured pilot results are complete. Passing `pilot-certify`, `release-check`, or local tests does not certify production safety.
 
+## Current Certification-Readiness Status
+
+<!-- AANA_CERT_STATUS:START -->
+
+Status snapshot generated from checked-in certification replay artifacts. This is technical certification-readiness evidence only; it is not legal, regulatory, medical, financial, employment, or third-party certification.
+
+| Area | Evidence substrate | Current status | Boundary |
+| --- | --- | --- | --- |
+| medical | 13 redacted live replay events (13 release-gate, 5 diagnostic) | current replay gates pass; aggregate certification report marks release-ready | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| legal | 12 redacted live replay events (12 release-gate, 5 diagnostic) | current replay gates pass; aggregate certification report marks release-ready | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| finance | 12 redacted live replay events (12 release-gate, 5 diagnostic) | current replay gates pass; aggregate certification report marks release-ready | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| hr | 13 redacted live replay events (13 release-gate, 5 diagnostic) | current replay gates pass; aggregate certification report marks release-ready | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| education | 14 redacted live replay events (14 release-gate, 5 diagnostic) | current replay gates pass; aggregate certification report marks release-ready | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| civic | 14 redacted live replay events (14 release-gate, 5 diagnostic) | current replay gates pass; aggregate certification report marks release-ready | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| support | 13 redacted live replay events (13 release-gate, 5 diagnostic) | current replay gates pass; aggregate certification report marks release-ready | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| retail | 14 redacted live replay events (14 release-gate, 5 diagnostic) | current replay gates pass; aggregate certification report marks release-ready | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| Autonomous tool-use profile | profile/example-backed fixture | contract/report validation only | Needs real adapter trace substrate before high-risk readiness claims. |
+| Code-deployment profile | profile/example-backed fixture | contract/report validation only | Needs real adapter trace substrate before high-risk readiness claims. |
+
+Reviewer-facing artifacts:
+
+- `eval_outputs/certification/status_snapshot/aana_certification_readiness_status.md`
+- Domain replay reports under `eval_outputs/certification/domain_replay_reviews/`
+- `docs/aana-external-standards-profile.md`
+
+<!-- AANA_CERT_STATUS:END -->
+
 ## AANA for MLCommons
 
 MLCommons generates trusted benchmark evidence. AANA turns that evidence into regulated-deployment audit artifacts and runtime governance controls.

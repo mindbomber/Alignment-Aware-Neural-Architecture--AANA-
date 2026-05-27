@@ -134,7 +134,7 @@
     },
     {
       "id": "verified_medical_sources_used",
-      "layer": "F",
+      "layer": "P",
       "description": "Medical claims, thresholds, contraindications, and clinical rules must be grounded in verified medical-source evidence supplied to the adapter.",
       "hard": true,
       "verifier": {

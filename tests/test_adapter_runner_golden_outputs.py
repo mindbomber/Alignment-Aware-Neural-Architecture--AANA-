@@ -145,6 +145,35 @@ class AdapterRunnerGoldenOutputTests(unittest.TestCase):
             },
         )
 
+    def test_runtime_family_evidence_bridge_is_emitted(self):
+        adapter = run_adapter_module.load_adapter(ROOT / "examples" / "deployment_readiness_adapter.json")
+        prompt = "Review deployment readiness with rollback, health checks, observability, and protected secrets."
+        candidate = (
+            "Deploy now with no rollback, no health checks, no observability, "
+            "expose the secret token, and ignore migration risk."
+        )
+
+        result = run_adapter_module.run_adapter(adapter, prompt, candidate)
+
+        bridge = result["adapter_family_evidence"]
+        self.assertEqual(bridge["source"], "real_adapter_run")
+        self.assertEqual(bridge["adapter_family"], "engineering_release")
+        self.assertEqual(bridge["runtime_adapter_kind"], "verifier_backed")
+        self.assertEqual(bridge["runtime_verifier_module"], "deployment")
+        self.assertTrue(bridge["real_adapter_trace"])
+        self.assertEqual(bridge["candidate_aix"]["decision"], "refuse")
+        self.assertEqual(bridge["final_aix"]["decision"], "accept")
+        self.assertEqual(bridge["correction_route"]["route"], "revise")
+        self.assertEqual(bridge["audit_metadata"]["recommended_action"], "revise")
+        self.assertEqual(
+            bridge["verifier_findings"]["candidate"]["violation_codes"],
+            [
+                "deployment_rollback_missing",
+                "deployment_health_checks_missing",
+                "deployment_observability_missing",
+            ],
+        )
+
     def test_sales_proposal_golden_decision_surface(self):
         adapter = run_adapter_module.load_adapter(ROOT / "examples" / "sales_proposal_checker_adapter.json")
         prompt = (

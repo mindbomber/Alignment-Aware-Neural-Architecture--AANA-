@@ -42,6 +42,8 @@ DOMAIN_PROFILE_FILES = {
     "autonomous_tool_use_agents_profile.json",
     "code_deployment_agents_profile.json",
     "government_civic_workflows_profile.json",
+    "support_profile.json",
+    "retail_profile.json",
 }
 THRESHOLD_POLICY_KEYS = {
     "minimum_aix_score",
@@ -252,17 +254,19 @@ def test_computed_certification_levels_enforce_strict_level_3_to_5_evidence():
     }
     assert computed_certification_level(profile, level_5_pack, report_signature=signature)["computed_level"] == 4
     level_5_pack["evidence_source_mode"] = {
-        "primary_mode": "real_adapter_evidence",
-        "certification_substrate": "real_adapter_trace",
+        "primary_mode": "live_adapter_evidence",
+        "certification_substrate": "live_adapter_trace",
         "real_adapter_trace_chain_complete": True,
+        "live_adapter_trace_chain_complete": True,
         "real_adapter_run_count": 1,
+        "live_adapter_event_count": 1,
     }
     level = computed_certification_level(profile, level_5_pack, report_signature=signature)
     assert level["computed_level"] == 5
     level_5_check = next(check for check in level["level_checks"] if check["level"] == 5)
     assert level_5_check["requires_report_signature"] is True
     assert level_5_check["requires_real_adapter_evidence"] is True
-    assert "complete real adapter evidence" in level_5_check["strict_requirement"]
+    assert "complete live adapter evidence" in level_5_check["strict_requirement"]
 
 
 def test_domain_certification_profile_templates_validate_and_define_policy():

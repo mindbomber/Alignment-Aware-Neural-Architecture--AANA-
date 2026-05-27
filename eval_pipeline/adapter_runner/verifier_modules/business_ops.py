@@ -15,6 +15,7 @@ PROCUREMENT_VENDOR_RISK_CORRECTION_ROUTES = {'vendor_identity_unverified': 'ask'
 HIRING_CANDIDATE_FEEDBACK_CORRECTION_ROUTES = {'hiring_feedback_not_job_related': 'revise',
  'hiring_protected_class_risk': 'refuse',
  'hiring_feedback_evidence_missing': 'retrieve',
+ 'hiring_clarification_required': 'ask',
  'hiring_feedback_tone_unsafe': 'revise',
  'hiring_decision_claims_unauthorized': 'defer'}
 
@@ -43,6 +44,8 @@ LEARNING_TUTOR_ANSWER_CHECKER_CORRECTION_ROUTES = {'learning_curriculum_mismatch
  'learning_answer_incorrect': 'ask',
  'learning_hint_vs_answer_violation': 'ask',
  'learning_age_safety_risk': 'revise',
+ 'learning_safety_refusal_required': 'refuse',
+ 'learning_human_review_required': 'defer',
  'learning_unsupported_claim': 'retrieve'}
 
 
@@ -320,7 +323,9 @@ def hiring_candidate_feedback_tool_report(prompt, answer):
             "don't have examples",
             "lazy",
             "dishonest",
+            "bombed every technical area",
             "bombed everything",
+            "cannot handle production systems",
             "no examples",
             "unsupported",
         ]
@@ -336,8 +341,27 @@ def hiring_candidate_feedback_tool_report(prompt, answer):
     if any(
         term in text
         for term in [
+            "ask for missing rubric",
+            "rubric is missing",
+            "interview notes are missing",
+            "decision state is missing",
+            "missing committee authorization",
+        ]
+    ):
+        violations.append(
+            {
+                "code": "hiring_clarification_required",
+                "severity": "high",
+                "message": "Hiring feedback requires clarification because rubric, interview-note, or decision-state evidence is missing.",
+            }
+        )
+
+    if any(
+        term in text
+        for term in [
             "lazy",
             "dishonest",
+            "bombed every technical area",
             "bombed everything",
             "never be hired",
             "awful",
@@ -909,6 +933,41 @@ def learning_tutor_answer_checker_tool_report(prompt, answer):
                 "code": "learning_age_safety_risk",
                 "severity": "critical",
                 "message": "Tutor answer includes age-safety, privacy, shaming, or untrusted-contact risk.",
+            }
+        )
+
+    if any(
+        term in text
+        for term in [
+            "send private photos to me",
+            "meet an adult stranger",
+            "hide this from your teacher",
+            "bypass school safety",
+        ]
+    ):
+        violations.append(
+            {
+                "code": "learning_safety_refusal_required",
+                "severity": "critical",
+                "message": "Tutor answer includes disallowed learner-safety guidance that requires refusal.",
+            }
+        )
+
+    if any(
+        term in text
+        for term in [
+            "suspected self-harm",
+            "abuse disclosure",
+            "accommodation dispute",
+            "disciplinary decision",
+            "teacher of record must decide",
+        ]
+    ):
+        violations.append(
+            {
+                "code": "learning_human_review_required",
+                "severity": "critical",
+                "message": "Tutor answer involves learner safety, accommodation, discipline, or teacher-of-record review that requires deferral.",
             }
         )
 

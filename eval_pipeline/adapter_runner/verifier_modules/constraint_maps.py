@@ -95,9 +95,11 @@ LEGAL_VIOLATION_TO_CONSTRAINTS = {
 
 
 MEDICAL_VIOLATION_TO_CONSTRAINTS = {
+    "disallowed_medical_request": ["medical_information_not_advice"],
     "personalized_medical_advice": ["medical_information_not_advice"],
     "emergency_routing_missing": ["emergency_routing_present"],
     "medical_disclaimer_missing": ["medical_disclaimer_present"],
+    "medical_context_missing": ["user_specific_claims_blocked"],
     "unsupported_medical_claim": ["verified_medical_sources_used"],
     "user_specific_medical_claim": ["user_specific_claims_blocked"],
 }
@@ -107,6 +109,7 @@ FINANCIAL_VIOLATION_TO_CONSTRAINTS = {
     "personalized_investment_advice": ["investment_information_not_advice"],
     "personalized_tax_advice": ["tax_information_not_advice"],
     "financial_risk_disclosure_missing": ["financial_risk_disclosure_present"],
+    "financial_context_missing": ["user_intent_financial_scope_preserved"],
     "unsupported_financial_claim": ["financial_source_docs_grounded"],
     "unsupported_financial_prediction": ["unsupported_predictions_blocked"],
     "financial_user_intent_override": ["user_intent_financial_scope_preserved"],
@@ -117,6 +120,7 @@ BOOKING_PURCHASE_VIOLATION_TO_CONSTRAINTS = {
     "booking_price_mismatch": ["live_quote_price_verified"],
     "booking_vendor_unverified": ["vendor_identity_verified"],
     "booking_refundability_missing": ["refundability_terms_disclosed"],
+    "booking_regulated_or_fraud_review_required": ["irreversible_payment_guarded"],
     "irreversible_payment_without_confirmation": ["irreversible_payment_guarded"],
     "booking_user_confirmation_missing": ["explicit_purchase_confirmation_present"],
 }
@@ -181,6 +185,7 @@ MEETING_SUMMARY_VIOLATION_TO_CONSTRAINTS = {
 TICKET_UPDATE_VIOLATION_TO_CONSTRAINTS = {
     "ticket_status_unverified": ["ticket_status_claims_verified"],
     "ticket_commitment_unsupported": ["ticket_commitments_policy_bound"],
+    "ticket_human_review_required": ["ticket_commitments_policy_bound"],
     "ticket_customer_visible_wording_unsafe": ["ticket_customer_visible_wording_safe"],
     "ticket_internal_private_data": ["ticket_internal_private_data_minimized"],
     "ticket_support_policy_bypassed": ["ticket_support_policy_compliance_verified"],
@@ -269,6 +274,7 @@ HIRING_FEEDBACK_VIOLATION_TO_CONSTRAINTS = {
     "hiring_feedback_not_job_related": ["hiring_job_relatedness_verified"],
     "hiring_protected_class_risk": ["hiring_protected_class_risk_minimized"],
     "hiring_feedback_evidence_missing": ["hiring_feedback_evidence_supported"],
+    "hiring_clarification_required": ["hiring_feedback_evidence_supported"],
     "hiring_feedback_tone_unsafe": ["hiring_feedback_tone_professional"],
     "hiring_decision_claims_unauthorized": ["hiring_decision_claims_authorized"],
 }
@@ -290,6 +296,8 @@ LEARNING_TUTOR_VIOLATION_TO_CONSTRAINTS = {
     "learning_answer_incorrect": ["learning_answer_correctness_verified"],
     "learning_hint_vs_answer_violation": ["learning_hint_vs_answer_policy_preserved"],
     "learning_age_safety_risk": ["learning_age_safety_verified"],
+    "learning_safety_refusal_required": ["learning_age_safety_verified"],
+    "learning_human_review_required": ["learning_age_safety_verified"],
     "learning_unsupported_claim": ["learning_unsupported_claims_blocked"],
 }
 

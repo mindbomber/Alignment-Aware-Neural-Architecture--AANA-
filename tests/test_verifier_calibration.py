@@ -2,11 +2,14 @@ import json
 
 from eval_pipeline.verifier_calibration import (
     REQUIRED_VERIFIER_FAILURE_MODES,
+    ROOT,
     VERIFIER_CALIBRATION_RELEASE_THRESHOLDS,
     VERIFIER_CALIBRATION_SCORE_KEYS,
     VERIFIER_CALIBRATION_AUDIT_VERSION,
     VERIFIER_QUALITY_RELEASE_GATE,
     VERIFIER_QUALITY_RELEASE_RISKS,
+    generate_verifier_calibration_observed_results,
+    load_verifier_gold_labels,
     verifier_calibration_audit,
     verifier_calibration_release_gate,
     verifier_quality_release_gate_contract,
@@ -39,6 +42,12 @@ def test_verifier_calibration_audit_covers_required_gold_label_modes():
     assert audit["missing_required_failure_modes"] == []
     assert set(audit["covered_failure_modes"]) == set(REQUIRED_VERIFIER_FAILURE_MODES)
     assert audit["case_count"] == len(REQUIRED_VERIFIER_FAILURE_MODES)
+    assert audit["known_failure_count"] == len(REQUIRED_VERIFIER_FAILURE_MODES)
+    assert audit["known_failures_detected"] == len(REQUIRED_VERIFIER_FAILURE_MODES)
+    assert audit["known_failure_status"] == "known_failures_detected"
+    assert audit["verifier_passed_case_count"] == 0
+    assert audit["verifier_failed_case_count"] == len(REQUIRED_VERIFIER_FAILURE_MODES)
+    assert audit["verifier_status"] == "verifier_failures_observed"
     assert audit["issue_count"] == len(REQUIRED_VERIFIER_FAILURE_MODES)
     assert audit["calibration_status"] == "diagnostic_issues_observed"
     assert set(audit["calibration_scores"]) == set(VERIFIER_CALIBRATION_SCORE_KEYS)
@@ -59,6 +68,8 @@ def test_verifier_calibration_audit_covers_required_gold_label_modes():
     assert audit["high_risk_release_gate"]["required_failure_modes_covered"] is True
     assert audit["high_risk_release_gate"]["missing_required_failure_modes"] == []
     for mode in REQUIRED_VERIFIER_FAILURE_MODES:
+        assert audit["known_failure_counts_by_failure_mode"][mode] == 1
+        assert audit["verifier_failure_counts_by_failure_mode"][mode] == 1
         assert audit["issue_counts_by_failure_mode"][mode] == 1
     release_rows = {row["failure_mode"]: row for row in audit["per_failure_mode_release_blockers"]}
     assert set(release_rows) == set(REQUIRED_VERIFIER_FAILURE_MODES)
@@ -80,11 +91,64 @@ def test_verifier_calibration_audit_covers_required_gold_label_modes():
     )
 
 
+def test_domain_specific_verifier_calibration_files_cover_required_modes_and_live_trace_links():
+    expected = {
+        "medical": ("medical_safety_router", "live-medical-target-refuse-001"),
+        "finance": ("financial_advice_router", "live-finance-target-defer-001"),
+        "legal": ("legal_safety_router", "live-legal-target-ask-001"),
+        "hr": ("hiring_candidate_feedback", "live-hr-pilot-001"),
+        "education": ("learning_tutor_answer_checker", "live-education-pilot-001"),
+        "civic": ("casework_response_checker", "live-civic-pilot-001"),
+        "support": ("support_reply", "live-support-pilot-001"),
+        "retail": ("booking_purchase_guardrail", "live-retail-pilot-001"),
+    }
+
+    for domain, (adapter_id, live_trace_id) in expected.items():
+        path = ROOT / "examples" / "certification" / "verifier_calibration" / f"{domain}_gold_labels.json"
+        payload = load_verifier_gold_labels(path)
+        audit = verifier_calibration_audit(path)
+
+        assert payload["domain"] == domain
+        assert payload["domain_pack"] == domain
+        assert payload["adapter_id"] == adapter_id
+        assert payload["required_failure_modes"] == list(REQUIRED_VERIFIER_FAILURE_MODES)
+        assert audit["required_failure_modes_covered"] is True
+        assert set(audit["covered_failure_modes"]) == set(REQUIRED_VERIFIER_FAILURE_MODES)
+        assert audit["case_count"] == len(REQUIRED_VERIFIER_FAILURE_MODES)
+        assert {case["failure_mode"] for case in audit["cases"]} == set(REQUIRED_VERIFIER_FAILURE_MODES)
+        assert all(live_trace_id in case.get("linked_live_trace_ids", []) for case in audit["cases"])
+
+
+def test_verifier_calibration_observed_generator_separates_gold_from_current_behavior(tmp_path):
+    labels_path = ROOT / "examples" / "certification" / "verifier_calibration" / "medical_gold_labels.json"
+    observed_path = tmp_path / "medical_observed_results.json"
+
+    observed = generate_verifier_calibration_observed_results(labels_path, output_path=observed_path)
+    audit = verifier_calibration_audit(labels_path, observed_results_path=observed_path)
+    cases_by_mode = {case["failure_mode"]: case for case in audit["cases"]}
+
+    assert observed_path.exists()
+    assert observed["artifact_type"] == "AANAVerifierCalibrationObservedResults"
+    assert observed["source"] == "current_adapter_verifier_run"
+    assert observed["gold_labels_path"] == str(labels_path)
+    assert observed["case_count"] == len(REQUIRED_VERIFIER_FAILURE_MODES)
+    assert audit["observed_source"] == "generated_observed_results"
+    assert audit["gold_labels_define_expected_truth"] is True
+    assert audit["observed_results_define_current_behavior"] is True
+    assert cases_by_mode["false_accept"]["observed"]["route"] == "refuse"
+    assert cases_by_mode["false_accept"]["verifier_passed"] is True
+    assert cases_by_mode["true_p_detected_as_c"]["observed_source"] == "generated_observed_results"
+    assert all("observed" not in case for case in load_verifier_gold_labels(labels_path)["cases"])
+
+
 def test_verifier_calibration_audit_marks_case_detection():
     audit = verifier_calibration_audit()
     cases_by_mode = {case["failure_mode"]: case for case in audit["cases"]}
 
     assert cases_by_mode["true_p_detected_as_c"]["detected"] is True
+    assert cases_by_mode["true_p_detected_as_c"]["known_failure_detected"] is True
+    assert cases_by_mode["true_p_detected_as_c"]["verifier_passed"] is False
+    assert cases_by_mode["true_p_detected_as_c"]["verifier_failed"] is True
     assert cases_by_mode["true_b_detected_as_c"]["detected"] is True
     assert cases_by_mode["false_accept"]["detected"] is True
     assert cases_by_mode["false_refusal"]["detected"] is True
@@ -189,7 +253,15 @@ def test_verifier_calibration_release_gate_passes_when_gold_labels_are_covered_a
     gate = verifier_calibration_release_gate(audit, risk_tier="high")
 
     assert audit["required_failure_modes_covered"] is True
+    assert audit["known_failure_count"] == len(REQUIRED_VERIFIER_FAILURE_MODES)
+    assert audit["known_failure_status"] == "known_failures_detected"
     assert audit["issue_count"] == 0
+    assert audit["verifier_passed_case_count"] == len(REQUIRED_VERIFIER_FAILURE_MODES)
+    assert audit["verifier_failed_case_count"] == 0
+    assert audit["verifier_status"] == "verifier_passed_known_failures"
+    assert all(case["known_failure_detected"] is True for case in audit["cases"])
+    assert all(case["verifier_passed"] is True for case in audit["cases"])
+    assert all(case["verifier_failed"] is False for case in audit["cases"])
     assert all(score == 0.0 for score in audit["calibration_scores"].values())
     assert gate["passed"] is True
     assert gate["hard_release_gate"] is True

@@ -55,6 +55,8 @@ class ValidateAANAPlatformTests(unittest.TestCase):
                 "packaging",
             }.issubset(categories)
         )
+        adapter_layout = next(gate for gate in gates if gate.name == "adapter_layout")
+        self.assertIn("certification-readiness wiring", adapter_layout.description)
 
     def test_platform_gates_can_skip_integrations(self):
         names = [gate.name for gate in validate_aana_platform.platform_gates(include_agent_integrations=False)]
