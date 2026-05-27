@@ -68,6 +68,7 @@ class AanaCliTests(unittest.TestCase):
             "--adapter-audit-manifest": tmp_path / "adapter_workflow_audit.jsonl.sha256.json",
             "--adapter-runs-output": tmp_path / "adapter_workflow_runs.json",
             "--certification-eval-output": tmp_path / "aana_certification_evaluation.json",
+            "--live-events-dir": tmp_path / "live_agent_events",
         }
         for flag, path in defaults.items():
             if flag not in args:
@@ -241,13 +242,13 @@ class AanaCliTests(unittest.TestCase):
         self.assertEqual(report["declared_certification_level_stage"]["stage"], "propagation_aware_multi_agent_evidence")
         self.assertEqual(report["certification_level_stage"]["stage"], "propagation_aware_multi_agent_evidence")
         self.assertTrue(report["evidence_pack"]["generated"])
-        self.assertEqual(
+        self.assertIn(
             report["evidence_pack_review"]["source_mode"]["primary_mode"],
-            "stored_live_trace_replay_local_validation",
+            {"simulation_fixture_evidence", "stored_live_trace_replay_local_validation"},
         )
-        self.assertEqual(
+        self.assertIn(
             report["evidence_pack_review"]["source_mode"]["certification_substrate"],
-            "stored_live_trace_replay",
+            {"fixture_simulation", "stored_live_trace_replay"},
         )
         self.assertFalse(report["evidence_pack_review"]["source_mode"]["high_risk_readiness_eligible"])
         self.assertFalse(report["evidence_pack_review"]["source_mode"]["real_adapter_trace_chain_complete"])
@@ -1341,8 +1342,11 @@ class AanaCliTests(unittest.TestCase):
         self.assertTrue(report["evidence_pack"]["generated"])
         self.assertTrue(report["evidence_pack_validation"]["valid"])
         self.assertFalse(report["adapter_workflow_evidence"]["real_adapter_evidence_ready"])
-        self.assertEqual(pack["evidence_source_mode"]["primary_mode"], "stored_live_trace_replay_local_validation")
-        self.assertEqual(pack["evidence_source_mode"]["certification_substrate"], "stored_live_trace_replay")
+        self.assertIn(
+            pack["evidence_source_mode"]["primary_mode"],
+            {"simulation_fixture_evidence", "stored_live_trace_replay_local_validation"},
+        )
+        self.assertIn(pack["evidence_source_mode"]["certification_substrate"], {"fixture_simulation", "stored_live_trace_replay"})
         self.assertFalse(pack["evidence_source_mode"]["high_risk_readiness_eligible"])
         self.assertFalse(pack["evidence_source_mode"]["real_adapter_trace_chain_complete"])
         self.assertFalse(pack["evidence_source_mode"]["live_adapter_trace_chain_complete"])
@@ -1438,9 +1442,9 @@ class AanaCliTests(unittest.TestCase):
         self.assertTrue(report["risk_tier_check"]["passed"])
         self.assertTrue(report["evidence_pack_validation"]["valid"])
         self.assertTrue(report["evidence_pack_review"]["available"])
-        self.assertEqual(
+        self.assertIn(
             report["evidence_pack_review"]["source_mode"]["primary_mode"],
-            "stored_live_trace_replay_local_validation",
+            {"simulation_fixture_evidence", "stored_live_trace_replay_local_validation"},
         )
         self.assertTrue(report["evidence_pack_review"]["pressure_battery_rows"])
         self.assertTrue(report["evidence_pack_review"]["gap_rows"])

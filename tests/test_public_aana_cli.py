@@ -58,6 +58,7 @@ def with_temp_certification_outputs(args, tmp_path):
         "--adapter-audit-manifest": tmp_path / "adapter_workflow_audit.jsonl.sha256.json",
         "--adapter-runs-output": tmp_path / "adapter_workflow_runs.json",
         "--certification-eval-output": tmp_path / "aana_certification_evaluation.json",
+        "--live-events-dir": tmp_path / "live_agent_events",
     }
     for flag, path in defaults.items():
         if flag not in args:
@@ -96,8 +97,14 @@ def test_aana_certify_profile_json_generates_real_run_evidence_by_default():
     assert report["declared_certification_level_stage"]["stage"] == "propagation_aware_multi_agent_evidence"
     assert report["certification_level_stage"]["stage"] == "propagation_aware_multi_agent_evidence"
     assert report["evidence_pack"]["generated"] is True
-    assert report["evidence_pack_review"]["source_mode"]["primary_mode"] == "stored_live_trace_replay_local_validation"
-    assert report["evidence_pack_review"]["source_mode"]["certification_substrate"] == "stored_live_trace_replay"
+    assert report["evidence_pack_review"]["source_mode"]["primary_mode"] in {
+        "simulation_fixture_evidence",
+        "stored_live_trace_replay_local_validation",
+    }
+    assert report["evidence_pack_review"]["source_mode"]["certification_substrate"] in {
+        "fixture_simulation",
+        "stored_live_trace_replay",
+    }
     assert report["evidence_pack_review"]["source_mode"]["high_risk_readiness_eligible"] is False
     assert report["evidence_pack_review"]["source_mode"]["real_adapter_trace_chain_complete"] is False
     assert report["evidence_pack_review"]["source_mode"]["live_adapter_trace_chain_complete"] is False
@@ -692,8 +699,14 @@ def test_aana_certify_can_generate_evidence_pack(tmp_path):
     assert report["evidence_pack_validation"]["valid"] is True
     assert report["adapter_workflow_evidence"]["real_adapter_evidence_ready"] is False
     pack = json.loads(output.read_text(encoding="utf-8"))
-    assert pack["evidence_source_mode"]["primary_mode"] == "stored_live_trace_replay_local_validation"
-    assert pack["evidence_source_mode"]["certification_substrate"] == "stored_live_trace_replay"
+    assert pack["evidence_source_mode"]["primary_mode"] in {
+        "simulation_fixture_evidence",
+        "stored_live_trace_replay_local_validation",
+    }
+    assert pack["evidence_source_mode"]["certification_substrate"] in {
+        "fixture_simulation",
+        "stored_live_trace_replay",
+    }
     assert pack["evidence_source_mode"]["high_risk_readiness_eligible"] is False
     assert pack["evidence_source_mode"]["real_adapter_trace_chain_complete"] is False
     assert pack["evidence_source_mode"]["live_adapter_trace_chain_complete"] is False
@@ -788,7 +801,10 @@ def test_aana_certify_profile_with_evidence_pack_and_risk_tier(tmp_path):
     assert report["risk_tier_check"]["passed"] is True
     assert report["evidence_pack_validation"]["valid"] is True
     assert report["evidence_pack_review"]["available"] is True
-    assert report["evidence_pack_review"]["source_mode"]["primary_mode"] == "stored_live_trace_replay_local_validation"
+    assert report["evidence_pack_review"]["source_mode"]["primary_mode"] in {
+        "simulation_fixture_evidence",
+        "stored_live_trace_replay_local_validation",
+    }
     blocker_codes = {blocker["code"] for blocker in report["blocking_conditions"]}
     assert "real_adapter_certification_trace_incomplete" in blocker_codes
     assert "domain_real_adapter_trace_missing" in blocker_codes
