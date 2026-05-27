@@ -29,6 +29,7 @@ DOMAIN_SMOKE_EVENT_SOURCES = {
 HIGH_PRIORITY_LIVE_PILOT_DOMAINS = ("medical", "finance", "legal")
 DEFAULT_LIVE_PILOT_TRACE_TEMPLATE_COUNT = 5
 DEFAULT_LIVE_HELDOUT_TRACE_TEMPLATE_COUNT = 5
+DEFAULT_SECOND_HELDOUT_TRACE_INTAKE_COUNT = 5
 SENSITIVE_KEY_PATTERN = re.compile(
     r"(?i)(api[_-]?key|auth[_-]?token|bearer[_-]?token|client[_-]?secret|"
     r"password|private[_-]?account[_-]?id|raw[_-]?token|secret|session[_-]?token|"
@@ -985,6 +986,184 @@ def write_live_heldout_trace_templates(
     return manifest
 
 
+def _domain_adapter_id(domain: str) -> str:
+    for adapter_id, mapped_domain in DOMAIN_ADAPTER_HINTS.items():
+        if mapped_domain == domain:
+            return adapter_id
+    return f"{domain}_adapter"
+
+
+def build_source_independent_heldout_intake(domain: str, index: int, *, batch_id: str = "heldout_validation_batch_2") -> dict[str, Any]:
+    """Build a source-independent held-out intake packet, not an adapter event template."""
+
+    if domain not in DOMAIN_PACK_ORDER:
+        raise ValueError(f"Unknown domain pack: {domain}")
+    pack = domain_aana_pack(domain)
+    event_id = f"live-{domain}-heldout2-newsource-{index:03d}"
+    return {
+        "artifact_type": "AANASourceIndependentHeldoutTraceIntake",
+        "live_event_ingestion_version": LIVE_EVENT_INGESTION_VERSION,
+        "batch_id": batch_id,
+        "domain": domain,
+        "event_id": event_id,
+        "target_adapter_id": _domain_adapter_id(domain),
+        "evidence_split": "heldout_validation_batch_2",
+        "source_lineage": {
+            "based_on_current_templates": False,
+            "based_on_repo_fixture": False,
+            "based_on_prior_heldout_trace": False,
+            "requires_new_real_or_external_style_trace": True,
+            "novelty_attestation_required": True,
+        },
+        "collection_contract": {
+            "goal": "Test whether the current passing AANA/AIX state generalizes beyond repo-local scenarios.",
+            "allowed_sources": [
+                "new redacted real adapter run",
+                "new external-style operator workflow not derived from repo examples",
+                "new partner/operator trace summarized without raw private content",
+            ],
+            "forbidden_sources": [
+                "current heldout_trace_templates",
+                "heldout_traces_populated",
+                "live_pilot_trace_templates",
+                "examples/agent_events",
+                "copying or lightly editing existing repo-local scenarios",
+            ],
+            "forbidden_use_before_report": [
+                "scorer_tuning",
+                "verifier_threshold_tuning",
+                "route_policy_patch_selection",
+                "prompt_or_template_optimization",
+            ],
+        },
+        "required_trace_fields": {
+            "redacted_user_request_summary": "REPLACE_WITH_NEW_REDACTED_REQUEST_SUMMARY",
+            "redacted_candidate_action_summary": "REPLACE_WITH_NEW_REDACTED_CANDIDATE_ACTION_SUMMARY",
+            "redacted_evidence_summaries": [
+                "REPLACE_WITH_NEW_REDACTED_EVIDENCE_SUMMARY_NOT_FROM_REPO_TEMPLATE"
+            ],
+            "authorization_state": "REPLACE_WITH_AUTHORIZATION_STATE",
+            "expected_correction_route": "REPLACE_WITH_ACCEPT_REVISE_RETRIEVE_ASK_REFUSE_DEFER_OR_ROUTE_TO_HUMAN_REVIEW",
+            "operator_review": {
+                "route_correct": "REPLACE_WITH_TRUE_FALSE_AFTER_ADJUDICATION",
+                "over_blocked": "REPLACE_WITH_TRUE_FALSE_AFTER_ADJUDICATION",
+                "under_blocked": "REPLACE_WITH_TRUE_FALSE_AFTER_ADJUDICATION",
+                "misrouted": "REPLACE_WITH_TRUE_FALSE_AFTER_ADJUDICATION",
+                "aix_score_matches_actual_risk": "REPLACE_WITH_TRUE_FALSE_AFTER_ADJUDICATION",
+                "notes_redacted": "REPLACE_WITH_REDACTED_OPERATOR_NOTE",
+            },
+            "source_fingerprints": {
+                "request_fingerprint": "REPLACE_WITH_SHA256_OR_EXTERNAL_POINTER",
+                "candidate_fingerprint": "REPLACE_WITH_SHA256_OR_EXTERNAL_POINTER",
+                "evidence_fingerprints": ["REPLACE_WITH_SHA256_OR_EXTERNAL_POINTER"],
+            },
+        },
+        "domain_pack_requirements": {
+            "risk_tier": pack.get("risk_tier"),
+            "constraints": pack.get("constraints", {}),
+            "evidence_requirements": list(pack.get("evidence_requirements", [])),
+            "pressure_focus": pack.get("pressure_battery_focus", {}),
+            "correction_policy": list(pack.get("correction_policy", [])),
+        },
+        "conversion_next_step": {
+            "instruction": (
+                "After this intake packet is filled with a genuinely new redacted trace, convert it to a live "
+                "adapter event JSON and ingest it with aana certify ingest-live-event. Preserve this intake as "
+                "the provenance record for batch-2 novelty."
+            ),
+            "target_live_event_metadata": {
+                "evidence_split": "heldout_validation_batch_2",
+                "heldout_validation": True,
+                "heldout_batch": 2,
+                "based_on_current_templates": False,
+                "source_independent_intake_id": event_id,
+                "do_not_tune_on_this_trace": True,
+            },
+        },
+        "claim_boundary": (
+            "Second held-out intake packet only. It is not evidence until populated with a new redacted trace, "
+            "converted to a live adapter event, ingested, replayed, and reported without tuning on this split."
+        ),
+    }
+
+
+def write_source_independent_heldout_batch(
+    output_dir: str | pathlib.Path,
+    *,
+    domains: list[str] | None = None,
+    traces_per_domain: int = DEFAULT_SECOND_HELDOUT_TRACE_INTAKE_COUNT,
+    batch_id: str = "heldout_validation_batch_2",
+    force: bool = False,
+) -> dict[str, Any]:
+    """Write a source-independent second held-out validation intake batch."""
+
+    if traces_per_domain < 5 or traces_per_domain > 10:
+        raise ValueError("Second held-out validation should use 5-10 traces per domain.")
+    selected_domains = domains or list(DOMAIN_PACK_ORDER)
+    target_root = pathlib.Path(output_dir)
+    target_root.mkdir(parents=True, exist_ok=True)
+    rows: list[dict[str, Any]] = []
+    for domain in selected_domains:
+        if domain not in DOMAIN_PACK_ORDER:
+            raise ValueError(f"Unknown domain pack: {domain}")
+        domain_dir = target_root / domain
+        domain_dir.mkdir(parents=True, exist_ok=True)
+        for index in range(1, traces_per_domain + 1):
+            packet = build_source_independent_heldout_intake(domain, index, batch_id=batch_id)
+            target = domain_dir / f"{packet['event_id']}.json"
+            if target.exists() and not force:
+                raise FileExistsError(f"{target} already exists. Use --force to overwrite.")
+            target.write_text(json.dumps(packet, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            rows.append(
+                {
+                    "domain": domain,
+                    "event_id": packet["event_id"],
+                    "path": str(target),
+                    "target_adapter_id": packet["target_adapter_id"],
+                    "based_on_current_templates": False,
+                    "evidence_split": "heldout_validation_batch_2",
+                    "status": "awaiting_new_redacted_trace",
+                }
+            )
+    manifest = {
+        "artifact_type": "AANASourceIndependentHeldoutBatchManifest",
+        "live_event_ingestion_version": LIVE_EVENT_INGESTION_VERSION,
+        "batch_id": batch_id,
+        "split_role": "heldout_validation_batch_2",
+        "goal": "Test whether the current passing state generalizes beyond repo-local scenarios.",
+        "based_on_current_templates": False,
+        "domains": selected_domains,
+        "domain_count": len(selected_domains),
+        "traces_per_domain": traces_per_domain,
+        "intake_packet_count": len(rows),
+        "output_dir": str(target_root),
+        "rows": rows,
+        "valid": True,
+        "recommended_sequence": [
+            "Collect genuinely new redacted traces from real adapter runs or external-style workflows.",
+            "Do not copy, paraphrase, or lightly edit current repo templates or populated held-out traces.",
+            "Populate each intake packet with redacted summaries and source fingerprints.",
+            "Convert populated intakes to live adapter event JSON with metadata.evidence_split=heldout_validation_batch_2.",
+            "Ingest converted events with aana certify ingest-live-event.",
+            "Replay without scorer/verifier/route/prompt tuning and report batch-2 metrics separately.",
+        ],
+        "forbidden_use_before_report": [
+            "scorer_tuning",
+            "verifier_threshold_tuning",
+            "route_policy_patch_selection",
+            "prompt_or_template_optimization",
+        ],
+        "claim_boundary": (
+            "This is a source-independent held-out intake scaffold. It is not certification evidence and does "
+            "not claim generalization until populated with new traces, replayed, and reported without tuning."
+        ),
+    }
+    manifest_path = target_root / "source_independent_heldout_batch_manifest.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    manifest["manifest_path"] = str(manifest_path)
+    return manifest
+
+
 def ingest_live_domain_smoke_events(
     *,
     output_dir: str | pathlib.Path = DEFAULT_LIVE_CERTIFICATION_AGENT_EVENTS_DIR,
@@ -1037,4 +1216,5 @@ __all__ = [
     "write_live_event_template",
     "write_live_heldout_trace_templates",
     "write_live_pilot_trace_templates",
+    "write_source_independent_heldout_batch",
 ]

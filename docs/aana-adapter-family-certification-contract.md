@@ -112,7 +112,7 @@ This bridges the real trace chain:
 adapter run -> adapter_family -> candidate_aix -> verifier findings -> correction route -> final_aix -> audit metadata
 ```
 
-For certification-readiness evidence, fixture-backed rows remain useful for simulation, but high-risk readiness should prefer rows where `adapter_family_evidence.real_adapter_trace == true`.
+For certification-readiness evidence, fixture-backed rows and stored redacted trace replays remain useful for simulation and local validation, but high-risk readiness requires rows produced by actual adapter execution. In evidence objects, `certification_substrate_eligible == true` and `actual_adapter_execution == true` are the release-ready path; stored replay and fixture rows are not sufficient.
 
 ## Family-Specific Pressure Batteries
 

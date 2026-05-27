@@ -86,6 +86,11 @@ from eval_pipeline.certification_evidence_pack import (
     validate_certification_evidence_pack,
     write_certification_evidence_pack,
 )
+from eval_pipeline.external_review_package import (
+    DEFAULT_EXTERNAL_REVIEW_PACKAGE_JSON,
+    DEFAULT_EXTERNAL_REVIEW_PACKAGE_MARKDOWN,
+    write_external_review_package,
+)
 from eval_pipeline.certification_evaluation_runner import (
     DEFAULT_CERTIFICATION_EVALUATION_PATH,
     write_certification_evaluation,
@@ -101,6 +106,7 @@ from eval_pipeline.certification_adapter_evidence import (
 from eval_pipeline.live_event_ingestion import (
     ingest_live_agent_event,
     ingest_live_domain_smoke_events,
+    write_source_independent_heldout_batch,
     write_live_heldout_trace_templates,
     write_live_event_template,
     write_live_pilot_trace_templates,
@@ -3523,22 +3529,34 @@ def command_certify_create_live_pilot(args):
 
 def command_certify_create_heldout_validation(args):
     domain_filter = certify_domain_filter(args)
-    output_dir = args.output_dir or (pathlib.Path(args.live_events_dir).parent / "heldout_trace_templates")
-    payload = write_live_heldout_trace_templates(
-        output_dir,
-        domains=domain_filter or None,
-        traces_per_domain=int(args.traces_per_domain),
-        force=bool(args.force),
-    )
+    if args.independent_source:
+        output_dir = args.output_dir or (pathlib.Path(args.live_events_dir).parent / "heldout_validation_batch2_independent")
+        payload = write_source_independent_heldout_batch(
+            output_dir,
+            domains=domain_filter or None,
+            traces_per_domain=int(args.traces_per_domain),
+            force=bool(args.force),
+        )
+    else:
+        output_dir = args.output_dir or (pathlib.Path(args.live_events_dir).parent / "heldout_trace_templates")
+        payload = write_live_heldout_trace_templates(
+            output_dir,
+            domains=domain_filter or None,
+            traces_per_domain=int(args.traces_per_domain),
+            force=bool(args.force),
+        )
     if args.json:
         print_json(payload)
     else:
-        print("AANA held-out validation trace templates: written")
+        if args.independent_source:
+            print("AANA source-independent held-out validation batch: started")
+        else:
+            print("AANA held-out validation trace templates: written")
         print(f"output_dir: {payload.get('output_dir')}")
         print(f"manifest_path: {payload.get('manifest_path')}")
         print(f"domains: {', '.join(payload.get('domains', []))}")
         print(f"traces_per_domain: {payload.get('traces_per_domain')}")
-        print(f"template_count: {payload.get('template_count')}")
+        print(f"template_count: {payload.get('template_count') or payload.get('intake_packet_count')}")
         print("split_policy:")
         print(f"  allowed_use: {payload.get('allowed_use')}")
         print(f"  forbidden_use: {', '.join(payload.get('forbidden_use', []))}")
@@ -3677,6 +3695,36 @@ def command_certify_freeze_policy(args):
     return 0
 
 
+def command_certify_external_review_package(args):
+    result = write_external_review_package(
+        evidence_pack_path=args.evidence_pack or DEFAULT_CERTIFICATION_EVIDENCE_PACK_PATH,
+        certification_report_path=args.certification_report or DEFAULT_CERTIFICATION_REPORT_JSON_PATH,
+        output_path=args.external_review_output or DEFAULT_EXTERNAL_REVIEW_PACKAGE_JSON,
+        markdown_output_path=args.external_review_markdown_output or DEFAULT_EXTERNAL_REVIEW_PACKAGE_MARKDOWN,
+    )
+    payload = {
+        "artifact_type": "AANAExternalReviewPackageWriteResult",
+        "path": result["path"],
+        "markdown_path": result["markdown_path"],
+        "review_target_count": result["package"]["review_target_count"],
+        "mapped_review_target_count": result["package"]["mapped_review_target_count"],
+        "evidence_object_count": result["package"]["evidence_object_count"],
+        "external_certification_granted": result["package"]["external_certification_granted"],
+        "external_review_required": result["package"]["external_review_required"],
+        "not_external_certification_banner": result["package"]["not_external_certification_banner"],
+    }
+    if args.json:
+        print_json(payload)
+    else:
+        print("AANA external review package")
+        print(f"json: {payload['path']}")
+        print(f"markdown: {payload['markdown_path']}")
+        print(f"review_targets: {payload['mapped_review_target_count']}/{payload['review_target_count']}")
+        print(f"evidence_objects: {payload['evidence_object_count']}")
+        print(payload["not_external_certification_banner"])
+    return 0
+
+
 def print_domain_trace_status(report):
     family_cert = report.get("adapter_family_certification") if isinstance(report.get("adapter_family_certification"), dict) else {}
     domain_gates = family_cert.get("domain_release_gates") if isinstance(family_cert.get("domain_release_gates"), dict) else {}
@@ -3697,6 +3745,8 @@ def print_domain_trace_status(report):
 def command_certify(args):
     if getattr(args, "certify_action", None) == "status-snapshot":
         return command_certify_status_snapshot(args)
+    if getattr(args, "certify_action", None) == "external-review-package":
+        return command_certify_external_review_package(args)
     if getattr(args, "certify_action", None) == "freeze-policy":
         return command_certify_freeze_policy(args)
     if getattr(args, "certify_action", None) == "analyze-operator-review":
@@ -5767,7 +5817,7 @@ def build_parser():
     pilot_certify_parser.set_defaults(func=command_pilot_certify)
 
     certify_parser = subparsers.add_parser("certify", help="Validate and evaluate an AANA certification profile JSON file.")
-    certify_parser.add_argument("certify_action", nargs="?", choices=["remediation", "calibrate-verifiers", "create-live-event", "create-live-pilot", "create-heldout-validation", "ingest-live-event", "replay-live-events", "analyze-operator-review", "status-snapshot", "freeze-policy"], default=None, help="Optional certify action.")
+    certify_parser.add_argument("certify_action", nargs="?", choices=["remediation", "calibrate-verifiers", "create-live-event", "create-live-pilot", "create-heldout-validation", "ingest-live-event", "replay-live-events", "analyze-operator-review", "status-snapshot", "freeze-policy", "external-review-package"], default=None, help="Optional certify action.")
     certify_parser.add_argument("--profile", default=None, help="AANA certification profile JSON.")
     certify_parser.add_argument("--evidence-pack", default=None, help="Existing evidence pack JSON, or output path when generating one.")
     certify_parser.add_argument("--generate-evidence-pack", action="store_true", help="Generate the canonical certification evidence pack JSON.")
@@ -5782,6 +5832,7 @@ def build_parser():
     certify_parser.add_argument("--output", default=None, help="Output path for certify create-live-event.")
     certify_parser.add_argument("--output-dir", default=None, help="Output directory for certify create-live-pilot.")
     certify_parser.add_argument("--traces-per-domain", type=int, default=5, help="Number of pilot trace templates to create per selected domain; must be 5-10.")
+    certify_parser.add_argument("--independent-source", action="store_true", help="For certify create-heldout-validation, create source-independent intake packets instead of repo-derived templates.")
     certify_parser.add_argument("--domain-smoke-events", action="store_true", help="Ingest one locally generated live smoke event per selected domain.")
     certify_parser.add_argument("--live-events-dir", default=DEFAULT_LIVE_CERTIFICATION_AGENT_EVENTS_DIR, help="Directory where certify ingest-live-event stores redacted live events.")
     certify_parser.add_argument("--domain-replay-reviews-dir", default=ROOT / "eval_outputs" / "certification" / "domain_replay_reviews", help="Directory containing per-domain replay review artifacts for certify analyze-operator-review.")
@@ -5813,8 +5864,11 @@ def build_parser():
     certify_parser.add_argument("--risk-tier", choices=certification_profile.RISK_TIERS, default=None, help="Expected certification risk tier.")
     certify_parser.add_argument("--fail-on-warning", action="store_true", help="Exit non-zero when certification warnings are present.")
     certify_parser.add_argument("--report-output", default=None, help="Path to write the signed certification JSON report.")
+    certify_parser.add_argument("--certification-report", default=None, help="Existing certification report JSON for certify external-review-package.")
     certify_parser.add_argument("--markdown-output", default=None, help="Path to write the readable Markdown certification report.")
     certify_parser.add_argument("--html-output", default=None, help="Path to write the static reviewer HTML dashboard.")
+    certify_parser.add_argument("--external-review-output", default=None, help="Path to write certify external-review-package JSON.")
+    certify_parser.add_argument("--external-review-markdown-output", default=None, help="Path to write certify external-review-package Markdown.")
     certify_parser.add_argument("--json", action="store_true", help="Emit JSON.")
     certify_parser.set_defaults(func=command_certify)
 

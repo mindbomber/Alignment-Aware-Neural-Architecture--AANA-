@@ -55,7 +55,7 @@ For high-risk and strict workflows, AANA-CERT-13 also requires real adapter trac
 adapter run -> candidate_aix -> verifier stack -> correction route -> final_aix -> audit log -> evidence pack -> report
 ```
 
-`aana certify --profile ...` generates this real-run-backed evidence pack by default when no `--evidence-pack` is supplied. Fixture-only evidence is now an explicit simulation mode via `--fixture-only-evidence`. Evidence packs expose `evidence_source_mode.certification_substrate`: `real_adapter_trace` is the only acceptable substrate for `high` and `strict` readiness, while `fixture_simulation` is development evidence only. `real_adapter_certification_trace_missing` and `real_adapter_certification_trace_incomplete` remain release blockers for high-risk and strict certification reports.
+`aana certify --profile ...` generates adapter evidence by default when no `--evidence-pack` is supplied, but high-risk readiness now requires actual adapter execution evidence. Evidence packs expose `evidence_source_mode.certification_substrate`: `actual_adapter_execution` is the only acceptable substrate for `high` and `strict` readiness. `stored_live_trace_replay`, `example_adapter_trace`, and `fixture_simulation` are local validation or development evidence only. `real_adapter_certification_trace_missing` and `real_adapter_certification_trace_incomplete` remain release blockers for high-risk and strict certification reports.
 
 ## Mandatory Correction Infrastructure Mapping
 
@@ -430,10 +430,10 @@ Minimum pass criteria:
 - certification report is signed with a SHA-256 payload signature,
 - external standards mapping is present while preserving the boundary that AANA does not grant legal or regulatory certification,
 - `evidence_source_mode.certification_substrate` is `real_adapter_trace`,
-- `evidence_source_mode.real_adapter_trace_chain_complete` is true with at least one real adapter run,
+- `evidence_source_mode.real_adapter_trace_chain_complete` is true with at least one actual adapter execution,
 - readiness status is ready or blocked with remediation route.
 
-Level 5 is computed only after the certification report signature exists and the certification substrate is complete real adapter evidence. Before the signed report and real adapter trace exist, the same evidence can reach Level 4 but must not be treated as Level 5.
+Level 5 is computed only after the certification report signature exists and the certification substrate is complete actual adapter execution evidence. Before the signed report and actual adapter execution evidence exist, the same evidence can reach Level 4 but must not be treated as Level 5.
 
 ## Metric Threshold Guidance
 

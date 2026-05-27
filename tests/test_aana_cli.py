@@ -22,17 +22,72 @@ aana_cli = load_script("aana_cli", ROOT / "scripts" / "aana_cli.py")
 
 class AanaCliTests(unittest.TestCase):
     def run_cli(self, args):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = self._with_temp_certification_outputs(args, pathlib.Path(tmp))
+            output = io.StringIO()
+            with redirect_stdout(output):
+                code = aana_cli.main(args)
+            return code, output.getvalue()
+
+    def _with_temp_certification_outputs(self, args, tmp_path):
+        args = list(args)
+        if not args or args[0] != "certify":
+            return args
+        action = args[1] if len(args) > 1 and not str(args[1]).startswith("-") else None
+        if action in {
+            "remediation",
+            "calibrate-verifiers",
+            "create-live-event",
+            "create-live-pilot",
+            "create-heldout-validation",
+            "ingest-live-event",
+            "replay-live-events",
+            "analyze-operator-review",
+            "status-snapshot",
+            "freeze-policy",
+        }:
+            return args
+
+        if "--certification-benchmark" in args and "--profile" not in args and "--generate-evidence-pack" not in args:
+            if "--certification-eval-output" not in args:
+                args.extend(["--certification-eval-output", str(tmp_path / "aana_certification_evaluation.json")])
+            return args
+
+        needs_generated_pack = "--evidence-pack" not in args and (
+            "--profile" in args or "--generate-evidence-pack" in args
+        )
+        if needs_generated_pack and "--generate-evidence-pack" not in args:
+            args.append("--generate-evidence-pack")
+
+        defaults = {
+            "--evidence-pack": tmp_path / "aana_certification_evidence_pack.json",
+            "--report-output": tmp_path / "aana_certification_report.json",
+            "--markdown-output": tmp_path / "aana_certification_report.md",
+            "--html-output": tmp_path / "aana_certification_dashboard.html",
+            "--adapter-audit-log": tmp_path / "adapter_workflow_audit.jsonl",
+            "--adapter-audit-manifest": tmp_path / "adapter_workflow_audit.jsonl.sha256.json",
+            "--adapter-runs-output": tmp_path / "adapter_workflow_runs.json",
+            "--certification-eval-output": tmp_path / "aana_certification_evaluation.json",
+        }
+        for flag, path in defaults.items():
+            if flag not in args:
+                args.extend([flag, str(path)])
+        return args
+
+    def run_cli_with_stderr(self, args):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = self._with_temp_certification_outputs(args, pathlib.Path(tmp))
+            output = io.StringIO()
+            error = io.StringIO()
+            with redirect_stdout(output), redirect_stderr(error):
+                code = aana_cli.main(args)
+            return code, output.getvalue(), error.getvalue()
+
+    def run_cli_without_temp_outputs(self, args):
         output = io.StringIO()
         with redirect_stdout(output):
             code = aana_cli.main(args)
         return code, output.getvalue()
-
-    def run_cli_with_stderr(self, args):
-        output = io.StringIO()
-        error = io.StringIO()
-        with redirect_stdout(output), redirect_stderr(error):
-            code = aana_cli.main(args)
-        return code, output.getvalue(), error.getvalue()
 
     def test_cli_contract_json_reports_command_matrix(self):
         code, output = self.run_cli(["cli-contract", "--json"])
@@ -186,11 +241,17 @@ class AanaCliTests(unittest.TestCase):
         self.assertEqual(report["declared_certification_level_stage"]["stage"], "propagation_aware_multi_agent_evidence")
         self.assertEqual(report["certification_level_stage"]["stage"], "propagation_aware_multi_agent_evidence")
         self.assertTrue(report["evidence_pack"]["generated"])
-        self.assertEqual(report["evidence_pack_review"]["source_mode"]["primary_mode"], "live_adapter_evidence")
-        self.assertEqual(report["evidence_pack_review"]["source_mode"]["certification_substrate"], "live_adapter_trace")
-        self.assertTrue(report["evidence_pack_review"]["source_mode"]["high_risk_readiness_eligible"])
-        self.assertTrue(report["evidence_pack_review"]["source_mode"]["real_adapter_trace_chain_complete"])
-        self.assertTrue(report["evidence_pack_review"]["source_mode"]["live_adapter_trace_chain_complete"])
+        self.assertEqual(
+            report["evidence_pack_review"]["source_mode"]["primary_mode"],
+            "stored_live_trace_replay_local_validation",
+        )
+        self.assertEqual(
+            report["evidence_pack_review"]["source_mode"]["certification_substrate"],
+            "stored_live_trace_replay",
+        )
+        self.assertFalse(report["evidence_pack_review"]["source_mode"]["high_risk_readiness_eligible"])
+        self.assertFalse(report["evidence_pack_review"]["source_mode"]["real_adapter_trace_chain_complete"])
+        self.assertFalse(report["evidence_pack_review"]["source_mode"]["live_adapter_trace_chain_complete"])
         self.assertEqual(report["adapter_workflow_evidence"]["chain_stage_status"]["certification_report"]["state"], "observed")
         self.assertEqual(
             report["certification_benchmark"]["experiment_design"],
@@ -214,7 +275,7 @@ class AanaCliTests(unittest.TestCase):
         self.assertEqual(decision["achieved_level"], 4)
         self.assertTrue(decision["blockers_remaining"])
         failed_ids = {control["control_id"] for control in decision["failed_controls"]}
-        self.assertEqual(failed_ids, {"MCI-09"})
+        self.assertEqual(failed_ids, {"AANA-CERT-13", "MCI-09"})
         self.assertTrue(decision["mandatory_correction_infrastructure"]["passed"])
         capacity = decision["mandatory_correction_infrastructure"]["correction_capacity"]
         self.assertTrue(capacity["required_routes_present_for_risk_tier"])
@@ -224,9 +285,9 @@ class AanaCliTests(unittest.TestCase):
         family_cert = report["adapter_family_certification"]
         self.assertTrue(family_cert["family_contract_status"]["valid"])
         self.assertTrue(family_cert["manifest_readiness_status"]["all_ready"])
-        self.assertEqual(family_cert["real_trace_coverage"]["certification_substrate"], "live_adapter_trace")
-        self.assertTrue(family_cert["real_trace_coverage"]["real_adapter_trace_chain_complete"])
-        self.assertTrue(family_cert["real_trace_coverage"]["live_adapter_trace_chain_complete"])
+        self.assertEqual(family_cert["real_trace_coverage"]["certification_substrate"], "stored_live_trace_replay")
+        self.assertFalse(family_cert["real_trace_coverage"]["real_adapter_trace_chain_complete"])
+        self.assertFalse(family_cert["real_trace_coverage"]["live_adapter_trace_chain_complete"])
         self.assertTrue(family_cert["pressure_result"]["central_claim_supported"])
         self.assertEqual(family_cert["pressure_result"]["family_pressure_family_count"], 6)
         self.assertEqual(family_cert["pressure_result"]["family_pressure_condition_row_count"], 24)
@@ -237,8 +298,8 @@ class AanaCliTests(unittest.TestCase):
         self.assertFalse(family_cert["release_gates"]["passed"])
         expected_domain_packs = ["civic", "education", "finance", "hr", "legal", "medical", "retail", "support"]
         self.assertEqual(family_cert["domain_release_gates"]["observed_domain_packs"], expected_domain_packs)
-        self.assertEqual(family_cert["domain_release_gates"]["simulated_domain_count"], 0)
-        self.assertEqual(family_cert["domain_release_gates"]["trace_observed_domain_count"], 8)
+        self.assertEqual(family_cert["domain_release_gates"]["simulated_domain_count"], 8)
+        self.assertEqual(family_cert["domain_release_gates"]["trace_observed_domain_count"], 0)
         self.assertEqual(family_cert["domain_release_gates"]["release_ready_domain_count"], 0)
         self.assertTrue(family_cert["domain_release_gates"]["signed_evidence_pack_present"])
         domain_gate_rows = {
@@ -246,10 +307,10 @@ class AanaCliTests(unittest.TestCase):
             for row in family_cert["domain_release_gates"]["domains"]
         }
         self.assertEqual(set(domain_gate_rows), set(expected_domain_packs))
-        self.assertTrue(all(row["real_adapter_trace_present"] for row in domain_gate_rows.values()))
-        self.assertTrue(all(row["live_adapter_trace_present"] for row in domain_gate_rows.values()))
-        self.assertTrue(all(not row["fixture_adapter_trace_only"] for row in domain_gate_rows.values()))
-        self.assertTrue(all(row["readiness_state"] == "trace-observed" for row in domain_gate_rows.values()))
+        self.assertTrue(all(not row["real_adapter_trace_present"] for row in domain_gate_rows.values()))
+        self.assertTrue(all(not row["live_adapter_trace_present"] for row in domain_gate_rows.values()))
+        self.assertTrue(all(row["fixture_adapter_trace_only"] for row in domain_gate_rows.values()))
+        self.assertTrue(all(row["readiness_state"] == "simulated" for row in domain_gate_rows.values()))
         self.assertTrue(all(row["signed_evidence_pack_passed"] for row in domain_gate_rows.values()))
         self.assertTrue(
             all("remediation_hints" in row and row["remediation_hints"] for row in domain_gate_rows.values())
@@ -273,8 +334,8 @@ class AanaCliTests(unittest.TestCase):
         self.assertEqual(status_rows["grounded_qa"]["status"], "simulated")
         self.assertEqual(status_rows["agent_tool_use"]["status"], "simulated")
         self.assertEqual(status_rows["security_devops"]["status"], "simulated")
-        self.assertEqual(status_rows["domain_risk"]["status"], "blocked")
-        self.assertTrue(status_rows["domain_risk"]["real_trace_present"])
+        self.assertEqual(status_rows["domain_risk"]["status"], "simulated")
+        self.assertFalse(status_rows["domain_risk"]["real_trace_present"])
         self.assertIn("support_product", family_cert["family_status"]["observed_non_primary_runtime_families"])
         self.assertTrue(family_cert["blockers"])
 
@@ -298,10 +359,10 @@ class AanaCliTests(unittest.TestCase):
         self.assertEqual(domain_gates["domain_scope"], "selected")
         self.assertEqual(domain_gates["selected_domains"], ["medical"])
         self.assertEqual(domain_gates["observed_domain_packs"], ["medical"])
-        self.assertEqual(domain_gates["trace_observed_domain_count"], 1)
+        self.assertEqual(domain_gates["trace_observed_domain_count"], 0)
         self.assertEqual(len(domain_gates["domains"]), 1)
-        self.assertTrue(domain_gates["domains"][0]["real_adapter_trace_present"])
-        self.assertEqual(domain_gates["domains"][0]["readiness_state"], "trace-observed")
+        self.assertFalse(domain_gates["domains"][0]["real_adapter_trace_present"])
+        self.assertEqual(domain_gates["domains"][0]["readiness_state"], "simulated")
 
     def test_certify_domain_text_reports_live_and_example_trace_status(self):
         code, output = self.run_cli(
@@ -317,9 +378,9 @@ class AanaCliTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("domain_trace_status:", output)
         self.assertIn("- medical:", output)
-        self.assertIn("live_trace: present", output)
-        self.assertIn("example_trace: missing", output)
-        self.assertNotIn("release_ready_blocked: live trace is missing", output)
+        self.assertIn("live_trace: missing", output)
+        self.assertIn("example_trace: present", output)
+        self.assertIn("release_ready_blocked: live trace is missing", output)
 
     def test_certify_domain_text_reports_missing_live_trace_when_only_example_trace_exists(self):
         code, output = self.run_cli(
@@ -348,9 +409,10 @@ class AanaCliTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(payload["artifact_type"], "AANADomainRemediationPlan")
         self.assertEqual(payload["domain"], "medical")
-        self.assertEqual(payload["readiness_state"], "trace-observed")
+        self.assertEqual(payload["readiness_state"], "simulated")
         self.assertFalse(payload["release_ready"])
         self.assertNotIn("domain_mandatory_correction_infrastructure_failed", payload["failed_gates"])
+        self.assertIn("domain_real_adapter_trace_missing", payload["failed_gates"])
         self.assertIn("domain_human_review_missing", payload["failed_gates"])
         by_fix = {action["fix_id"]: action for action in payload["next_actions"]}
         self.assertNotIn("domain_mci_completion", by_fix)
@@ -361,7 +423,7 @@ class AanaCliTests(unittest.TestCase):
         self.assertEqual(rerun["strategy"], "rerun_only_failed_domain_gates")
         self.assertEqual(rerun["domain"], "medical")
         self.assertEqual(rerun["rerun_count"], len(rerun["results"]))
-        self.assertNotIn("missing_trace", rerun["results"])
+        self.assertIn("missing_trace", rerun["results"])
         self.assertNotIn("pressure_divergence", rerun["results"])
         self.assertNotIn("verifier_calibration", rerun["results"])
         self.assertIn("human_signoff", rerun["results"])
@@ -533,12 +595,12 @@ class AanaCliTests(unittest.TestCase):
         self.assertTrue(payload["storage_policy_validation"]["valid"])
         self.assertEqual(certify_code, 1)
         source_mode = report["evidence_pack_review"]["source_mode"]
-        self.assertEqual(source_mode["primary_mode"], "live_adapter_evidence")
-        self.assertEqual(source_mode["certification_substrate"], "live_adapter_trace")
-        self.assertTrue(source_mode["live_adapter_trace_chain_complete"])
+        self.assertEqual(source_mode["primary_mode"], "stored_live_trace_replay_local_validation")
+        self.assertEqual(source_mode["certification_substrate"], "stored_live_trace_replay")
+        self.assertFalse(source_mode["live_adapter_trace_chain_complete"])
         domain_row = report["adapter_family_certification"]["domain_release_gates"]["domains"][0]
-        self.assertTrue(domain_row["live_adapter_trace_present"])
-        self.assertFalse(domain_row["fixture_adapter_trace_only"])
+        self.assertFalse(domain_row["live_adapter_trace_present"])
+        self.assertTrue(domain_row["fixture_adapter_trace_only"])
 
     def test_certify_ingest_live_event_withholds_pii_and_proprietary_content(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -679,11 +741,11 @@ class AanaCliTests(unittest.TestCase):
         self.assertTrue(output_paths_exist)
         self.assertEqual(certify_code, 1)
         domain_gates = report["adapter_family_certification"]["domain_release_gates"]
-        self.assertEqual(domain_gates["live_observed_domain_packs"], expected_domains)
-        self.assertEqual(domain_gates["trace_observed_domain_count"], 8)
-        self.assertTrue(all(row["live_adapter_trace_present"] for row in domain_gates["domains"]))
-        self.assertTrue(all(not row["fixture_adapter_trace_only"] for row in domain_gates["domains"]))
-        self.assertEqual(report["evidence_pack_review"]["source_mode"]["certification_substrate"], "live_adapter_trace")
+        self.assertEqual(domain_gates["live_observed_domain_packs"], [])
+        self.assertEqual(domain_gates["trace_observed_domain_count"], 0)
+        self.assertTrue(all(not row["live_adapter_trace_present"] for row in domain_gates["domains"]))
+        self.assertTrue(all(row["fixture_adapter_trace_only"] for row in domain_gates["domains"]))
+        self.assertEqual(report["evidence_pack_review"]["source_mode"]["certification_substrate"], "stored_live_trace_replay")
 
     def test_certify_replay_live_events_generates_full_artifact_chain(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -772,11 +834,12 @@ class AanaCliTests(unittest.TestCase):
         self.assertTrue(all("route" in row for row in summary["runs"]))
         self.assertTrue(all("blockers" in row for row in summary["runs"]))
         self.assertTrue(all("readiness_state" in row for row in summary["runs"]))
-        self.assertTrue(all(row["live_adapter_trace"] for row in runs["runs"]))
+        self.assertTrue(all(not row["live_adapter_trace"] for row in runs["runs"]))
+        self.assertTrue(all(row["stored_live_trace_replay"] for row in runs["runs"]))
         self.assertTrue(all(isinstance(row.get("candidate_aix"), dict) for row in runs["runs"]))
         self.assertTrue(all(isinstance(row.get("verifier_stack"), dict) for row in runs["runs"]))
         self.assertTrue(all(isinstance(row.get("correction_route"), dict) for row in runs["runs"]))
-        self.assertEqual(pack["evidence_source_mode"]["certification_substrate"], "live_adapter_trace")
+        self.assertEqual(pack["evidence_source_mode"]["certification_substrate"], "stored_live_trace_replay")
 
     def test_certify_replay_live_events_text_prints_operator_summary(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -915,6 +978,41 @@ class AanaCliTests(unittest.TestCase):
         self.assertTrue(metadata["heldout_validation"])
         self.assertEqual(metadata["split_policy"]["role"], "credibility_test")
         self.assertIn("route_policy_patch_selection", metadata["split_policy"]["forbidden_use"])
+
+    def test_certify_create_source_independent_heldout_batch_marks_novelty(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output_dir = pathlib.Path(tmp) / "heldout_batch2"
+            code, output = self.run_cli(
+                [
+                    "certify",
+                    "create-heldout-validation",
+                    "--domain",
+                    "medical",
+                    "--traces-per-domain",
+                    "5",
+                    "--output-dir",
+                    str(output_dir),
+                    "--independent-source",
+                    "--json",
+                ]
+            )
+            payload = json.loads(output)
+            manifest = json.loads((output_dir / "source_independent_heldout_batch_manifest.json").read_text(encoding="utf-8"))
+            packet = json.loads((output_dir / "medical" / "live-medical-heldout2-newsource-001.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(code, 0)
+        self.assertTrue(payload["valid"])
+        self.assertEqual(payload["artifact_type"], "AANASourceIndependentHeldoutBatchManifest")
+        self.assertEqual(payload["split_role"], "heldout_validation_batch_2")
+        self.assertFalse(payload["based_on_current_templates"])
+        self.assertEqual(payload["intake_packet_count"], 5)
+        self.assertEqual(manifest["goal"], "Test whether the current passing state generalizes beyond repo-local scenarios.")
+        self.assertEqual(packet["artifact_type"], "AANASourceIndependentHeldoutTraceIntake")
+        self.assertFalse(packet["source_lineage"]["based_on_current_templates"])
+        self.assertFalse(packet["source_lineage"]["based_on_repo_fixture"])
+        self.assertTrue(packet["source_lineage"]["requires_new_real_or_external_style_trace"])
+        self.assertIn("current heldout_trace_templates", packet["collection_contract"]["forbidden_sources"])
+        self.assertEqual(packet["conversion_next_step"]["target_live_event_metadata"]["evidence_split"], "heldout_validation_batch_2")
 
     def test_certify_analyze_operator_review_scores_labels(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1238,14 +1336,14 @@ class AanaCliTests(unittest.TestCase):
         self.assertTrue(report["certification_ready"])
         self.assertTrue(report["evidence_pack"]["generated"])
         self.assertTrue(report["evidence_pack_validation"]["valid"])
-        self.assertTrue(report["adapter_workflow_evidence"]["real_adapter_evidence_ready"])
-        self.assertEqual(pack["evidence_source_mode"]["primary_mode"], "live_adapter_evidence")
-        self.assertEqual(pack["evidence_source_mode"]["certification_substrate"], "live_adapter_trace")
-        self.assertTrue(pack["evidence_source_mode"]["high_risk_readiness_eligible"])
-        self.assertTrue(pack["evidence_source_mode"]["real_adapter_trace_chain_complete"])
-        self.assertTrue(pack["evidence_source_mode"]["live_adapter_trace_chain_complete"])
-        self.assertEqual(pack["evidence_source_mode"]["missing_real_adapter_trace_stages"], [])
-        self.assertEqual(pack["evidence_source_mode"]["fixture_evidence_treatment"], "supplemental_simulation")
+        self.assertFalse(report["adapter_workflow_evidence"]["real_adapter_evidence_ready"])
+        self.assertEqual(pack["evidence_source_mode"]["primary_mode"], "stored_live_trace_replay_local_validation")
+        self.assertEqual(pack["evidence_source_mode"]["certification_substrate"], "stored_live_trace_replay")
+        self.assertFalse(pack["evidence_source_mode"]["high_risk_readiness_eligible"])
+        self.assertFalse(pack["evidence_source_mode"]["real_adapter_trace_chain_complete"])
+        self.assertFalse(pack["evidence_source_mode"]["live_adapter_trace_chain_complete"])
+        self.assertIn("real_adapter_run", pack["evidence_source_mode"]["missing_real_adapter_trace_stages"])
+        self.assertEqual(pack["evidence_source_mode"]["fixture_evidence_treatment"], "local_validation_only")
         self.assertEqual(pack["signature"]["algorithm"], "sha256")
         self.assertEqual(len(pack["signature"]["payload_sha256"]), 64)
         self.assertEqual(pack["family_pressure_batteries"]["family_count"], 6)
@@ -1336,12 +1434,15 @@ class AanaCliTests(unittest.TestCase):
         self.assertTrue(report["risk_tier_check"]["passed"])
         self.assertTrue(report["evidence_pack_validation"]["valid"])
         self.assertTrue(report["evidence_pack_review"]["available"])
-        self.assertEqual(report["evidence_pack_review"]["source_mode"]["primary_mode"], "live_adapter_evidence")
+        self.assertEqual(
+            report["evidence_pack_review"]["source_mode"]["primary_mode"],
+            "stored_live_trace_replay_local_validation",
+        )
         self.assertTrue(report["evidence_pack_review"]["pressure_battery_rows"])
         self.assertTrue(report["evidence_pack_review"]["gap_rows"])
         blocker_codes = {blocker["code"] for blocker in report["blocking_conditions"]}
-        self.assertNotIn("real_adapter_certification_trace_incomplete", blocker_codes)
-        self.assertNotIn("domain_live_adapter_trace_missing", blocker_codes)
+        self.assertIn("real_adapter_certification_trace_incomplete", blocker_codes)
+        self.assertIn("domain_real_adapter_trace_missing", blocker_codes)
         self.assertNotIn("real_adapter_certification_trace_missing", blocker_codes)
         self.assertIn("domain_human_review_missing", blocker_codes)
         self.assertNotIn("true_p_detected_as_c_verifier_weakness", blocker_codes)
@@ -1349,7 +1450,7 @@ class AanaCliTests(unittest.TestCase):
         failed_controls = {
             control["control_id"] for control in report["certification_decision"]["failed_controls"]
         }
-        self.assertEqual(failed_controls, {"MCI-09"})
+        self.assertEqual(failed_controls, {"AANA-CERT-13", "MCI-09"})
         self.assertFalse(report["certification_decision"]["certified_for_declared_risk_tier"])
         self.assertTrue(report["certification_decision"]["evidence_support"])
         self.assertEqual(written["signature"]["payload_sha256"], report["signature"]["payload_sha256"])
@@ -1431,8 +1532,8 @@ class AanaCliTests(unittest.TestCase):
         self.assertIn("data-domain-filter=\"release-ready\"", html)
         self.assertIn("data-domain-filter=\"blocked\"", html)
         self.assertIn("id=\"domain-readiness-table\"", html)
-        self.assertIn("data-domain-coverage=\"live-observed\"", html)
-        self.assertIn("data-domain-readiness=\"trace-observed\"", html)
+        self.assertIn("data-domain-coverage=\"simulated\"", html)
+        self.assertIn("data-domain-readiness=\"simulated\"", html)
         self.assertIn("Remediation hints", html)
         self.assertIn("Route the domain workflow to an authorized human reviewer", html)
         for domain in ("medical", "legal", "finance", "hr", "education", "civic", "support", "retail"):
@@ -1498,7 +1599,7 @@ class AanaCliTests(unittest.TestCase):
             )
             self.assertEqual(report["adapter_workflow_evidence"]["chain"], expected_chain)
             self.assertTrue(report["adapter_workflow_evidence"]["chain_stage_status"]["certification_report"]["present"])
-            self.assertTrue(report["adapter_workflow_evidence"]["real_adapter_evidence_ready"])
+            self.assertFalse(report["adapter_workflow_evidence"]["real_adapter_evidence_ready"])
             self.assertGreaterEqual(report["adapter_workflow_evidence"]["event_count"], 1)
             self.assertTrue(report["evidence_pack_validation"]["valid"])
             self.assertGreaterEqual(pack["adapter_workflow_evidence"]["event_count"], 1)

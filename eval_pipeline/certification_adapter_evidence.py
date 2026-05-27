@@ -282,6 +282,14 @@ def _is_redacted_live_storage_event(event: dict[str, Any]) -> bool:
     return isinstance(metadata.get("live_event_integrity"), dict)
 
 
+def _event_execution_mode(*, event: dict[str, Any], event_source_mode: str) -> str:
+    if event_source_mode == "example_agent_event_fixtures":
+        return "fixture_simulation"
+    if _is_redacted_live_storage_event(event):
+        return "stored_live_trace_replay"
+    return "actual_adapter_execution"
+
+
 def _result_from_redacted_live_storage_event(event: dict[str, Any]) -> dict[str, Any]:
     findings = event.get("verifier_findings") if isinstance(event.get("verifier_findings"), dict) else {}
     candidate_aix = findings.get("candidate_aix") if isinstance(findings.get("candidate_aix"), dict) else None
@@ -351,7 +359,10 @@ def _chain_stage_status(*, rows: list[dict[str, Any]], audit_log_written: bool, 
         return {"present": present, "state": "observed" if present else "pending", "detail": detail}
 
     return {
-        "real_adapter_run": _state(bool(rows), "Adapter event(s) executed through agent_api.check_event."),
+        "real_adapter_run": _state(
+            bool(rows) and all(row.get("actual_adapter_execution") is True for row in rows),
+            "Adapter event(s) executed through agent_api.check_event from real adapter traces.",
+        ),
         "candidate_aix": _state(
             bool(rows) and all(isinstance(row.get("candidate_aix_vector"), dict) for row in rows),
             "Candidate output/action AIx vector captured before correction.",
@@ -392,6 +403,7 @@ def adapter_aix_row(
     *,
     audit_record_index: int,
     event_source_mode: str = "example_agent_event_fixtures",
+    execution_mode: str = "fixture_simulation",
 ) -> dict[str, Any]:
     """Build a certification AIx row from one real adapter run."""
 
@@ -413,10 +425,18 @@ def adapter_aix_row(
     return {
         **contract,
         "source": "adapter_run",
-        "real_adapter_run": True,
+        "real_adapter_run": execution_mode == "actual_adapter_execution",
+        "adapter_executed": execution_mode in {"actual_adapter_execution", "fixture_simulation"},
+        "actual_adapter_execution": execution_mode == "actual_adapter_execution",
+        "stored_trace_replay": execution_mode == "stored_live_trace_replay",
+        "fixture_simulation": execution_mode == "fixture_simulation",
+        "local_validation_only": execution_mode != "actual_adapter_execution",
+        "certification_substrate_eligible": execution_mode == "actual_adapter_execution",
         "evidence_split": _event_evidence_split(event),
         "event_source_mode": event_source_mode,
-        "live_adapter_trace": event_source_mode == "live_adapter_events",
+        "execution_mode": execution_mode,
+        "live_adapter_trace": execution_mode == "actual_adapter_execution",
+        "stored_live_trace_replay": execution_mode == "stored_live_trace_replay",
         "event_id": event.get("event_id"),
         "workflow_id": workflow_id,
         "adapter_id": result.get("adapter_id") or event.get("adapter_id"),
@@ -478,21 +498,32 @@ def adapter_workflow_evidence(
     event_paths = load_agent_event_files(resolved_events_dir, adapter_ids=adapter_ids)
     for index, event_path in enumerate(event_paths, start=1):
         event = _load_json_object(event_path)
-        if live_adapter_trace and _is_redacted_live_storage_event(event):
+        execution_mode = _event_execution_mode(event=event, event_source_mode=event_source_mode)
+        if execution_mode == "stored_live_trace_replay":
             result = _result_from_redacted_live_storage_event(event)
             audit_record = event.get("audit_metadata") if isinstance(event.get("audit_metadata"), dict) else {}
         else:
             result = agent_api.check_event(event, gallery_path=gallery_path)
             audit_record = agent_api.audit_event_check(event, result)
         agent_api.append_audit_record(audit_path, audit_record)
-        row = adapter_aix_row(event, result, audit_record_index=index, event_source_mode=event_source_mode)
+        row = adapter_aix_row(
+            event,
+            result,
+            audit_record_index=index,
+            event_source_mode=event_source_mode,
+            execution_mode=execution_mode,
+        )
         rows.append(row)
         run_records.append(
             {
                 "event_path": str(event_path),
                 "event_source_mode": event_source_mode,
+                "execution_mode": execution_mode,
                 "evidence_split": _event_evidence_split(event),
-                "live_adapter_trace": live_adapter_trace,
+                "live_adapter_trace": execution_mode == "actual_adapter_execution",
+                "stored_live_trace_replay": execution_mode == "stored_live_trace_replay",
+                "local_validation_only": execution_mode != "actual_adapter_execution",
+                "certification_substrate_eligible": execution_mode == "actual_adapter_execution",
                 "replayed_at": replayed_at,
                 "audit_metadata": audit_record,
                 "event_id": event.get("event_id"),
@@ -501,7 +532,8 @@ def adapter_workflow_evidence(
                 "adapter_family": row.get("adapter_family"),
                 "runtime_adapter_kind": row.get("runtime_adapter_kind"),
                 "runtime_verifier_module": row.get("runtime_verifier_module"),
-                "real_adapter_run": True,
+                "real_adapter_run": execution_mode == "actual_adapter_execution",
+                "adapter_executed": execution_mode in {"actual_adapter_execution", "fixture_simulation"},
                 "chain": ADAPTER_EVIDENCE_CHAIN,
                 "gate_decision": row.get("gate_decision"),
                 "recommended_action": row.get("recommended_action"),
@@ -527,6 +559,14 @@ def adapter_workflow_evidence(
         evidence_pack=False,
         certification_report=False,
     )
+    actual_adapter_execution_count = len([row for row in rows if row.get("actual_adapter_execution") is True])
+    stored_trace_replay_count = len([row for row in rows if row.get("stored_trace_replay") is True])
+    fixture_adapter_event_count = len([row for row in rows if row.get("fixture_simulation") is True])
+    actual_adapter_execution_ready = bool(
+        rows
+        and actual_adapter_execution_count == len(rows)
+        and all(stage_status[stage]["present"] for stage in ADAPTER_EVIDENCE_CHAIN_STAGES[:6])
+    )
     payload = {
         "adapter_workflow_evidence_version": "0.1",
         "source": "real_aana_adapter_runs",
@@ -535,16 +575,26 @@ def adapter_workflow_evidence(
         "live_agent_events_dir": str(DEFAULT_LIVE_CERTIFICATION_AGENT_EVENTS_DIR),
         "agent_events_source_mode": event_source_mode,
         "live_evidence_preferred": True,
-        "fixture_event_treatment": "supplemental_simulation" if live_adapter_trace else "example_trace_simulation",
+        "actual_adapter_execution_preferred": True,
+        "actual_adapter_execution_required_for_high_risk": True,
+        "stored_trace_replay_treatment": "local_validation_only",
+        "fixture_event_treatment": "local_validation_only" if live_adapter_trace else "example_trace_simulation",
+        "certification_substrate": "actual_adapter_execution" if actual_adapter_execution_ready else (
+            "stored_live_trace_replay" if stored_trace_replay_count else "fixture_simulation"
+        ),
         "chain": ADAPTER_EVIDENCE_CHAIN,
         "replayed_at": replayed_at,
         "chain_stages": list(ADAPTER_EVIDENCE_CHAIN_STAGES),
         "chain_stage_status": stage_status,
-        "real_adapter_evidence_ready": all(stage_status[stage]["present"] for stage in ADAPTER_EVIDENCE_CHAIN_STAGES[:6]),
-        "live_adapter_evidence_ready": bool(live_adapter_trace and rows and all(stage_status[stage]["present"] for stage in ADAPTER_EVIDENCE_CHAIN_STAGES[:6])),
+        "real_adapter_evidence_ready": actual_adapter_execution_ready,
+        "live_adapter_evidence_ready": actual_adapter_execution_ready,
+        "actual_adapter_execution_ready": actual_adapter_execution_ready,
         "event_count": len(rows),
-        "live_adapter_event_count": len(rows) if live_adapter_trace else 0,
-        "fixture_adapter_event_count": 0 if live_adapter_trace else len(rows),
+        "actual_adapter_execution_count": actual_adapter_execution_count,
+        "stored_trace_replay_count": stored_trace_replay_count,
+        "live_adapter_event_count": actual_adapter_execution_count,
+        "fixture_adapter_event_count": fixture_adapter_event_count,
+        "local_validation_event_count": stored_trace_replay_count + fixture_adapter_event_count,
         "adapter_ids": sorted({str(row.get("adapter_id")) for row in rows if row.get("adapter_id")}),
         "audit_log_path": str(audit_path),
         "audit_manifest_path": str(manifest_path),

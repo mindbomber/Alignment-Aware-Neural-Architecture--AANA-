@@ -295,10 +295,14 @@ def domain_risk_summary_from_runs(runs: list[dict[str, Any]]) -> dict[str, Any]:
                 "adapter_id": run.get("adapter_id"),
                 "adapter_family": run.get("adapter_family"),
                 "event_source_mode": run.get("event_source_mode"),
+                "execution_mode": run.get("execution_mode"),
                 "evidence_split": run.get("evidence_split") or "release_candidate",
                 "release_gate_eligible": (run.get("evidence_split") or "release_candidate")
                 in DOMAIN_RELEASE_GATE_EVIDENCE_SPLITS,
                 "live_adapter_trace": bool(run.get("live_adapter_trace")),
+                "actual_adapter_execution": bool(run.get("actual_adapter_execution") or run.get("real_adapter_run")),
+                "stored_live_trace_replay": bool(run.get("stored_live_trace_replay")),
+                "local_validation_only": bool(run.get("local_validation_only")),
                 "replayed_at": _run_replay_time(run),
                 "selected_domain_pack": evidence.get("selected_domain_pack"),
                 "risk_tier": (evidence.get("domain_pack") or {}).get("risk_tier")
@@ -345,6 +349,9 @@ def domain_risk_summary_from_runs(runs: list[dict[str, Any]]) -> dict[str, Any]:
         "live_observed_domain_packs": live_domains,
         "fixture_observed_domain_packs": fixture_domains,
         "live_adapter_trace_count": len([row for row in rows if row.get("live_adapter_trace") is True]),
+        "actual_adapter_execution_count": len([row for row in rows if row.get("actual_adapter_execution") is True]),
+        "stored_live_trace_replay_count": len([row for row in rows if row.get("stored_live_trace_replay") is True]),
+        "local_validation_event_count": len([row for row in rows if row.get("local_validation_only") is True]),
         "release_gate_live_adapter_trace_count": len(
             [row for row in release_rows if row.get("live_adapter_trace") is True]
         ),

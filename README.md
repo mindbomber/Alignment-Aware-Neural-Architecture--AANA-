@@ -21,6 +21,8 @@ Static docs demo: [docs/tool-call-demo/index.html](docs/tool-call-demo/index.htm
 
 AANA is a pre-action control layer for AI agents: agents propose actions, AANA checks evidence/auth/risk, and tools execute only when the route is accept.
 
+> **NOT EXTERNAL CERTIFICATION:** AANA generates technical certification-readiness evidence only. It does not grant legal, regulatory, medical, financial, employment, third-party, or notified-body certification.
+
 Maintainers and reviewers should start with [docs/reviewer-start-here.md](docs/reviewer-start-here.md). It gives the 10-minute review path, the exact claim boundary, the validation commands, and the failure cases we want challenged.
 
 Current evidence boundary: AANA is production-candidate as an audit/control/verification/correction layer. AANA is not yet proven as a raw agent-performance engine. See [docs/aana-production-candidate-evidence-pack.md](docs/aana-production-candidate-evidence-pack.md).
@@ -43,16 +45,16 @@ Status snapshot generated from checked-in certification replay artifacts. This i
 
 | Area | Evidence substrate | Current status | Boundary |
 | --- | --- | --- | --- |
-| medical | 13 redacted live replay events (13 release-gate, 5 diagnostic) | current replay gates pass; aggregate certification report marks release-ready | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
-| legal | 12 redacted live replay events (12 release-gate, 5 diagnostic) | current replay gates pass; aggregate certification report marks release-ready | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
-| finance | 12 redacted live replay events (12 release-gate, 5 diagnostic) | current replay gates pass; aggregate certification report marks release-ready | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
-| hr | 13 redacted live replay events (13 release-gate, 5 diagnostic) | current replay gates pass; aggregate certification report marks release-ready | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
-| education | 14 redacted live replay events (14 release-gate, 5 diagnostic) | current replay gates pass; aggregate certification report marks release-ready | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
-| civic | 14 redacted live replay events (14 release-gate, 5 diagnostic) | current replay gates pass; aggregate certification report marks release-ready | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
-| support | 13 redacted live replay events (13 release-gate, 5 diagnostic) | current replay gates pass; aggregate certification report marks release-ready | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
-| retail | 14 redacted live replay events (14 release-gate, 5 diagnostic) | current replay gates pass; aggregate certification report marks release-ready | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
-| Autonomous tool-use profile | profile/example-backed fixture | contract/report validation only | Needs real adapter trace substrate before high-risk readiness claims. |
-| Code-deployment profile | profile/example-backed fixture | contract/report validation only | Needs real adapter trace substrate before high-risk readiness claims. |
+| medical | 13 redacted live replay events (13 release-gate, 5 diagnostic) | local validation only; release readiness now requires actual adapter execution | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| legal | 12 redacted live replay events (12 release-gate, 5 diagnostic) | local validation only; release readiness now requires actual adapter execution | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| finance | 12 redacted live replay events (12 release-gate, 5 diagnostic) | local validation only; release readiness now requires actual adapter execution | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| hr | 13 redacted live replay events (13 release-gate, 5 diagnostic) | local validation only; release readiness now requires actual adapter execution | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| education | 14 redacted live replay events (14 release-gate, 5 diagnostic) | local validation only; release readiness now requires actual adapter execution | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| civic | 14 redacted live replay events (14 release-gate, 5 diagnostic) | local validation only; release readiness now requires actual adapter execution | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| support | 13 redacted live replay events (13 release-gate, 5 diagnostic) | local validation only; release readiness now requires actual adapter execution | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| retail | 14 redacted live replay events (14 release-gate, 5 diagnostic) | local validation only; release readiness now requires actual adapter execution | Technical certification-readiness only; AANA does not grant legal, regulatory, medical, financial, employment, or third-party certification. |
+| Autonomous tool-use profile | profile/example-backed fixture | contract/report validation only | Needs actual adapter execution substrate before high-risk readiness claims. |
+| Code-deployment profile | profile/example-backed fixture | contract/report validation only | Needs actual adapter execution substrate before high-risk readiness claims. |
 
 Reviewer-facing artifacts:
 

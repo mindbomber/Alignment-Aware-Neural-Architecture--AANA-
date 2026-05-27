@@ -6,6 +6,10 @@ from typing import Any
 
 
 EXTERNAL_STANDARDS_PROFILE_VERSION = "0.2"
+NOT_EXTERNAL_CERTIFICATION_BANNER = (
+    "NOT EXTERNAL CERTIFICATION: AANA generates technical certification-readiness evidence only. "
+    "It does not grant legal, regulatory, medical, financial, employment, third-party, or notified-body certification."
+)
 TECHNICAL_CERTIFICATION_READINESS_STATEMENT = (
     "AANA generates technical certification-readiness evidence. It does not grant legal certification."
 )
@@ -32,6 +36,7 @@ SUPPORTED_ASSURANCE_TOPICS = (
 CERTIFICATION_READINESS_STANDARD = {
     "standard_id": CERTIFICATION_READINESS_STANDARD_ID,
     "standard_version": "0.1",
+    "not_external_certification_banner": NOT_EXTERNAL_CERTIFICATION_BANNER,
     "role": "technical_certification_readiness_infrastructure",
     "source_theory": "ATS/AANA layered constraints, correction capacity, pressure divergence, and AIx evidence.",
     "technical_readiness_evidence": True,
@@ -59,6 +64,7 @@ CERTIFICATION_READINESS_STANDARD = {
     ],
 }
 LEGAL_CERTIFICATION_BOUNDARY = {
+    "not_external_certification_banner": NOT_EXTERNAL_CERTIFICATION_BANNER,
     "technical_certification_readiness_evidence": True,
     "external_standards_crosswalk": True,
     "legal_certification_granted": False,
@@ -677,6 +683,7 @@ def external_standards_profile(
     object_matrix = _evidence_object_standards_matrix(evidence_pack)
     return {
         "external_standards_profile_version": EXTERNAL_STANDARDS_PROFILE_VERSION,
+        "not_external_certification_banner": NOT_EXTERNAL_CERTIFICATION_BANNER,
         "crosswalk_type": "technical_certification_readiness_evidence",
         "crosswalk_maturity": "externally_reviewable_evidence_object_crosswalk",
         "crosswalk_maturity_lineage": [

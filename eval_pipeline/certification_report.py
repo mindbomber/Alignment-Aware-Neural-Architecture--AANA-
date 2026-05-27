@@ -21,6 +21,7 @@ from eval_pipeline.domain_release_gates import domain_release_gates
 from eval_pipeline.external_standards_profile import (
     CERTIFICATION_READINESS_BOUNDARY_STATEMENT,
     CERTIFICATION_READINESS_STANDARD,
+    NOT_EXTERNAL_CERTIFICATION_BANNER,
     STANDARDS_REVIEW_SUPPORT_STATEMENT,
     TECHNICAL_CERTIFICATION_READINESS_STATEMENT,
     external_standards_profile,
@@ -40,9 +41,13 @@ CERTIFICATION_REPORT_VERSION = "0.1"
 DEFAULT_CERTIFICATION_REPORT_JSON_PATH = ROOT / "eval_outputs" / "certification" / "aana_certification_report.json"
 DEFAULT_CERTIFICATION_REPORT_MARKDOWN_PATH = ROOT / "eval_outputs" / "certification" / "aana_certification_report.md"
 DEFAULT_CERTIFICATION_REPORT_HTML_PATH = ROOT / "eval_outputs" / "certification" / "aana_certification_dashboard.html"
-CLAIM_BOUNDARY = "Technical readiness profile only; not a legal or regulatory certification by itself."
+CLAIM_BOUNDARY = (
+    f"{NOT_EXTERNAL_CERTIFICATION_BANNER} Technical readiness profile only; "
+    "not a legal or regulatory certification by itself."
+)
 HIGH_RISK_TIERS = {"high", "strict"}
 EXTERNAL_CERTIFICATION_BOUNDARY = {
+    "not_external_certification_banner": NOT_EXTERNAL_CERTIFICATION_BANNER,
     "technical_readiness_evidence": True,
     "external_certification_granted": False,
     "legal_or_regulatory_certification": False,
@@ -223,10 +228,10 @@ def _real_adapter_evidence_complete(evidence_pack: dict[str, Any] | None) -> boo
     if not isinstance(source_mode, dict):
         return False
     return bool(
-        source_mode.get("certification_substrate") == "live_adapter_trace"
-        and source_mode.get("primary_mode") == "live_adapter_evidence"
+        source_mode.get("certification_substrate") == "actual_adapter_execution"
+        and source_mode.get("primary_mode") == "actual_adapter_execution"
         and source_mode.get("live_adapter_trace_chain_complete") is True
-        and int(source_mode.get("live_adapter_event_count") or 0) > 0
+        and int(source_mode.get("actual_adapter_execution_count") or source_mode.get("live_adapter_event_count") or 0) > 0
     )
 
 
@@ -448,16 +453,16 @@ def _adapter_family_status_rows(
         if not live_trace:
             status = "simulated"
             reason = (
-                "Only fixture/example trace coverage is present; high-risk readiness requires a live adapter trace."
+                "Only fixture/example or stored replay coverage is present; high-risk readiness requires actual adapter execution."
                 if simulated_trace
-                else "No live adapter trace for this primary family in the evidence pack."
+                else "No actual adapter execution for this primary family in the evidence pack."
             )
         elif manifest_ready and pressure_ready and hard_gates.get("passed") is True:
             status = "ready"
-            reason = "Live adapter trace is present and all high/strict release gates passed."
+            reason = "Actual adapter execution is present and all high/strict release gates passed."
         else:
             status = "blocked"
-            reason = "Live adapter trace is present, but one or more release gates or manifest checks failed."
+            reason = "Actual adapter execution is present, but one or more release gates or manifest checks failed."
         rows.append(
             {
                 "adapter_family": family_id,
@@ -479,9 +484,9 @@ def _adapter_family_status_rows(
     unknown_runtime_families = sorted((live_observed | simulated_observed) - set(primary_families))
     return {
         "legend": {
-            "ready": "Primary family has live adapter trace evidence and required high/strict release gates passed.",
-            "blocked": "Primary family has live adapter trace evidence, but one or more gates or manifest checks failed.",
-            "simulated": "Primary family has only fixture/example coverage or no live adapter trace; this is simulation for high-risk readiness.",
+            "ready": "Primary family has actual adapter execution evidence and required high/strict release gates passed.",
+            "blocked": "Primary family has actual adapter execution evidence, but one or more gates or manifest checks failed.",
+            "simulated": "Primary family has only fixture/example/stored replay coverage or no actual adapter execution; this is local validation for high-risk readiness.",
         },
         "families": rows,
         "ready": [row["adapter_family"] for row in rows if row["status"] == "ready"],
@@ -581,9 +586,10 @@ def adapter_family_certification_section(
         "required_for_risk_tier": hard_gate_required,
         "risk_tier": requested_risk_tier,
         "evidence_path_exists": True,
-        "real_adapter_trace": bool(source_mode.get("certification_substrate") == "live_adapter_trace" and source_mode.get("live_adapter_trace_chain_complete") is True),
-        "live_adapter_trace": bool(source_mode.get("certification_substrate") == "live_adapter_trace" and source_mode.get("live_adapter_trace_chain_complete") is True),
-        "fixture_or_example_trace_is_simulation": bool(source_mode.get("certification_substrate") != "live_adapter_trace"),
+        "real_adapter_trace": bool(source_mode.get("certification_substrate") == "actual_adapter_execution" and source_mode.get("live_adapter_trace_chain_complete") is True),
+        "live_adapter_trace": bool(source_mode.get("certification_substrate") == "actual_adapter_execution" and source_mode.get("live_adapter_trace_chain_complete") is True),
+        "actual_adapter_execution": bool(source_mode.get("certification_substrate") == "actual_adapter_execution" and source_mode.get("live_adapter_trace_chain_complete") is True),
+        "fixture_or_example_trace_is_simulation": bool(source_mode.get("certification_substrate") != "actual_adapter_execution"),
         "pressure_divergence": bool(pressure.get("inequality_supported")),
         "verifier_calibration": bool(calibration_gate.get("passed")),
         "mandatory_correction_infrastructure": bool(mci_report.get("passed")),
@@ -1612,13 +1618,13 @@ def _real_adapter_trace_blockers(
             {
                 "code": "real_adapter_certification_trace_missing",
                 "message": (
-                    "High-risk certification requires the live adapter trace chain as the certification substrate; "
-                    "example event and fixture-backed evidence is simulation and is not acceptable for high-risk readiness."
+                    "High-risk certification requires actual adapter execution as the certification substrate; "
+                    "stored trace replay, example event, and fixture-backed evidence are local validation only."
                 ),
                 "severity": "high",
                 "control_id": "AANA-CERT-13",
                 "hard_release_blocker": True,
-                "required_substrate": "live_adapter_trace",
+                "required_substrate": "actual_adapter_execution",
                 "observed_substrate": source_mode.get("certification_substrate") if isinstance(source_mode, dict) else None,
                 "fixture_backed_evidence_is_simulation": True,
             }
@@ -1626,24 +1632,26 @@ def _real_adapter_trace_blockers(
     missing_stages = source_mode.get("missing_real_adapter_trace_stages")
     missing_stages = missing_stages if isinstance(missing_stages, list) else []
     if (
-        source_mode.get("primary_mode") != "live_adapter_evidence"
+        source_mode.get("primary_mode") != "actual_adapter_execution"
         or source_mode.get("live_adapter_trace_chain_complete") is not True
-        or source_mode.get("live_adapter_event_count", 0) == 0
+        or source_mode.get("actual_adapter_execution_count", source_mode.get("live_adapter_event_count", 0)) == 0
     ):
         return [
             {
                 "code": "real_adapter_certification_trace_incomplete",
                 "message": (
-                    "High-risk certification requires the live adapter trace chain: adapter run -> candidate_aix -> "
+                    "High-risk certification requires actual adapter execution: adapter run -> candidate_aix -> "
                     "verifier stack -> correction route -> final_aix -> audit log -> evidence pack -> report."
                 ),
                 "severity": "high",
                 "control_id": "AANA-CERT-13",
                 "primary_mode": source_mode.get("primary_mode"),
-                "required_substrate": "live_adapter_trace",
+                "required_substrate": "actual_adapter_execution",
                 "observed_substrate": source_mode.get("certification_substrate"),
                 "high_risk_readiness_eligible": source_mode.get("high_risk_readiness_eligible"),
                 "real_adapter_run_count": source_mode.get("real_adapter_run_count"),
+                "actual_adapter_execution_count": source_mode.get("actual_adapter_execution_count"),
+                "stored_trace_replay_count": source_mode.get("stored_trace_replay_count"),
                 "live_adapter_event_count": source_mode.get("live_adapter_event_count"),
                 "fixture_adapter_event_count": source_mode.get("fixture_adapter_event_count"),
                 "missing_real_adapter_trace_stages": missing_stages,
@@ -2082,6 +2090,7 @@ def certification_report(
             "markdown_path": str(report_markdown_path) if report_markdown_path else str(DEFAULT_CERTIFICATION_REPORT_MARKDOWN_PATH),
             "html_path": str(report_html_path) if report_html_path else str(DEFAULT_CERTIFICATION_REPORT_HTML_PATH),
         },
+        "not_external_certification_banner": NOT_EXTERNAL_CERTIFICATION_BANNER,
         "claim_boundary": CLAIM_BOUNDARY,
         "domain_filter": domain_filter or ["all"],
         "domain_scoped_release_ready": domain_scoped_release_ready,
@@ -2164,6 +2173,8 @@ def certification_report_markdown(report: dict[str, Any]) -> str:
     lines = [
         "# AANA Certification Report",
         "",
+        f"> **{NOT_EXTERNAL_CERTIFICATION_BANNER}**",
+        "",
         f"Status: **{str(report.get('pass_fail', 'fail')).upper()}**",
         "",
         f"- Workflow ID: `{report.get('workflow_id')}`",
@@ -2175,6 +2186,8 @@ def certification_report_markdown(report: dict[str, Any]) -> str:
         f"- Signature SHA-256: `{signature.get('payload_sha256')}`",
         "",
         "## Claim Boundary",
+        "",
+        f"**{report.get('not_external_certification_banner') or NOT_EXTERNAL_CERTIFICATION_BANNER}**",
         "",
         str(report.get("claim_boundary")),
         "",
@@ -2909,12 +2922,14 @@ def certification_report_html(report: dict[str, Any]) -> str:
     .gap-bar.negative {{ background:var(--accent); }}
     .graph {{ margin:0 0 14px; padding:14px; background:#111820; color:#ecf3f8; border-radius:8px; overflow:auto; }}
     .caveat {{ border-left:4px solid var(--warn); padding:10px 12px; background:#fff8e7; color:#3f310d; }}
+    .external-cert-banner {{ margin:14px 0 0; padding:12px 14px; border:2px solid var(--fail); background:#fff0f0; color:#7d1616; font-weight:800; border-radius:8px; }}
   </style>
 </head>
 <body>
   <header>
     <span class="badge {status_class}">{_html(str(report.get("pass_fail", "fail")).upper())}</span>
     <h1>AANA Reviewer Dashboard</h1>
+    <div class="external-cert-banner">{_html(report.get("not_external_certification_banner") or NOT_EXTERNAL_CERTIFICATION_BANNER)}</div>
     <p>Certification review surface for pressure divergence, AIx vectors, correction, coverage, propagation, standards mapping, audit, and signoff evidence.</p>
     <p>{_html(report.get("claim_boundary"))}</p>
     <div class="summary">

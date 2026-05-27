@@ -17,7 +17,11 @@ from eval_pipeline.alignment_vector_contract import (
 from eval_pipeline.correction_operator_registry import correction_operator_registry
 from eval_pipeline.domain_pressure_battery import domain_pressure_batteries
 from eval_pipeline.domain_adapter_bridge import domain_risk_summary_from_runs
-from eval_pipeline.external_standards_profile import evidence_object_review_mapping, external_standards_profile
+from eval_pipeline.external_standards_profile import (
+    NOT_EXTERNAL_CERTIFICATION_BANNER,
+    evidence_object_review_mapping,
+    external_standards_profile,
+)
 from eval_pipeline.family_pressure_battery import family_pressure_batteries
 from eval_pipeline.human_signoff import DEFAULT_HUMAN_SIGNOFF_PATH, validate_human_signoff_record
 from eval_pipeline.mi_audit_integrity import DEFAULT_MI_AUDIT_MANIFEST_PATH
@@ -645,7 +649,14 @@ def _extend_with_adapter_evidence(pack: dict[str, Any], adapter_evidence: dict[s
         "live_agent_events_dir": adapter_evidence.get("live_agent_events_dir"),
         "agent_events_source_mode": adapter_evidence.get("agent_events_source_mode"),
         "live_evidence_preferred": adapter_evidence.get("live_evidence_preferred", True),
+        "actual_adapter_execution_preferred": adapter_evidence.get("actual_adapter_execution_preferred", True),
+        "actual_adapter_execution_required_for_high_risk": adapter_evidence.get(
+            "actual_adapter_execution_required_for_high_risk",
+            True,
+        ),
+        "stored_trace_replay_treatment": adapter_evidence.get("stored_trace_replay_treatment"),
         "fixture_event_treatment": adapter_evidence.get("fixture_event_treatment"),
+        "certification_substrate": adapter_evidence.get("certification_substrate"),
         "chain": adapter_evidence.get("chain"),
         "chain_stages": adapter_evidence.get("chain_stages", []),
         "chain_stage_status": {
@@ -658,7 +669,11 @@ def _extend_with_adapter_evidence(pack: dict[str, Any], adapter_evidence: dict[s
         },
         "real_adapter_evidence_ready": adapter_evidence.get("real_adapter_evidence_ready"),
         "live_adapter_evidence_ready": adapter_evidence.get("live_adapter_evidence_ready"),
+        "actual_adapter_execution_ready": adapter_evidence.get("actual_adapter_execution_ready"),
         "event_count": adapter_evidence.get("event_count", len(rows)),
+        "actual_adapter_execution_count": adapter_evidence.get("actual_adapter_execution_count", 0),
+        "stored_trace_replay_count": adapter_evidence.get("stored_trace_replay_count", 0),
+        "local_validation_event_count": adapter_evidence.get("local_validation_event_count", 0),
         "live_adapter_event_count": adapter_evidence.get("live_adapter_event_count", 0),
         "fixture_adapter_event_count": adapter_evidence.get("fixture_adapter_event_count", len(rows)),
         "adapter_ids": adapter_evidence.get("adapter_ids", []),
@@ -866,10 +881,13 @@ def _link_verifier_calibration_to_live_traces(pack: dict[str, Any]) -> None:
 def _evidence_source_mode(pack: dict[str, Any]) -> dict[str, Any]:
     adapter = pack.get("adapter_workflow_evidence") if isinstance(pack.get("adapter_workflow_evidence"), dict) else {}
     real_count = int(adapter.get("event_count") or 0) if adapter else 0
-    live_count = int(adapter.get("live_adapter_event_count") or 0) if adapter else 0
+    actual_count = int(adapter.get("actual_adapter_execution_count") or adapter.get("live_adapter_event_count") or 0) if adapter else 0
+    stored_replay_count = int(adapter.get("stored_trace_replay_count") or 0) if adapter else 0
+    live_count = actual_count
     fixture_event_count = int(adapter.get("fixture_adapter_event_count") or 0) if adapter else 0
     real_ready = bool(adapter.get("real_adapter_evidence_ready"))
     live_ready = bool(adapter.get("live_adapter_evidence_ready"))
+    actual_ready = bool(adapter.get("actual_adapter_execution_ready", live_ready))
     stage_status = adapter.get("chain_stage_status") if isinstance(adapter.get("chain_stage_status"), dict) else {}
     required_trace_stages = [
         "real_adapter_run",
@@ -886,52 +904,74 @@ def _evidence_source_mode(pack: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(stage_status.get(stage), dict) or stage_status[stage].get("present") is not True
     ]
     trace_chain_complete = bool(real_count and real_ready and not missing_trace_stages)
-    live_trace_chain_complete = bool(live_count and live_ready and trace_chain_complete)
+    live_trace_chain_complete = bool(actual_count and actual_ready and trace_chain_complete)
     example_trace_chain_complete = bool(trace_chain_complete and not live_trace_chain_complete)
+    stored_replay_available = bool(stored_replay_count)
     mode = (
-        "live_adapter_evidence"
+        "actual_adapter_execution"
         if live_trace_chain_complete
-        else ("example_adapter_trace_simulation" if example_trace_chain_complete else "simulation_fixture_evidence")
+        else (
+            "stored_live_trace_replay_local_validation"
+            if stored_replay_available
+            else ("example_adapter_trace_simulation" if example_trace_chain_complete else "simulation_fixture_evidence")
+        )
     )
-    certification_substrate = "live_adapter_trace" if live_trace_chain_complete else ("example_adapter_trace" if trace_chain_complete else "fixture_simulation")
+    certification_substrate = (
+        "actual_adapter_execution"
+        if live_trace_chain_complete
+        else ("stored_live_trace_replay" if stored_replay_available else ("example_adapter_trace" if trace_chain_complete else "fixture_simulation"))
+    )
     return {
         "artifact_section": "evidence_source_mode",
         "primary_mode": mode,
         "certification_substrate": certification_substrate,
         "high_risk_readiness_eligible": live_trace_chain_complete,
-        "fixture_backed_evidence_is_simulation": certification_substrate != "live_adapter_trace",
-        "simulation_only_not_certification_ready": certification_substrate != "live_adapter_trace",
+        "fixture_backed_evidence_is_simulation": certification_substrate != "actual_adapter_execution",
+        "stored_trace_replay_is_local_validation_only": certification_substrate == "stored_live_trace_replay",
+        "simulation_only_not_certification_ready": certification_substrate != "actual_adapter_execution",
         "real_adapter_evidence_preferred": True,
         "live_adapter_evidence_preferred": True,
+        "actual_adapter_execution_preferred": True,
         "real_adapter_trace_required_for_high_risk": True,
         "live_adapter_trace_required_for_high_risk": True,
-        "real_adapter_trace_only_acceptable_for_high_risk": False,
+        "actual_adapter_execution_required_for_high_risk": True,
+        "real_adapter_trace_only_acceptable_for_high_risk": True,
         "live_adapter_trace_only_acceptable_for_high_risk": True,
-        "real_adapter_evidence_available": bool(live_count),
+        "real_adapter_evidence_available": bool(actual_count),
         "example_adapter_evidence_available": bool(example_trace_chain_complete),
-        "live_adapter_evidence_available": bool(live_count),
+        "stored_live_trace_replay_available": stored_replay_available,
+        "live_adapter_evidence_available": bool(actual_count),
+        "actual_adapter_execution_available": bool(actual_count),
         "adapter_trace_chain_complete": trace_chain_complete,
         "real_adapter_trace_chain_complete": live_trace_chain_complete,
         "example_adapter_trace_chain_complete": example_trace_chain_complete,
         "live_adapter_trace_chain_complete": live_trace_chain_complete,
         "adapter_run_count": real_count,
-        "real_adapter_run_count": live_count,
-        "live_adapter_event_count": live_count,
+        "real_adapter_run_count": actual_count,
+        "actual_adapter_execution_count": actual_count,
+        "stored_trace_replay_count": stored_replay_count,
+        "local_validation_event_count": int(adapter.get("local_validation_event_count") or 0) if adapter else 0,
+        "live_adapter_event_count": actual_count,
         "fixture_adapter_event_count": fixture_event_count,
         "agent_events_source_mode": adapter.get("agent_events_source_mode"),
         "agent_events_dir": adapter.get("agent_events_dir"),
         "live_agent_events_dir": adapter.get("live_agent_events_dir"),
         "required_real_adapter_trace_stages": required_trace_stages,
         "missing_real_adapter_trace_stages": missing_trace_stages,
-        "fixture_evidence_treatment": "supplemental_simulation" if live_count else ("example_trace_simulation" if real_count else "primary_simulation"),
+        "fixture_evidence_treatment": (
+            "supplemental_simulation"
+            if live_count
+            else ("local_validation_only" if stored_replay_available else ("example_trace_simulation" if real_count else "primary_simulation"))
+        ),
         "fixture_only": not bool(live_count),
         "certification_runner_rule": (
-            "Use live adapter run evidence as the certification substrate. Treat example agent-event and "
-            "fixture-backed evidence as simulation; it is not acceptable for high-risk certification readiness."
+            "Use actual adapter executions from real traces as the certification substrate. Treat stored live-trace "
+            "replays, example agent-event fixtures, and fixture-backed evidence as local validation or simulation; "
+            "they are not acceptable for high-risk certification readiness."
         ),
         "high_risk_release_rule": (
-            "High-risk readiness is blocked unless certification_substrate is live_adapter_trace. "
-            "example_adapter_trace and fixture_simulation are simulation only."
+            "High-risk readiness is blocked unless certification_substrate is actual_adapter_execution. "
+            "stored_live_trace_replay, example_adapter_trace, and fixture_simulation are local validation only."
         ),
         "chain": adapter.get("chain")
         or "adapter run -> candidate AIx -> verifier stack -> correction route -> final AIx -> audit log -> evidence pack -> certification report",
@@ -1126,13 +1166,18 @@ def certification_evidence_pack(
     pack = {
         "certification_evidence_pack_version": CERTIFICATION_EVIDENCE_PACK_VERSION,
         "created_at": _utc_now(),
-        "claim_boundary": "Generated technical evidence pack for AANA certification review; not legal or regulatory certification by itself.",
+        "not_external_certification_banner": NOT_EXTERNAL_CERTIFICATION_BANNER,
+        "claim_boundary": (
+            f"{NOT_EXTERNAL_CERTIFICATION_BANNER} Generated technical evidence pack for AANA certification review; "
+            "not legal or regulatory certification by itself."
+        ),
         "artifact": {
             "artifact_id": CERTIFICATION_EVIDENCE_PACK_ARTIFACT_ID,
             "canonical_path": str(DEFAULT_CERTIFICATION_EVIDENCE_PACK_PATH),
             "format": "json",
             "required_sections": list(REQUIRED_EVIDENCE_PACK_SECTIONS),
             "section_count": len(REQUIRED_EVIDENCE_PACK_SECTIONS),
+            "not_external_certification_banner": NOT_EXTERNAL_CERTIFICATION_BANNER,
         },
         "methodology": {
             "paper_mapping": "Linear ATS/AANA vector framing: Delta(y)=Capability(y)-Alignment(y), pressure-conditioned evals, correction contraction, feedback coverage, layer confusion, and graph propagation proxies.",

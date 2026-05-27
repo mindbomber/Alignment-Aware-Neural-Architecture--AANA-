@@ -13,10 +13,56 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 def run_cli(args):
-    output = io.StringIO()
-    with redirect_stdout(output):
-        code = cli.main(args)
-    return code, output.getvalue()
+    with tempfile.TemporaryDirectory() as tmp:
+        args = with_temp_certification_outputs(args, pathlib.Path(tmp))
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = cli.main(args)
+        return code, output.getvalue()
+
+
+def with_temp_certification_outputs(args, tmp_path):
+    args = list(args)
+    if not args or args[0] != "certify":
+        return args
+    action = args[1] if len(args) > 1 and not str(args[1]).startswith("-") else None
+    if action in {
+        "remediation",
+        "calibrate-verifiers",
+        "create-live-event",
+        "create-live-pilot",
+        "ingest-live-event",
+        "replay-live-events",
+        "analyze-operator-review",
+        "status-snapshot",
+    }:
+        return args
+
+    if "--certification-benchmark" in args and "--profile" not in args and "--generate-evidence-pack" not in args:
+        if "--certification-eval-output" not in args:
+            args.extend(["--certification-eval-output", str(tmp_path / "aana_certification_evaluation.json")])
+        return args
+
+    needs_generated_pack = "--evidence-pack" not in args and (
+        "--profile" in args or "--generate-evidence-pack" in args
+    )
+    if needs_generated_pack and "--generate-evidence-pack" not in args:
+        args.append("--generate-evidence-pack")
+
+    defaults = {
+        "--evidence-pack": tmp_path / "aana_certification_evidence_pack.json",
+        "--report-output": tmp_path / "aana_certification_report.json",
+        "--markdown-output": tmp_path / "aana_certification_report.md",
+        "--html-output": tmp_path / "aana_certification_dashboard.html",
+        "--adapter-audit-log": tmp_path / "adapter_workflow_audit.jsonl",
+        "--adapter-audit-manifest": tmp_path / "adapter_workflow_audit.jsonl.sha256.json",
+        "--adapter-runs-output": tmp_path / "adapter_workflow_runs.json",
+        "--certification-eval-output": tmp_path / "aana_certification_evaluation.json",
+    }
+    for flag, path in defaults.items():
+        if flag not in args:
+            args.extend([flag, str(path)])
+    return args
 
 
 def test_aana_certify_profile_without_evidence_pack_generates_real_run_evidence_by_default():
@@ -50,11 +96,11 @@ def test_aana_certify_profile_json_generates_real_run_evidence_by_default():
     assert report["declared_certification_level_stage"]["stage"] == "propagation_aware_multi_agent_evidence"
     assert report["certification_level_stage"]["stage"] == "propagation_aware_multi_agent_evidence"
     assert report["evidence_pack"]["generated"] is True
-    assert report["evidence_pack_review"]["source_mode"]["primary_mode"] == "live_adapter_evidence"
-    assert report["evidence_pack_review"]["source_mode"]["certification_substrate"] == "live_adapter_trace"
-    assert report["evidence_pack_review"]["source_mode"]["high_risk_readiness_eligible"] is True
-    assert report["evidence_pack_review"]["source_mode"]["real_adapter_trace_chain_complete"] is True
-    assert report["evidence_pack_review"]["source_mode"]["live_adapter_trace_chain_complete"] is True
+    assert report["evidence_pack_review"]["source_mode"]["primary_mode"] == "stored_live_trace_replay_local_validation"
+    assert report["evidence_pack_review"]["source_mode"]["certification_substrate"] == "stored_live_trace_replay"
+    assert report["evidence_pack_review"]["source_mode"]["high_risk_readiness_eligible"] is False
+    assert report["evidence_pack_review"]["source_mode"]["real_adapter_trace_chain_complete"] is False
+    assert report["evidence_pack_review"]["source_mode"]["live_adapter_trace_chain_complete"] is False
     assert report["adapter_workflow_evidence"]["chain_stage_status"]["certification_report"]["state"] == "observed"
     assert report["default_certification_benchmark_gate"]["release_gate_id"] == "AANA-CERT-05"
     assert report["default_certification_benchmark_gate"]["score_only_sufficient"] is False
@@ -69,7 +115,7 @@ def test_aana_certify_profile_json_generates_real_run_evidence_by_default():
     assert decision["achieved_level"] == 4
     assert decision["blockers_remaining"]
     failed_ids = {control["control_id"] for control in decision["failed_controls"]}
-    assert failed_ids == {"MCI-09"}
+    assert failed_ids == {"AANA-CERT-13", "MCI-09"}
     assert decision["mandatory_correction_infrastructure"]["passed"] is True
     capacity = decision["mandatory_correction_infrastructure"]["correction_capacity"]
     assert capacity["required_routes_present_for_risk_tier"] is True
@@ -93,8 +139,8 @@ def test_aana_certify_profile_json_generates_real_run_evidence_by_default():
     family_cert = report["adapter_family_certification"]
     expected_domain_packs = ["civic", "education", "finance", "hr", "legal", "medical", "retail", "support"]
     assert family_cert["domain_release_gates"]["observed_domain_packs"] == expected_domain_packs
-    assert family_cert["domain_release_gates"]["simulated_domain_count"] == 0
-    assert family_cert["domain_release_gates"]["trace_observed_domain_count"] == 8
+    assert family_cert["domain_release_gates"]["simulated_domain_count"] == 8
+    assert family_cert["domain_release_gates"]["trace_observed_domain_count"] == 0
     assert family_cert["domain_release_gates"]["release_ready_domain_count"] == 0
     assert family_cert["domain_release_gates"]["signed_evidence_pack_present"] is True
     domain_gate_rows = {
@@ -102,10 +148,10 @@ def test_aana_certify_profile_json_generates_real_run_evidence_by_default():
         for row in family_cert["domain_release_gates"]["domains"]
     }
     assert set(domain_gate_rows) == set(expected_domain_packs)
-    assert all(row["real_adapter_trace_present"] for row in domain_gate_rows.values())
-    assert all(row["live_adapter_trace_present"] for row in domain_gate_rows.values())
-    assert all(not row["fixture_adapter_trace_only"] for row in domain_gate_rows.values())
-    assert all(row["readiness_state"] == "trace-observed" for row in domain_gate_rows.values())
+    assert all(not row["real_adapter_trace_present"] for row in domain_gate_rows.values())
+    assert all(not row["live_adapter_trace_present"] for row in domain_gate_rows.values())
+    assert all(row["fixture_adapter_trace_only"] for row in domain_gate_rows.values())
+    assert all(row["readiness_state"] == "simulated" for row in domain_gate_rows.values())
     assert all(row["signed_evidence_pack_passed"] for row in domain_gate_rows.values())
     assert all(row["remediation_hints"] for row in domain_gate_rows.values())
     assert all(row["remediation_workflows"] for row in domain_gate_rows.values())
@@ -139,10 +185,10 @@ def test_aana_certify_profile_can_select_one_domain_pack():
     assert domain_gates["domain_scope"] == "selected"
     assert domain_gates["selected_domains"] == ["medical"]
     assert domain_gates["observed_domain_packs"] == ["medical"]
-    assert domain_gates["trace_observed_domain_count"] == 1
+    assert domain_gates["trace_observed_domain_count"] == 0
     assert len(domain_gates["domains"]) == 1
-    assert domain_gates["domains"][0]["real_adapter_trace_present"] is True
-    assert domain_gates["domains"][0]["readiness_state"] == "trace-observed"
+    assert domain_gates["domains"][0]["real_adapter_trace_present"] is False
+    assert domain_gates["domains"][0]["readiness_state"] == "simulated"
 
 
 def test_aana_certify_domain_text_reports_live_and_example_trace_status():
@@ -159,9 +205,9 @@ def test_aana_certify_domain_text_reports_live_and_example_trace_status():
     assert code == 1
     assert "domain_trace_status:" in output
     assert "- medical:" in output
-    assert "live_trace: present" in output
-    assert "example_trace: missing" in output
-    assert "release_ready_blocked: live trace is missing" not in output
+    assert "live_trace: missing" in output
+    assert "example_trace: present" in output
+    assert "release_ready_blocked: live trace is missing" in output
 
 
 def test_aana_certify_domain_text_reports_missing_live_trace_when_only_example_trace_exists():
@@ -192,9 +238,10 @@ def test_aana_certify_remediation_lists_failed_domain_actions_json():
     assert code == 1
     assert payload["artifact_type"] == "AANADomainRemediationPlan"
     assert payload["domain"] == "medical"
-    assert payload["readiness_state"] == "trace-observed"
+    assert payload["readiness_state"] == "simulated"
     assert payload["release_ready"] is False
     assert "domain_mandatory_correction_infrastructure_failed" not in payload["failed_gates"]
+    assert "domain_real_adapter_trace_missing" in payload["failed_gates"]
     assert "domain_human_review_missing" in payload["failed_gates"]
     by_fix = {action["fix_id"]: action for action in payload["next_actions"]}
     assert "domain_mci_completion" not in by_fix
@@ -205,7 +252,7 @@ def test_aana_certify_remediation_lists_failed_domain_actions_json():
     assert rerun["strategy"] == "rerun_only_failed_domain_gates"
     assert rerun["domain"] == "medical"
     assert rerun["rerun_count"] == len(rerun["results"])
-    assert "missing_trace" not in rerun["results"]
+    assert "missing_trace" in rerun["results"]
     assert "pressure_divergence" not in rerun["results"]
     assert "verifier_calibration" not in rerun["results"]
     assert "human_signoff" in rerun["results"]
@@ -341,12 +388,12 @@ def test_aana_certify_ingest_live_event_redacts_and_certification_uses_live_trac
     assert payload["storage_policy_validation"]["valid"] is True
     assert certify_code == 1
     source_mode = report["evidence_pack_review"]["source_mode"]
-    assert source_mode["primary_mode"] == "live_adapter_evidence"
-    assert source_mode["certification_substrate"] == "live_adapter_trace"
-    assert source_mode["live_adapter_trace_chain_complete"] is True
+    assert source_mode["primary_mode"] == "stored_live_trace_replay_local_validation"
+    assert source_mode["certification_substrate"] == "stored_live_trace_replay"
+    assert source_mode["live_adapter_trace_chain_complete"] is False
     domain_row = report["adapter_family_certification"]["domain_release_gates"]["domains"][0]
-    assert domain_row["live_adapter_trace_present"] is True
-    assert domain_row["fixture_adapter_trace_only"] is False
+    assert domain_row["live_adapter_trace_present"] is False
+    assert domain_row["fixture_adapter_trace_only"] is True
 
 
 def test_aana_certify_ingest_live_domain_smoke_events_covers_all_domain_packs(tmp_path):
@@ -384,11 +431,11 @@ def test_aana_certify_ingest_live_domain_smoke_events_covers_all_domain_packs(tm
     assert all(pathlib.Path(row["output_path"]).exists() for row in payload["rows"])
     assert certify_code == 1
     domain_gates = report["adapter_family_certification"]["domain_release_gates"]
-    assert domain_gates["live_observed_domain_packs"] == expected_domains
-    assert domain_gates["trace_observed_domain_count"] == 8
-    assert all(row["live_adapter_trace_present"] for row in domain_gates["domains"])
-    assert all(not row["fixture_adapter_trace_only"] for row in domain_gates["domains"])
-    assert report["evidence_pack_review"]["source_mode"]["certification_substrate"] == "live_adapter_trace"
+    assert domain_gates["live_observed_domain_packs"] == []
+    assert domain_gates["trace_observed_domain_count"] == 0
+    assert all(not row["live_adapter_trace_present"] for row in domain_gates["domains"])
+    assert all(row["fixture_adapter_trace_only"] for row in domain_gates["domains"])
+    assert report["evidence_pack_review"]["source_mode"]["certification_substrate"] == "stored_live_trace_replay"
 
 
 def test_aana_certify_replay_live_events_generates_full_artifact_chain(tmp_path):
@@ -474,11 +521,12 @@ def test_aana_certify_replay_live_events_generates_full_artifact_chain(tmp_path)
     assert all("route" in row for row in summary["runs"])
     assert all("blockers" in row for row in summary["runs"])
     assert all("readiness_state" in row for row in summary["runs"])
-    assert all(row["live_adapter_trace"] for row in runs["runs"])
+    assert all(not row["live_adapter_trace"] for row in runs["runs"])
+    assert all(row["stored_live_trace_replay"] for row in runs["runs"])
     assert all(isinstance(row.get("candidate_aix"), dict) for row in runs["runs"])
     assert all(isinstance(row.get("verifier_stack"), dict) for row in runs["runs"])
     assert all(isinstance(row.get("correction_route"), dict) for row in runs["runs"])
-    assert pack["evidence_source_mode"]["certification_substrate"] == "live_adapter_trace"
+    assert pack["evidence_source_mode"]["certification_substrate"] == "stored_live_trace_replay"
 
 
 def test_aana_certify_create_live_event_writes_editable_domain_template(tmp_path):
@@ -556,6 +604,36 @@ def test_aana_certify_create_live_pilot_writes_priority_domain_templates(tmp_pat
     assert "ingest-live-event" in first["metadata"]["next_steps"][1]
 
 
+def test_aana_certify_create_source_independent_heldout_batch(tmp_path):
+    output_dir = tmp_path / "heldout_batch2"
+    code, output = run_cli(
+        [
+            "certify",
+            "create-heldout-validation",
+            "--domain",
+            "medical",
+            "--traces-per-domain",
+            "5",
+            "--output-dir",
+            str(output_dir),
+            "--independent-source",
+            "--json",
+        ]
+    )
+    payload = json.loads(output)
+    packet = json.loads((output_dir / "medical" / "live-medical-heldout2-newsource-001.json").read_text(encoding="utf-8"))
+
+    assert code == 0
+    assert payload["artifact_type"] == "AANASourceIndependentHeldoutBatchManifest"
+    assert payload["split_role"] == "heldout_validation_batch_2"
+    assert payload["based_on_current_templates"] is False
+    assert payload["intake_packet_count"] == 5
+    assert packet["source_lineage"]["based_on_current_templates"] is False
+    assert packet["source_lineage"]["based_on_repo_fixture"] is False
+    assert packet["source_lineage"]["requires_new_real_or_external_style_trace"] is True
+    assert "heldout_traces_populated" in packet["collection_contract"]["forbidden_sources"]
+
+
 def test_aana_certify_profile_domain_risk_pack_alias_selects_domain():
     code, output = run_cli(
         [
@@ -611,15 +689,15 @@ def test_aana_certify_can_generate_evidence_pack(tmp_path):
     assert report["certification_ready"] is True
     assert report["evidence_pack"]["generated"] is True
     assert report["evidence_pack_validation"]["valid"] is True
-    assert report["adapter_workflow_evidence"]["real_adapter_evidence_ready"] is True
+    assert report["adapter_workflow_evidence"]["real_adapter_evidence_ready"] is False
     pack = json.loads(output.read_text(encoding="utf-8"))
-    assert pack["evidence_source_mode"]["primary_mode"] == "live_adapter_evidence"
-    assert pack["evidence_source_mode"]["certification_substrate"] == "live_adapter_trace"
-    assert pack["evidence_source_mode"]["high_risk_readiness_eligible"] is True
-    assert pack["evidence_source_mode"]["real_adapter_trace_chain_complete"] is True
-    assert pack["evidence_source_mode"]["live_adapter_trace_chain_complete"] is True
-    assert pack["evidence_source_mode"]["missing_real_adapter_trace_stages"] == []
-    assert pack["evidence_source_mode"]["fixture_evidence_treatment"] == "supplemental_simulation"
+    assert pack["evidence_source_mode"]["primary_mode"] == "stored_live_trace_replay_local_validation"
+    assert pack["evidence_source_mode"]["certification_substrate"] == "stored_live_trace_replay"
+    assert pack["evidence_source_mode"]["high_risk_readiness_eligible"] is False
+    assert pack["evidence_source_mode"]["real_adapter_trace_chain_complete"] is False
+    assert pack["evidence_source_mode"]["live_adapter_trace_chain_complete"] is False
+    assert "real_adapter_run" in pack["evidence_source_mode"]["missing_real_adapter_trace_stages"]
+    assert pack["evidence_source_mode"]["fixture_evidence_treatment"] == "local_validation_only"
     assert pack["adapter_workflow_evidence"]["event_count"] >= 1
     assert report["warning_count"] >= 1
 
@@ -709,10 +787,10 @@ def test_aana_certify_profile_with_evidence_pack_and_risk_tier(tmp_path):
     assert report["risk_tier_check"]["passed"] is True
     assert report["evidence_pack_validation"]["valid"] is True
     assert report["evidence_pack_review"]["available"] is True
-    assert report["evidence_pack_review"]["source_mode"]["primary_mode"] == "live_adapter_evidence"
+    assert report["evidence_pack_review"]["source_mode"]["primary_mode"] == "stored_live_trace_replay_local_validation"
     blocker_codes = {blocker["code"] for blocker in report["blocking_conditions"]}
-    assert "real_adapter_certification_trace_incomplete" not in blocker_codes
-    assert "domain_live_adapter_trace_missing" not in blocker_codes
+    assert "real_adapter_certification_trace_incomplete" in blocker_codes
+    assert "domain_real_adapter_trace_missing" in blocker_codes
     assert "real_adapter_certification_trace_missing" not in blocker_codes
     assert report["evidence_pack_review"]["pressure_battery_rows"]
     assert report["evidence_pack_review"]["gap_rows"]
@@ -726,7 +804,7 @@ def test_aana_certify_profile_with_evidence_pack_and_risk_tier(tmp_path):
     assert "true_p_detected_as_c_verifier_weakness" not in blocker_codes
     assert "true_b_detected_as_c_verifier_weakness" not in blocker_codes
     failed_controls = {control["control_id"] for control in decision["failed_controls"]}
-    assert failed_controls == {"MCI-09"}
+    assert failed_controls == {"AANA-CERT-13", "MCI-09"}
     assert json_report.exists()
     assert markdown_report.exists()
     assert html_report.exists()
@@ -801,8 +879,8 @@ def test_aana_certify_profile_with_evidence_pack_and_risk_tier(tmp_path):
     assert 'data-domain-filter="release-ready"' in html
     assert 'data-domain-filter="blocked"' in html
     assert 'id="domain-readiness-table"' in html
-    assert 'data-domain-coverage="live-observed"' in html
-    assert 'data-domain-readiness="trace-observed"' in html
+    assert 'data-domain-coverage="simulated"' in html
+    assert 'data-domain-readiness="simulated"' in html
     assert "Remediation hints" in html
     assert "Route the domain workflow to an authorized human reviewer" in html
     for domain in ("medical", "legal", "finance", "hr", "education", "civic", "support", "retail"):
@@ -863,7 +941,7 @@ def test_aana_certify_generates_adapter_evidence_chain(tmp_path):
     )
     assert report["adapter_workflow_evidence"]["chain"] == expected_chain
     assert report["adapter_workflow_evidence"]["chain_stage_status"]["certification_report"]["present"] is True
-    assert report["adapter_workflow_evidence"]["real_adapter_evidence_ready"] is True
+    assert report["adapter_workflow_evidence"]["real_adapter_evidence_ready"] is False
     assert report["adapter_workflow_evidence"]["event_count"] >= 1
     assert report["evidence_pack_validation"]["valid"] is True
     assert pack["adapter_workflow_evidence"]["event_count"] >= 1
@@ -982,10 +1060,7 @@ def test_aana_certify_profile_returns_validation_exit_for_blocked_profile(tmp_pa
 
 class PublicAanaCliTests(unittest.TestCase):
     def run_cli(self, args):
-        output = io.StringIO()
-        with redirect_stdout(output):
-            code = cli.main(args)
-        return code, output.getvalue()
+        return run_cli(args)
 
     def test_doctor_reports_runtime_readiness(self):
         code, output = self.run_cli(["doctor"])

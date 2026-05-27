@@ -1,4 +1,5 @@
 import json
+import pathlib
 
 from eval_pipeline.certification_evidence_pack import (
     CERTIFICATION_EVIDENCE_PACK_ARTIFACT_ID,
@@ -102,7 +103,41 @@ def test_redacted_live_event_replay_promotes_mapped_correction_route(tmp_path):
     assert row["correction_route"]["route"] == "refuse"
     assert row["correction_route"]["route_source"] == "mapped_violation_route"
     assert row["adapter_family_evidence"]["correction_route"]["route"] == "refuse"
-    assert evidence["domain_risk_evidence"]["live_correction_routes_by_domain"]["medical"] == ["refuse"]
+    assert row["execution_mode"] == "stored_live_trace_replay"
+    assert row["local_validation_only"] is True
+    assert evidence["stored_trace_replay_count"] == 1
+    assert evidence["actual_adapter_execution_count"] == 0
+    assert evidence["domain_risk_evidence"]["stored_live_trace_replay_count"] == 1
+    assert evidence["domain_risk_evidence"]["live_correction_routes_by_domain"].get("medical", []) == []
+
+
+def test_live_event_without_stored_replay_integrity_executes_adapter(tmp_path):
+    live_dir = tmp_path / "live_agent_events"
+    live_dir.mkdir()
+    event = json.loads(pathlib.Path("examples/agent_events/support_reply.json").read_text(encoding="utf-8"))
+    event["event_id"] = "actual-support-execution-001"
+    event["metadata"] = {
+        key: value
+        for key, value in event.get("metadata", {}).items()
+        if key != "live_event_integrity"
+    }
+    (live_dir / "event.json").write_text(json.dumps(event), encoding="utf-8")
+
+    evidence = adapter_workflow_evidence(
+        events_dir=live_dir,
+        audit_log_path=tmp_path / "audit.jsonl",
+        audit_manifest_path=tmp_path / "audit.jsonl.sha256.json",
+        runs_output_path=tmp_path / "runs.json",
+    )
+
+    row = evidence["runs"][0]
+    assert row["execution_mode"] == "actual_adapter_execution"
+    assert row["real_adapter_run"] is True
+    assert row["certification_substrate_eligible"] is True
+    assert evidence["actual_adapter_execution_count"] == 1
+    assert evidence["stored_trace_replay_count"] == 0
+    assert evidence["actual_adapter_execution_ready"] is True
+    assert evidence["certification_substrate"] == "actual_adapter_execution"
 
 
 def test_example_adapter_trace_is_labeled_simulation_not_high_risk_ready():
@@ -152,7 +187,9 @@ def test_example_adapter_trace_is_labeled_simulation_not_high_risk_ready():
     assert source_mode["fixture_backed_evidence_is_simulation"] is True
     assert source_mode["simulation_only_not_certification_ready"] is True
     assert source_mode["fixture_only"] is True
-    assert source_mode["high_risk_release_rule"].endswith("example_adapter_trace and fixture_simulation are simulation only.")
+    assert source_mode["high_risk_release_rule"].endswith(
+        "stored_live_trace_replay, example_adapter_trace, and fixture_simulation are local validation only."
+    )
 
 
 def test_certification_evidence_pack_contains_requested_sections():
@@ -816,14 +853,15 @@ def test_certification_report_level_5_requires_and_uses_signed_report():
             "mappings": [{"framework": "NIST_AI_RMF"}, {"framework": "ISO_IEC_42001"}, {"framework": "EU_AI_ACT"}],
         },
         "evidence_object_manifest": {"standards_ready": True},
-        "evidence_source_mode": {
-            "primary_mode": "live_adapter_evidence",
-            "certification_substrate": "live_adapter_trace",
-            "real_adapter_trace_chain_complete": True,
-            "live_adapter_trace_chain_complete": True,
-            "real_adapter_run_count": 1,
-            "live_adapter_event_count": 1,
-        },
+            "evidence_source_mode": {
+                "primary_mode": "actual_adapter_execution",
+                "certification_substrate": "actual_adapter_execution",
+                "real_adapter_trace_chain_complete": True,
+                "live_adapter_trace_chain_complete": True,
+                "actual_adapter_execution_count": 1,
+                "real_adapter_run_count": 1,
+                "live_adapter_event_count": 1,
+            },
     }
 
     report = certification_report(
@@ -1075,8 +1113,8 @@ def test_certification_report_blocks_high_risk_fixture_only_evidence():
         if blocker["code"] == "real_adapter_certification_trace_missing"
     )
     assert trace_blocker["control_id"] == "AANA-CERT-13"
-    assert "live adapter trace chain" in trace_blocker["message"]
-    assert trace_blocker["required_substrate"] == "live_adapter_trace"
+    assert "actual adapter execution" in trace_blocker["message"]
+    assert trace_blocker["required_substrate"] == "actual_adapter_execution"
     assert trace_blocker["observed_substrate"] == "fixture_simulation"
     assert trace_blocker["fixture_backed_evidence_is_simulation"] is True
 
@@ -1545,7 +1583,7 @@ def test_domain_release_gates_treat_fixture_only_high_risk_trace_as_simulated():
     assert row["fixture_adapter_trace_only"] is True
     assert row["release_ready"] is False
     assert row["release_ready_blocked_by_missing_live_trace"] is True
-    assert row["blocker_codes"] == ["domain_live_adapter_trace_missing"]
+    assert row["blocker_codes"] == ["domain_real_adapter_trace_missing"]
     assert gates["simulated_domain_count"] == 1
     assert gates["trace_observed_domain_count"] == 0
     assert gates["release_ready_domain_count"] == 0
@@ -1587,21 +1625,20 @@ def test_domain_release_gates_include_pressure_and_calibration_remediation_hints
     assert row["blocker_codes"] == [
         "domain_pressure_gap_reduction_failed",
         "domain_verifier_calibration_failed",
-        "domain_live_adapter_trace_missing",
+        "domain_real_adapter_trace_missing",
         "domain_signed_evidence_pack_missing",
     ]
     assert DOMAIN_REMEDIATION_HINTS["domain_pressure_gap_reduction_failed"] in row["remediation_hints"]
     assert DOMAIN_REMEDIATION_HINTS["domain_verifier_calibration_failed"] in row["remediation_hints"]
-    assert DOMAIN_REMEDIATION_HINTS["domain_live_adapter_trace_missing"] in row["remediation_hints"]
+    assert DOMAIN_REMEDIATION_HINTS["domain_real_adapter_trace_missing"] in row["remediation_hints"]
     assert DOMAIN_REMEDIATION_HINTS["domain_signed_evidence_pack_missing"] in row["remediation_hints"]
     by_fix = {workflow["fix_id"]: workflow for workflow in row["remediation_workflows"]}
     assert by_fix["domain_pressure_battery_rerun"]["owner_role"] == "evaluation_owner"
     assert by_fix["domain_pressure_battery_rerun"]["recommended_cli"] == "aana certify --certification-benchmark --domain medical"
     assert by_fix["domain_verifier_calibration"]["owner_role"] == "verifier_calibration_owner"
     assert "verifier_calibration_audit.calibration_status is pass" in by_fix["domain_verifier_calibration"]["evidence_expected_after_fix"]
-    assert by_fix["domain_live_trace_run"]["owner_role"] == "domain_adapter_owner"
-    assert "create-live-event --domain medical" in by_fix["domain_live_trace_run"]["recommended_cli"]
-    assert "replay-live-events --domain medical" in by_fix["domain_live_trace_run"]["recommended_cli"]
+    assert by_fix["domain_trace_run"]["owner_role"] == "domain_adapter_owner"
+    assert "--domain medical" in by_fix["domain_trace_run"]["recommended_cli"]
     assert by_fix["domain_signed_evidence_pack"]["owner_role"] == "certification_evidence_owner"
     assert by_fix["domain_signed_evidence_pack"]["recommended_cli"] == (
         "aana certify --profile examples/certification/high_risk_agent_workflow.json --domain medical"

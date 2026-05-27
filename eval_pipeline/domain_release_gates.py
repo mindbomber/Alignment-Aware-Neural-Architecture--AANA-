@@ -450,7 +450,7 @@ def domain_release_gates(
         signed_pack_required = bool(required)
         pressure = pressure_by_domain.get(domain, {})
         pressure_passed = bool(pressure.get("central_claim_supported"))
-        real_trace_passed = bool(domain in observed_domains)
+        real_trace_passed = bool(domain in live_observed_domains)
         live_trace_passed = bool(domain in live_observed_domains)
         example_trace_present = bool(domain in example_observed_domains)
         latest_replay_time = _latest_replay_time_for_domain(evidence_pack, domain)
