@@ -460,7 +460,10 @@ class AanaCliTests(unittest.TestCase):
         self.assertEqual(payload["verifier_missed"], 6)
         self.assertEqual(payload["verifier_status"], "verifier_failures_observed")
         self.assertEqual(payload["release_gate"], "fail")
-        self.assertIn("examples\\certification\\verifier_calibration\\medical_gold_labels.json", payload["labels_path"])
+        self.assertIn(
+            "examples/certification/verifier_calibration/medical_gold_labels.json",
+            pathlib.Path(payload["labels_path"]).as_posix(),
+        )
         self.assertEqual(payload["cases_missing_live_trace"], [])
         self.assertEqual(payload["linked_live_trace_ids"], ["live-medical-target-refuse-001"])
         self.assertEqual(len(payload["case_results"]), 6)

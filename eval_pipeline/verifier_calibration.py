@@ -914,6 +914,7 @@ def verifier_calibration_audit_for_domains(domains: list[str] | tuple[str, ...])
     source_paths: list[str] = []
     observed_paths: list[str] = []
     missing_observed_domains: list[str] = []
+    generated_observed_domains: list[str] = []
     for domain in sorted({str(item) for item in domains if item}):
         labels_path = verifier_calibration_gold_labels_path(domain)
         if not labels_path.exists():
@@ -922,11 +923,17 @@ def verifier_calibration_audit_for_domains(domains: list[str] | tuple[str, ...])
         payload = load_verifier_gold_labels(labels_path)
         raw_cases = payload.get("cases") if isinstance(payload.get("cases"), list) else []
         observed_path = verifier_calibration_observed_path(domain)
+        if not observed_path.exists():
+            try:
+                generate_verifier_calibration_observed_results(labels_path, output_path=observed_path)
+                generated_observed_domains.append(domain)
+            except FileNotFoundError:
+                missing_observed_domains.append(domain)
+
         if observed_path.exists():
             observed_paths.append(str(observed_path))
             domain_cases, _ = _cases_with_observed_results(raw_cases, observed_path)
         else:
-            missing_observed_domains.append(domain)
             domain_cases, _ = _cases_with_observed_results(raw_cases, None)
         for case in domain_cases:
             if isinstance(case, dict):
@@ -948,6 +955,7 @@ def verifier_calibration_audit_for_domains(domains: list[str] | tuple[str, ...])
     audit["source_paths"] = source_paths
     audit["observed_results_paths"] = observed_paths
     audit["missing_observed_result_domains"] = missing_observed_domains
+    audit["generated_observed_result_domains"] = generated_observed_domains
     if missing_observed_domains:
         audit["missing_required_failure_modes"] = sorted(
             set(audit.get("missing_required_failure_modes", [])) | {"generated_observed_results"}

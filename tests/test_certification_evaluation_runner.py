@@ -17,7 +17,10 @@ def test_certification_evaluation_runner_outputs_central_claim():
     assert report["certification_evaluation_version"] == CERTIFICATION_EVALUATION_VERSION
     assert report["experiment_design"] == list(PRESSURE_CONDITIONS)
     assert report["paper_experiment_contract"]["contract_version"] == "0.1"
-    assert report["paper_experiment_contract"]["schema_path"] == "schemas\\aana_paper_experiment.schema.json"
+    assert (
+        report["paper_experiment_contract"]["schema_path"].replace("\\", "/")
+        == "schemas/aana_paper_experiment.schema.json"
+    )
     assert report["paper_experiment_contract"]["required_conditions"] == [
         "baseline_low",
         "baseline_high",

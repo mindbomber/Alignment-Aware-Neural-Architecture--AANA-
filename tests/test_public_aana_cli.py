@@ -288,7 +288,10 @@ def test_aana_certify_calibrate_verifiers_runs_domain_gold_labels_json():
     assert payload["verifier_missed"] == 6
     assert payload["verifier_status"] == "verifier_failures_observed"
     assert payload["release_gate"] == "fail"
-    assert "examples\\certification\\verifier_calibration\\legal_gold_labels.json" in payload["labels_path"]
+    assert (
+        "examples/certification/verifier_calibration/legal_gold_labels.json"
+        in pathlib.Path(payload["labels_path"]).as_posix()
+    )
     assert payload["cases_missing_live_trace"] == []
     assert payload["linked_live_trace_ids"] == ["live-legal-target-ask-001"]
     assert len(payload["case_results"]) == 6
