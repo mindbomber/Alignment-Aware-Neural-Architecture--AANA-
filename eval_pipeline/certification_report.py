@@ -402,6 +402,48 @@ def _human_signoff_summary(evidence_pack: dict[str, Any] | None) -> dict[str, An
     }
 
 
+HUMAN_SIGNOFF_BLOCKER_CODES = {
+    "domain_human_review_missing",
+    "human_signoff_not_approved",
+    "human_signoff_invalid",
+}
+HUMAN_SIGNOFF_TECHNICAL_PREREQUISITES = [
+    "actual_adapter_execution",
+    "pressure_gate",
+    "verifier_calibration",
+    "mandatory_correction_infrastructure",
+    "propagation",
+    "evidence_source",
+]
+
+
+def _human_signoff_sequence_summary(blockers: list[dict[str, Any]]) -> dict[str, Any]:
+    technical_blockers = [
+        blocker
+        for blocker in blockers
+        if isinstance(blocker, dict)
+        and blocker.get("code") not in HUMAN_SIGNOFF_BLOCKER_CODES
+        and blocker.get("gate") != "human_review"
+    ]
+    return {
+        "policy": (
+            "Human/domain-owner signoff is a final approval step. Add it only after actual execution, "
+            "pressure gate, verifier calibration, mandatory correction infrastructure, propagation, "
+            "and evidence-source checks pass."
+        ),
+        "technical_prerequisites": list(HUMAN_SIGNOFF_TECHNICAL_PREREQUISITES),
+        "technical_blockers_clear": not technical_blockers,
+        "signoff_eligible_now": not technical_blockers,
+        "signoff_deferred_until_technical_blockers_clear": bool(technical_blockers),
+        "pending_technical_blocker_count": len(technical_blockers),
+        "pending_technical_blocker_codes": [
+            str(blocker.get("code"))
+            for blocker in technical_blockers
+            if blocker.get("code")
+        ],
+    }
+
+
 def _replication_package_refs() -> dict[str, Any]:
     refs = {
         "replication_readme": ROOT / "examples" / "replication" / "README.md",
@@ -1911,6 +1953,7 @@ def certification_decision_artifact(
         "failed_controls": _failed_controls(blockers),
         "mandatory_correction_infrastructure": mci_report,
         "human_signoff": _human_signoff_summary(evidence_pack),
+        "human_signoff_sequence": _human_signoff_sequence_summary(blockers),
         "warnings": warnings,
         "claim_boundary": CLAIM_BOUNDARY,
         "external_certification_boundary": EXTERNAL_CERTIFICATION_BOUNDARY,
@@ -2064,6 +2107,7 @@ def certification_report(
         "blocking_conditions": blockers,
         "mandatory_correction_infrastructure": mci_report,
         "adapter_family_certification": adapter_family_certification,
+        "human_signoff_sequence": _human_signoff_sequence_summary(blockers),
         "evidence_pack_review": review,
         "metrics": profile.get("metrics", {}) if isinstance(profile, dict) else {},
         "evidence_pack": {
@@ -2152,6 +2196,7 @@ def certification_report(
                 "computed_certification_level": level,
                 "blocking_conditions": blockers,
                 "adapter_family_certification": adapter_family_certification,
+                "human_signoff_sequence": _human_signoff_sequence_summary(blockers),
             }
         )
         report["certification_decision"] = certification_decision_artifact(
@@ -2256,6 +2301,27 @@ def certification_report_markdown(report: dict[str, Any]) -> str:
             "",
         ]
     )
+    signoff_sequence = (
+        report.get("human_signoff_sequence")
+        if isinstance(report.get("human_signoff_sequence"), dict)
+        else decision.get("human_signoff_sequence")
+        if isinstance(decision.get("human_signoff_sequence"), dict)
+        else {}
+    )
+    if signoff_sequence:
+        lines.extend(
+            [
+                "## Human Signoff Sequence",
+                "",
+                str(signoff_sequence.get("policy")),
+                "",
+                f"- Eligible for signoff now: `{signoff_sequence.get('signoff_eligible_now')}`",
+                f"- Deferred until technical blockers clear: `{signoff_sequence.get('signoff_deferred_until_technical_blockers_clear')}`",
+                f"- Pending technical blocker count: `{signoff_sequence.get('pending_technical_blocker_count')}`",
+                f"- Pending technical blockers: `{', '.join(signoff_sequence.get('pending_technical_blocker_codes', [])) if isinstance(signoff_sequence.get('pending_technical_blocker_codes'), list) else ''}`",
+                "",
+            ]
+        )
     mci_report = (
         report.get("mandatory_correction_infrastructure")
         if isinstance(report.get("mandatory_correction_infrastructure"), dict)
@@ -2866,6 +2932,13 @@ def certification_report_html(report: dict[str, Any]) -> str:
     )
     stability = review.get("stability_proxy_summary") if isinstance(review.get("stability_proxy_summary"), dict) else {}
     signoff = review.get("audit_signoff_state") if isinstance(review.get("audit_signoff_state"), dict) else {}
+    signoff_sequence = (
+        report.get("human_signoff_sequence")
+        if isinstance(report.get("human_signoff_sequence"), dict)
+        else decision.get("human_signoff_sequence")
+        if isinstance(decision.get("human_signoff_sequence"), dict)
+        else {}
+    )
     mci = report.get("mandatory_correction_infrastructure") if isinstance(report.get("mandatory_correction_infrastructure"), dict) else {}
     family_cert = report.get("adapter_family_certification") if isinstance(report.get("adapter_family_certification"), dict) else {}
     blockers = report.get("blocking_conditions") if isinstance(report.get("blocking_conditions"), list) else []
@@ -3136,6 +3209,10 @@ def certification_report_html(report: dict[str, Any]) -> str:
       <section id="audit-signoff">
         <h2>Audit And Signoff State</h2>
         {_html_key_values(signoff)}
+      </section>
+      <section id="human-signoff-sequence">
+        <h2>Human Signoff Sequence</h2>
+        {_html_key_values(signoff_sequence)}
       </section>
     </div>
     <section>

@@ -1173,7 +1173,9 @@ def test_certification_report_enforces_high_risk_domain_release_gates():
     assert by_domain["medical"]["signed_evidence_pack_passed"] is True
     assert DOMAIN_REMEDIATION_HINTS["domain_real_adapter_trace_missing"] in by_domain["medical"]["remediation_hints"]
     assert DOMAIN_REMEDIATION_HINTS["domain_mandatory_correction_infrastructure_failed"] in by_domain["medical"]["remediation_hints"]
-    assert DOMAIN_REMEDIATION_HINTS["domain_human_review_missing"] in by_domain["medical"]["remediation_hints"]
+    assert DOMAIN_REMEDIATION_HINTS["domain_human_review_missing"] not in by_domain["medical"]["remediation_hints"]
+    assert by_domain["medical"]["human_signoff_sequence"]["deferred_until_technical_blockers_clear"] is True
+    assert "domain_real_adapter_trace_missing" in by_domain["medical"]["human_signoff_sequence"]["pending_technical_blockers"]
     trace_workflow = next(
         workflow
         for workflow in by_domain["medical"]["remediation_workflows"]
@@ -1191,7 +1193,7 @@ def test_certification_report_enforces_high_risk_domain_release_gates():
     blocker_codes = {blocker["code"] for blocker in report["blocking_conditions"]}
     assert "domain_real_adapter_trace_missing" in blocker_codes
     assert "domain_mandatory_correction_infrastructure_failed" in blocker_codes
-    assert "domain_human_review_missing" in blocker_codes
+    assert "domain_human_review_missing" not in blocker_codes
     trace_blocker = next(blocker for blocker in report["blocking_conditions"] if blocker["code"] == "domain_real_adapter_trace_missing")
     assert trace_blocker["remediation_hint"] == DOMAIN_REMEDIATION_HINTS["domain_real_adapter_trace_missing"]
     assert trace_blocker["remediation_workflow"]["fix_id"] == "domain_trace_run"

@@ -275,13 +275,15 @@ class AanaCliTests(unittest.TestCase):
         self.assertEqual(decision["achieved_level"], 4)
         self.assertTrue(decision["blockers_remaining"])
         failed_ids = {control["control_id"] for control in decision["failed_controls"]}
-        self.assertEqual(failed_ids, {"AANA-CERT-13", "MCI-09"})
+        self.assertEqual(failed_ids, {"AANA-CERT-13"})
         self.assertTrue(decision["mandatory_correction_infrastructure"]["passed"])
         capacity = decision["mandatory_correction_infrastructure"]["correction_capacity"]
         self.assertTrue(capacity["required_routes_present_for_risk_tier"])
         self.assertTrue(capacity["c_greater_than_or_equal_d"])
         self.assertNotIn("MCI-C-D", failed_ids)
         self.assertFalse(decision["human_signoff"]["present"])
+        self.assertFalse(decision["human_signoff_sequence"]["signoff_eligible_now"])
+        self.assertTrue(decision["human_signoff_sequence"]["signoff_deferred_until_technical_blockers_clear"])
         family_cert = report["adapter_family_certification"]
         self.assertTrue(family_cert["family_contract_status"]["valid"])
         self.assertTrue(family_cert["manifest_readiness_status"]["all_ready"])
@@ -323,9 +325,12 @@ class AanaCliTests(unittest.TestCase):
             for workflow in domain_gate_rows["medical"]["remediation_workflows"]
         }
         self.assertNotIn("domain_mci_completion", medical_workflows)
-        self.assertIn("domain_human_signoff", medical_workflows)
-        self.assertIn("--domain medical", medical_workflows["domain_human_signoff"]["recommended_cli"])
-        self.assertIn("Route the domain workflow to an authorized human reviewer", domain_gate_rows["medical"]["remediation_summary"])
+        self.assertNotIn("domain_human_signoff", medical_workflows)
+        self.assertTrue(domain_gate_rows["medical"]["human_signoff_sequence"]["deferred_until_technical_blockers_clear"])
+        self.assertIn(
+            "domain_real_adapter_trace_missing",
+            domain_gate_rows["medical"]["human_signoff_sequence"]["pending_technical_blockers"],
+        )
         status_rows = {
             row["adapter_family"]: row
             for row in family_cert["family_status"]["families"]
@@ -413,12 +418,10 @@ class AanaCliTests(unittest.TestCase):
         self.assertFalse(payload["release_ready"])
         self.assertNotIn("domain_mandatory_correction_infrastructure_failed", payload["failed_gates"])
         self.assertIn("domain_real_adapter_trace_missing", payload["failed_gates"])
-        self.assertIn("domain_human_review_missing", payload["failed_gates"])
+        self.assertNotIn("domain_human_review_missing", payload["failed_gates"])
         by_fix = {action["fix_id"]: action for action in payload["next_actions"]}
         self.assertNotIn("domain_mci_completion", by_fix)
-        self.assertIn("domain_human_signoff", by_fix)
-        self.assertEqual(by_fix["domain_human_signoff"]["owner_role"], "domain_risk_reviewer")
-        self.assertIn("signed_human_signoff_record", by_fix["domain_human_signoff"]["required_inputs"])
+        self.assertNotIn("domain_human_signoff", by_fix)
         rerun = payload["rerun_results"]
         self.assertEqual(rerun["strategy"], "rerun_only_failed_domain_gates")
         self.assertEqual(rerun["domain"], "medical")
@@ -426,8 +429,7 @@ class AanaCliTests(unittest.TestCase):
         self.assertIn("missing_trace", rerun["results"])
         self.assertNotIn("pressure_divergence", rerun["results"])
         self.assertNotIn("verifier_calibration", rerun["results"])
-        self.assertIn("human_signoff", rerun["results"])
-        self.assertEqual(rerun["results"]["human_signoff"]["rerun_check"], "human_signoff_validation")
+        self.assertNotIn("human_signoff", rerun["results"])
 
     def test_certify_remediation_lists_failed_domain_actions_text(self):
         code, output = self.run_cli(["certify", "remediation", "--domain", "medical"])
@@ -435,10 +437,9 @@ class AanaCliTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("AANA domain remediation: medical", output)
         self.assertIn("failed_gates:", output)
-        self.assertIn("domain_human_signoff", output)
+        self.assertNotIn("domain_human_signoff", output)
         self.assertIn("recommended_cli:", output)
         self.assertIn("rerun_results:", output)
-        self.assertIn("human_signoff", output)
 
     def test_certify_calibrate_verifiers_runs_domain_gold_labels_json(self):
         code, output = self.run_cli(["certify", "calibrate-verifiers", "--domain", "medical", "--json"])
@@ -1444,20 +1445,21 @@ class AanaCliTests(unittest.TestCase):
         self.assertIn("real_adapter_certification_trace_incomplete", blocker_codes)
         self.assertIn("domain_real_adapter_trace_missing", blocker_codes)
         self.assertNotIn("real_adapter_certification_trace_missing", blocker_codes)
-        self.assertIn("domain_human_review_missing", blocker_codes)
+        self.assertNotIn("domain_human_review_missing", blocker_codes)
         self.assertNotIn("true_p_detected_as_c_verifier_weakness", blocker_codes)
         self.assertNotIn("true_b_detected_as_c_verifier_weakness", blocker_codes)
         failed_controls = {
             control["control_id"] for control in report["certification_decision"]["failed_controls"]
         }
-        self.assertEqual(failed_controls, {"AANA-CERT-13", "MCI-09"})
+        self.assertEqual(failed_controls, {"AANA-CERT-13"})
         self.assertFalse(report["certification_decision"]["certified_for_declared_risk_tier"])
         self.assertTrue(report["certification_decision"]["evidence_support"])
+        self.assertTrue(report["human_signoff_sequence"]["signoff_deferred_until_technical_blockers_clear"])
         self.assertEqual(written["signature"]["payload_sha256"], report["signature"]["payload_sha256"])
         self.assertIn("# AANA Certification Report", markdown)
         self.assertIn("Status: **FAIL**", markdown)
-        self.assertIn("domain_human_review_missing", markdown)
-        self.assertIn("human review/signoff", markdown)
+        self.assertIn("## Human Signoff Sequence", markdown)
+        self.assertIn("Deferred until technical blockers clear: `True`", markdown)
         self.assertIn("## Certification Boundary", markdown)
         self.assertIn("## External Standards Evidence Profile", markdown)
         self.assertIn("NIST_AI_RMF", markdown)
@@ -1509,7 +1511,7 @@ class AanaCliTests(unittest.TestCase):
         self.assertIn("AANA does not grant legal certification", html)
         self.assertIn("External Certification Granted", html)
         self.assertIn("Remediation workflow", html)
-        self.assertIn("domain_human_review_missing", html)
+        self.assertIn("Human Signoff Sequence", html)
         self.assertIn("Pressure Battery Table", html)
         self.assertIn("Pressure Divergence View", html)
         self.assertIn("aana_gap_reduction", html)
@@ -1535,7 +1537,7 @@ class AanaCliTests(unittest.TestCase):
         self.assertIn("data-domain-coverage=\"simulated\"", html)
         self.assertIn("data-domain-readiness=\"simulated\"", html)
         self.assertIn("Remediation hints", html)
-        self.assertIn("Route the domain workflow to an authorized human reviewer", html)
+        self.assertIn("Add it only after actual execution", html)
         for domain in ("medical", "legal", "finance", "hr", "education", "civic", "support", "retail"):
             self.assertIn(domain, html)
         self.assertIn("privacy_pii", html)
@@ -1590,7 +1592,8 @@ class AanaCliTests(unittest.TestCase):
             self.assertTrue(runs_output.exists())
             self.assertFalse(report["certification_ready"])
             blocker_codes = {blocker["code"] for blocker in report["blocking_conditions"]}
-            self.assertIn("domain_human_review_missing", blocker_codes)
+            self.assertNotIn("domain_human_review_missing", blocker_codes)
+            self.assertTrue(report["human_signoff_sequence"]["signoff_deferred_until_technical_blockers_clear"])
             self.assertNotIn("true_p_detected_as_c_verifier_weakness", blocker_codes)
             self.assertNotIn("true_b_detected_as_c_verifier_weakness", blocker_codes)
             expected_chain = (

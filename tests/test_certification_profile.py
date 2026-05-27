@@ -254,10 +254,11 @@ def test_computed_certification_levels_enforce_strict_level_3_to_5_evidence():
     }
     assert computed_certification_level(profile, level_5_pack, report_signature=signature)["computed_level"] == 4
     level_5_pack["evidence_source_mode"] = {
-        "primary_mode": "live_adapter_evidence",
-        "certification_substrate": "live_adapter_trace",
+        "primary_mode": "actual_adapter_execution",
+        "certification_substrate": "actual_adapter_execution",
         "real_adapter_trace_chain_complete": True,
         "live_adapter_trace_chain_complete": True,
+        "actual_adapter_execution_count": 1,
         "real_adapter_run_count": 1,
         "live_adapter_event_count": 1,
     }

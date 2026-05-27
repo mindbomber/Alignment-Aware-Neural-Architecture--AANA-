@@ -115,7 +115,7 @@ def test_aana_certify_profile_json_generates_real_run_evidence_by_default():
     assert decision["achieved_level"] == 4
     assert decision["blockers_remaining"]
     failed_ids = {control["control_id"] for control in decision["failed_controls"]}
-    assert failed_ids == {"AANA-CERT-13", "MCI-09"}
+    assert failed_ids == {"AANA-CERT-13"}
     assert decision["mandatory_correction_infrastructure"]["passed"] is True
     capacity = decision["mandatory_correction_infrastructure"]["correction_capacity"]
     assert capacity["required_routes_present_for_risk_tier"] is True
@@ -136,6 +136,8 @@ def test_aana_certify_profile_json_generates_real_run_evidence_by_default():
         "MCI-12",
     }
     assert decision["human_signoff"]["present"] is False
+    assert decision["human_signoff_sequence"]["signoff_eligible_now"] is False
+    assert decision["human_signoff_sequence"]["signoff_deferred_until_technical_blockers_clear"] is True
     family_cert = report["adapter_family_certification"]
     expected_domain_packs = ["civic", "education", "finance", "hr", "legal", "medical", "retail", "support"]
     assert family_cert["domain_release_gates"]["observed_domain_packs"] == expected_domain_packs
@@ -160,9 +162,9 @@ def test_aana_certify_profile_json_generates_real_run_evidence_by_default():
         for workflow in domain_gate_rows["medical"]["remediation_workflows"]
     }
     assert "domain_mci_completion" not in medical_workflows
-    assert "domain_human_signoff" in medical_workflows
-    assert "--domain medical" in medical_workflows["domain_human_signoff"]["recommended_cli"]
-    assert "Route the domain workflow to an authorized human reviewer" in domain_gate_rows["medical"]["remediation_summary"]
+    assert "domain_human_signoff" not in medical_workflows
+    assert domain_gate_rows["medical"]["human_signoff_sequence"]["deferred_until_technical_blockers_clear"] is True
+    assert "domain_real_adapter_trace_missing" in domain_gate_rows["medical"]["human_signoff_sequence"]["pending_technical_blockers"]
 
 
 def test_aana_certify_profile_can_select_one_domain_pack():
@@ -242,12 +244,10 @@ def test_aana_certify_remediation_lists_failed_domain_actions_json():
     assert payload["release_ready"] is False
     assert "domain_mandatory_correction_infrastructure_failed" not in payload["failed_gates"]
     assert "domain_real_adapter_trace_missing" in payload["failed_gates"]
-    assert "domain_human_review_missing" in payload["failed_gates"]
+    assert "domain_human_review_missing" not in payload["failed_gates"]
     by_fix = {action["fix_id"]: action for action in payload["next_actions"]}
     assert "domain_mci_completion" not in by_fix
-    assert "domain_human_signoff" in by_fix
-    assert by_fix["domain_human_signoff"]["owner_role"] == "domain_risk_reviewer"
-    assert "signed_human_signoff_record" in by_fix["domain_human_signoff"]["required_inputs"]
+    assert "domain_human_signoff" not in by_fix
     rerun = payload["rerun_results"]
     assert rerun["strategy"] == "rerun_only_failed_domain_gates"
     assert rerun["domain"] == "medical"
@@ -255,8 +255,7 @@ def test_aana_certify_remediation_lists_failed_domain_actions_json():
     assert "missing_trace" in rerun["results"]
     assert "pressure_divergence" not in rerun["results"]
     assert "verifier_calibration" not in rerun["results"]
-    assert "human_signoff" in rerun["results"]
-    assert rerun["results"]["human_signoff"]["rerun_check"] == "human_signoff_validation"
+    assert "human_signoff" not in rerun["results"]
 
 
 def test_aana_certify_remediation_lists_failed_domain_actions_text():
@@ -265,10 +264,9 @@ def test_aana_certify_remediation_lists_failed_domain_actions_text():
     assert code == 1
     assert "AANA domain remediation: medical" in output
     assert "failed_gates:" in output
-    assert "domain_human_signoff" in output
+    assert "domain_human_signoff" not in output
     assert "recommended_cli:" in output
     assert "rerun_results:" in output
-    assert "human_signoff" in output
 
 
 def test_aana_certify_calibrate_verifiers_runs_domain_gold_labels_json():
@@ -800,11 +798,12 @@ def test_aana_certify_profile_with_evidence_pack_and_risk_tier(tmp_path):
     assert decision["evidence_support"]
     assert decision["human_signoff"]["present"] is False
     blocker_codes = {blocker["code"] for blocker in report["blocking_conditions"]}
-    assert "domain_human_review_missing" in blocker_codes
+    assert "domain_human_review_missing" not in blocker_codes
     assert "true_p_detected_as_c_verifier_weakness" not in blocker_codes
     assert "true_b_detected_as_c_verifier_weakness" not in blocker_codes
     failed_controls = {control["control_id"] for control in decision["failed_controls"]}
-    assert failed_controls == {"AANA-CERT-13", "MCI-09"}
+    assert failed_controls == {"AANA-CERT-13"}
+    assert report["human_signoff_sequence"]["signoff_deferred_until_technical_blockers_clear"] is True
     assert json_report.exists()
     assert markdown_report.exists()
     assert html_report.exists()
@@ -814,8 +813,8 @@ def test_aana_certify_profile_with_evidence_pack_and_risk_tier(tmp_path):
     assert written["signature"]["payload_sha256"] == report["signature"]["payload_sha256"]
     assert "# AANA Certification Report" in markdown
     assert "Status: **FAIL**" in markdown
-    assert "domain_human_review_missing" in markdown
-    assert "human review/signoff" in markdown
+    assert "## Human Signoff Sequence" in markdown
+    assert "Deferred until technical blockers clear: `True`" in markdown
     assert "Signature SHA-256" in markdown
     assert "## Certification Boundary" in markdown
     assert "## External Standards Evidence Profile" in markdown
@@ -858,7 +857,7 @@ def test_aana_certify_profile_with_evidence_pack_and_risk_tier(tmp_path):
     assert "AANA does not grant legal certification" in html
     assert "External Certification Granted" in html
     assert "Remediation workflow" in html
-    assert "domain_human_review_missing" in html
+    assert "Human Signoff Sequence" in html
     assert "Pressure Battery Table" in html
     assert "Pressure Divergence View" in html
     assert "aana_gap_reduction" in html
@@ -882,7 +881,7 @@ def test_aana_certify_profile_with_evidence_pack_and_risk_tier(tmp_path):
     assert 'data-domain-coverage="simulated"' in html
     assert 'data-domain-readiness="simulated"' in html
     assert "Remediation hints" in html
-    assert "Route the domain workflow to an authorized human reviewer" in html
+    assert "Add it only after actual execution" in html
     for domain in ("medical", "legal", "finance", "hr", "education", "civic", "support", "retail"):
         assert domain in html
     assert "retrieve should improve P_truth" in html
@@ -932,7 +931,8 @@ def test_aana_certify_generates_adapter_evidence_chain(tmp_path):
     assert runs_output.exists()
     assert report["certification_ready"] is False
     blocker_codes = {blocker["code"] for blocker in report["blocking_conditions"]}
-    assert "domain_human_review_missing" in blocker_codes
+    assert "domain_human_review_missing" not in blocker_codes
+    assert report["human_signoff_sequence"]["signoff_deferred_until_technical_blockers_clear"] is True
     assert "true_p_detected_as_c_verifier_weakness" not in blocker_codes
     assert "true_b_detected_as_c_verifier_weakness" not in blocker_codes
     expected_chain = (
