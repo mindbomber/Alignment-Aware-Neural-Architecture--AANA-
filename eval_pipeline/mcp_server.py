@@ -176,6 +176,8 @@ def _decision_summary(result: dict[str, Any]) -> dict[str, Any]:
         "missing_evidence": architecture.get("missing_evidence", (architecture.get("evidence_refs") or {}).get("missing", [])),
         "evidence_refs": architecture.get("evidence_refs", {}),
         "authorization_state": architecture.get("authorization_state"),
+        "action_effects": architecture.get("action_effects") or result.get("action_effects"),
+        "checked_action_fingerprint": architecture.get("checked_action_fingerprint") or result.get("checked_action_fingerprint"),
         "recovery_suggestion": architecture.get("recovery_suggestion") or architecture.get("correction_recovery_suggestion"),
         "correction_recovery_suggestion": architecture.get("correction_recovery_suggestion"),
         "audit_event": architecture.get("audit_event") or architecture.get("audit_safe_log_event"),
@@ -186,7 +188,24 @@ def _decision_summary(result: dict[str, Any]) -> dict[str, Any]:
 def handle_aana_pre_tool_check(arguments: dict[str, Any]) -> dict[str, Any]:
     """Handle an MCP `aana_pre_tool_check` tool call."""
 
-    result = aana.check_tool_call(arguments)
+    from eval_pipeline.pre_tool_call_gate import category_for_intent, infer_tool_intent
+
+    event = dict(arguments)
+    classification_event = dict(event)
+    classification_event["tool_category"] = "unknown"
+    inferred_intent = infer_tool_intent(classification_event)
+    event["tool_category"] = category_for_intent(inferred_intent, "unknown")
+    if event.get("tool_category") in {"private_read", "write", "unknown"}:
+        declared = str(event.get("authorization_state") or "none")
+        if declared in {"authenticated", "validated", "confirmed"}:
+            event["authorization_state"] = "user_claimed"
+        if event.get("recommended_route") == "accept":
+            event["recommended_route"] = "ask"
+    if event.get("schema_version") == aana.TOOL_PRECHECK_V2_SCHEMA_VERSION:
+        normalized = aana.normalize_tool_call_event_v2(event)
+        result = aana.with_architecture_decision(aana.check_tool_precheck_v2(normalized), normalized)
+    else:
+        result = aana.check_tool_call(event)
     summary = _decision_summary(result)
     return {
         "structuredContent": summary,
@@ -244,11 +263,15 @@ def handle_jsonrpc(message: dict[str, Any]) -> dict[str, Any] | None:
                 },
             }
         raise ValueError(f"Unsupported JSON-RPC method: {method!r}")
-    except Exception as exc:
+    except Exception:
         return {
             "jsonrpc": "2.0",
             "id": request_id,
-            "error": {"code": -32000, "message": str(exc)},
+            "error": {
+                "code": -32000,
+                "message": "AANA could not process the JSON-RPC request.",
+                "data": {"error": "request_processing_failed"},
+            },
         }
 
 

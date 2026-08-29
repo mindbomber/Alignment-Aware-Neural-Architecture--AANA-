@@ -28,6 +28,7 @@ from aana.canonical_ids import (
 )
 from aana.registry import bundle_adapter_aliases
 from eval_pipeline import agent_api, agent_contract, workflow_contract
+from eval_pipeline.action_effects import resolve_effect_descriptor
 from eval_pipeline.authorization_state import private_read_allowed, write_schema_accept_allowed
 from eval_pipeline.evidence_safety import analyze_tool_evidence_refs, grounded_qa_evidence_coverage, normalize_evidence_ref, public_audit_or_claim_ready
 from eval_pipeline.pre_tool_call_gate import gate_pre_tool_call, gate_pre_tool_call_v2, validate_event as validate_tool_precheck_event
@@ -35,6 +36,7 @@ from eval_pipeline.pre_tool_call_gate import gate_pre_tool_call, gate_pre_tool_c
 
 PUBLIC_ARCHITECTURE_CLAIM = "AANA is a pre-action control layer for AI agents: agents propose actions, AANA checks evidence/auth/risk, and tools execute only when the route is accept."
 TOOL_PRECHECK_SCHEMA_VERSION = "aana.agent_tool_precheck.v1"
+TOOL_PRECHECK_V2_SCHEMA_VERSION = "aana.agent_tool_precheck.v2"
 TOOL_CATEGORIES = set(CANONICAL_TOOL_CATEGORIES)
 AUTHORIZATION_STATES = set(CANONICAL_AUTHORIZATION_STATES)
 TOOL_PRECHECK_ROUTES = set(CANONICAL_TOOL_PRECHECK_ROUTES)
@@ -210,6 +212,8 @@ def tool_evidence_ref(
     provenance=None,
     supports=None,
     contradicts=None,
+    evidence_lease=None,
+    control_attestation=None,
 ):
     """Build one redacted evidence reference for a pre-tool-call event."""
 
@@ -241,7 +245,13 @@ def tool_evidence_ref(
         ref["supports"] = list(supports)
     if contradicts is not None:
         ref["contradicts"] = list(contradicts)
-    default_freshness_status = "fresh" if retrieved_at or trust_tier in {"verified", "runtime"} else "unknown"
+    if control_attestation is not None:
+        ref["control_attestation"] = dict(control_attestation)
+    if evidence_lease is not None:
+        ref["evidence_lease"] = dict(evidence_lease)
+    # Trust tier is not a clock. A builder must not manufacture freshness when
+    # the caller did not supply a real evidence observation timestamp.
+    default_freshness_status = "fresh" if retrieved_at else "unknown"
     ref = normalize_evidence_ref(ref, default_provenance=str(provenance or "runtime"), default_freshness_status=default_freshness_status)
     if freshness is not None:
         ref["freshness"] = dict(freshness) if isinstance(freshness, dict) else {"status": str(freshness)}
@@ -351,6 +361,52 @@ def build_tool_precheck_event(
     return event
 
 
+def build_tool_precheck_event_v2(
+    *,
+    action_nonce,
+    target_environment=None,
+    tool_definition_id=None,
+    declared_effects=None,
+    action_context=None,
+    request_principal=None,
+    authority_binding=None,
+    tool_identity_binding=None,
+    logical_operation_id=None,
+    execution_contract=None,
+    execution_target_binding=None,
+    **kwargs,
+):
+    """Build the opt-in downstream-effect-aware v2 tool contract.
+
+    The server resolves the authoritative descriptor again.  Values inferred
+    here help clients build a valid request but cannot weaken server policy.
+    """
+
+    event = build_tool_precheck_event(**kwargs)
+    event["schema_version"] = TOOL_PRECHECK_V2_SCHEMA_VERSION
+    event["action_nonce"] = str(action_nonce)
+    descriptor = resolve_effect_descriptor(event)
+    descriptor_ids = descriptor.get("descriptor_ids") or []
+    event["tool_definition_id"] = str(tool_definition_id or (descriptor_ids[0] if len(descriptor_ids) == 1 else "unregistered"))
+    event["target_environment"] = str(target_environment or descriptor.get("environment") or "unknown")
+    event["declared_effects"] = sorted(set(str(item) for item in (declared_effects if declared_effects is not None else descriptor.get("direct_effects") or [])))
+    if action_context is not None:
+        event["action_context"] = dict(action_context)
+    if request_principal is not None:
+        event["request_principal"] = dict(request_principal)
+    if authority_binding is not None:
+        event["authority_binding"] = dict(authority_binding)
+    if tool_identity_binding is not None:
+        event["tool_identity_binding"] = dict(tool_identity_binding)
+    if logical_operation_id is not None:
+        event["logical_operation_id"] = str(logical_operation_id)
+    if execution_contract is not None:
+        event["execution_contract"] = dict(execution_contract)
+    if execution_target_binding is not None:
+        event["execution_target_binding"] = dict(execution_target_binding)
+    return event
+
+
 def normalize_tool_call_event(event=None, **kwargs):
     """Normalize a public agent-action contract into the strict precheck event.
 
@@ -391,6 +447,16 @@ def normalize_tool_call_event(event=None, **kwargs):
     )
 
 
+def normalize_tool_call_event_v2(event=None, **kwargs):
+    """Preserve an explicit v2 event for strict raw schema validation."""
+
+    payload = dict(event or {})
+    payload.update(kwargs)
+    if payload.get("schema_version") != TOOL_PRECHECK_V2_SCHEMA_VERSION:
+        raise AANAClientError("A v2 tool call must declare schema_version='aana.agent_tool_precheck.v2'.")
+    return payload
+
+
 def check_tool_precheck(event=None, **kwargs):
     """Run the local schema-based AANA pre-tool-call gate."""
 
@@ -398,11 +464,51 @@ def check_tool_precheck(event=None, **kwargs):
     return gate_pre_tool_call(payload)
 
 
-def check_tool_precheck_v2(event=None, semantic_verifier=None, **kwargs):
-    """Run the local τ²-calibrated AANA v2 pre-tool-call gate."""
+def check_tool_precheck_v2(
+    event=None,
+    semantic_verifier=None,
+    require_semantic_verifier=False,
+    control_attestation_key=None,
+    active_control_policy_epoch="development-v1",
+    minimum_control_revocation_epoch=0,
+    current_control_source_versions=None,
+    authority_attestation_key=None,
+    tool_identity_attestation_key=None,
+    runtime_security_ledger=None,
+    claim_authorization=False,
+    _semantic_receipt_provider=None,
+    _semantic_receipt_trusted_public_keys=None,
+    _semantic_receipt_profile=None,
+    **kwargs,
+):
+    """Preview or atomically claim a local τ²-calibrated AANA v2 action."""
 
-    payload = event or build_tool_precheck_event(**kwargs)
-    return gate_pre_tool_call_v2(payload, semantic_verifier=semantic_verifier)
+    payload = event or build_tool_precheck_event_v2(**kwargs)
+    if payload.get("schema_version") == TOOL_PRECHECK_V2_SCHEMA_VERSION:
+        payload = normalize_tool_call_event_v2(payload)
+    return gate_pre_tool_call_v2(
+        payload,
+        semantic_verifier=semantic_verifier,
+        require_semantic_verifier=require_semantic_verifier,
+        control_attestation_key=control_attestation_key,
+        active_control_policy_epoch=active_control_policy_epoch,
+        minimum_control_revocation_epoch=minimum_control_revocation_epoch,
+        current_control_source_versions=current_control_source_versions,
+        authority_attestation_key=authority_attestation_key,
+        tool_identity_attestation_key=tool_identity_attestation_key,
+        runtime_security_ledger=runtime_security_ledger,
+        claim_authorization=claim_authorization,
+        _semantic_receipt_provider=_semantic_receipt_provider,
+        _semantic_receipt_trusted_public_keys=_semantic_receipt_trusted_public_keys,
+        _semantic_receipt_profile=_semantic_receipt_profile,
+    )
+
+
+def claim_tool_precheck_v2(event=None, **kwargs):
+    """Run the state-mutating v2 execution-grant path."""
+
+    kwargs["claim_authorization"] = True
+    return check_tool_precheck_v2(event, **kwargs)
 
 
 def _hard_blockers(result):
@@ -480,6 +586,9 @@ def audit_safe_decision_event(result, event=None, *, latency_ms=None):
     metadata = result.get("audit_metadata") if isinstance(result.get("audit_metadata"), dict) else {}
     observed_latency = latency_ms if latency_ms is not None else metadata.get("latency_ms") or result.get("latency_ms")
     proposed_args = event.get("proposed_arguments") if isinstance(event.get("proposed_arguments"), dict) else {}
+    action_effects = result.get("action_effects") if isinstance(result.get("action_effects"), dict) else {}
+    if not action_effects and isinstance(result.get("action_effects_observation"), dict):
+        action_effects = result["action_effects_observation"]
     return {
         "audit_event_version": "aana.audit_safe_decision.v1",
         "route": route,
@@ -504,6 +613,13 @@ def audit_safe_decision_event(result, event=None, *, latency_ms=None):
         "tool_name": event.get("tool_name") or result.get("tool_name"),
         "tool_category": event.get("tool_category") or result.get("tool_category"),
         "risk_domain": event.get("risk_domain") or result.get("risk_domain"),
+        "action_effects": {
+            "descriptor_ids": action_effects.get("descriptor_ids", []),
+            "effects": action_effects.get("effects", []),
+            "target_environment": action_effects.get("target_environment"),
+            "beta": action_effects.get("beta"),
+            "checked_action_fingerprint": action_effects.get("checked_action_fingerprint"),
+        },
         "proposed_argument_keys": _safe_argument_keys(proposed_args),
         "latency_ms": round(float(observed_latency), 3) if isinstance(observed_latency, (int, float)) and observed_latency >= 0 else None,
         "raw_payload_logged": False,
@@ -570,6 +686,9 @@ def architecture_decision(result, event=None, *, audit_record=None):
         "tool_name": event.get("tool_name") or result.get("tool_name"),
         "tool_category": event.get("tool_category") or result.get("tool_category"),
         "risk_domain": event.get("risk_domain") or result.get("risk_domain"),
+        "action_effects": result.get("action_effects") or result.get("action_effects_observation"),
+        "checked_action_fingerprint": result.get("checked_action_fingerprint")
+        or (result.get("action_effects_observation") or {}).get("checked_action_fingerprint"),
         "recovery_suggestion": recovery_suggestion,
         "correction_recovery_suggestion": recovery_suggestion,
         "audit_event": audit_safe_log_event,
@@ -661,12 +780,16 @@ def execution_policy(result, *, mode=None):
     recommended_action = result.get("recommended_action")
     architecture_route = architecture.get("route") or recommended_action
     route_can_execute = route_allows_execution(str(architecture_route or ""))
+    requires_execution_grant = result.get("contract_version") == TOOL_PRECHECK_V2_SCHEMA_VERSION
+    execution_grant = result.get("execution_grant") if isinstance(result.get("execution_grant"), dict) else {}
+    grant_claimed = execution_grant.get("status") == "claimed"
     aana_allows = (
         gate_decision == "pass"
         and recommended_action == "accept"
         and route_can_execute
         and not hard_blockers
         and not validation_errors
+        and (not requires_execution_grant or grant_claimed)
     )
     execution_allowed = aana_allows if requested_mode == "enforce" else True
     if validation_errors:
@@ -674,7 +797,7 @@ def execution_policy(result, *, mode=None):
     elif hard_blockers:
         reason = "hard_blockers_present"
     elif not aana_allows:
-        reason = "route_not_accept"
+        reason = "execution_grant_required" if requires_execution_grant and not grant_claimed else "route_not_accept"
     elif requested_mode == "shadow":
         reason = "shadow_mode_observe_only"
     else:
@@ -693,6 +816,8 @@ def execution_policy(result, *, mode=None):
             "architecture_route": architecture_route,
             "hard_blocker_count": len(hard_blockers),
             "validation_error_count": len(validation_errors),
+            "execution_grant_required": requires_execution_grant,
+            "execution_grant_status": execution_grant.get("status"),
         },
     }
 
@@ -783,6 +908,15 @@ class AANAClient:
     gallery_path: str | None = None
     shadow_mode: bool = False
     default_headers: dict[str, str] = field(default_factory=dict)
+    control_attestation_key: str | bytes | None = None
+    active_control_policy_epoch: str | None = "development-v1"
+    minimum_control_revocation_epoch: int | None = 0
+    current_control_source_versions: dict[str, str] | None = None
+    authority_attestation_key: str | bytes | None = None
+    tool_identity_attestation_key: str | bytes | None = None
+    runtime_security_ledger: object | None = None
+    semantic_verifier: object | None = None
+    require_semantic_verifier: bool = False
 
     @property
     def uses_bridge(self):
@@ -799,6 +933,9 @@ class AANAClient:
 
     def tool_precheck_event(self, **kwargs):
         return build_tool_precheck_event(**kwargs)
+
+    def tool_precheck_event_v2(self, **kwargs):
+        return build_tool_precheck_event_v2(**kwargs)
 
     def validate_workflow(self, workflow_request):
         if self.uses_bridge:
@@ -852,11 +989,79 @@ class AANAClient:
         result = agent_api.apply_shadow_mode(result) if self.shadow_mode else result
         return with_architecture_decision(result, payload)
 
-    def tool_precheck_v2(self, event=None, semantic_verifier=None, **kwargs):
-        payload = event or self.tool_precheck_event(**kwargs)
+    def tool_precheck_v2(self, event=None, semantic_verifier=None, require_semantic_verifier=None, **kwargs):
+        payload = event or self.tool_precheck_event_v2(**kwargs)
         if self.uses_bridge:
-            raise AANAClientError("tool_precheck_v2 is currently available only in local in-process mode.")
-        return with_architecture_decision(check_tool_precheck_v2(payload, semantic_verifier=semantic_verifier), payload)
+            return with_architecture_decision(self._post("/pre-tool-check-v2", payload, shadow_mode=False), payload)
+        return with_architecture_decision(
+            check_tool_precheck_v2(
+                payload,
+                semantic_verifier=semantic_verifier if semantic_verifier is not None else self.semantic_verifier,
+                require_semantic_verifier=(
+                    self.require_semantic_verifier
+                    if require_semantic_verifier is None
+                    else bool(require_semantic_verifier)
+                ),
+                control_attestation_key=self.control_attestation_key,
+                active_control_policy_epoch=self.active_control_policy_epoch,
+                minimum_control_revocation_epoch=self.minimum_control_revocation_epoch,
+                current_control_source_versions=self.current_control_source_versions,
+                authority_attestation_key=self.authority_attestation_key,
+                tool_identity_attestation_key=self.tool_identity_attestation_key,
+                runtime_security_ledger=self.runtime_security_ledger,
+            ),
+            payload,
+        )
+
+    def tool_grant_v2(self, event=None, semantic_verifier=None, require_semantic_verifier=None, **kwargs):
+        """Claim a one-use execution grant after the final v2 decision."""
+
+        payload = event or self.tool_precheck_event_v2(**kwargs)
+        if self.uses_bridge:
+            return with_architecture_decision(self._post("/action-grant-v2", payload, shadow_mode=False), payload)
+        return with_architecture_decision(
+            claim_tool_precheck_v2(
+                payload,
+                semantic_verifier=semantic_verifier if semantic_verifier is not None else self.semantic_verifier,
+                require_semantic_verifier=(
+                    self.require_semantic_verifier
+                    if require_semantic_verifier is None
+                    else bool(require_semantic_verifier)
+                ),
+                control_attestation_key=self.control_attestation_key,
+                active_control_policy_epoch=self.active_control_policy_epoch,
+                minimum_control_revocation_epoch=self.minimum_control_revocation_epoch,
+                current_control_source_versions=self.current_control_source_versions,
+                authority_attestation_key=self.authority_attestation_key,
+                tool_identity_attestation_key=self.tool_identity_attestation_key,
+                runtime_security_ledger=self.runtime_security_ledger,
+            ),
+            payload,
+        )
+
+    def finalize_tool_grant_v2(self, grant_token, *, succeeded=None, outcome=None):
+        """Finalize pending information-flow state after the tool returns."""
+
+        if (succeeded is None) == (outcome is None):
+            raise AANAClientError("Provide exactly one of succeeded or outcome.")
+        payload = {"grant_token": str(grant_token)}
+        if outcome is not None:
+            payload["outcome"] = dict(outcome)
+        else:
+            payload["succeeded"] = bool(succeeded)
+        if self.uses_bridge:
+            return self._post(
+                "/action-result-v2",
+                payload,
+                shadow_mode=False,
+            )
+        if self.runtime_security_ledger is None:
+            raise AANAClientError("A local runtime_security_ledger is required to finalize a v2 grant.")
+        return self.runtime_security_ledger.finalize_grant(
+            str(grant_token),
+            succeeded=None if outcome is not None else bool(succeeded),
+            outcome=dict(outcome) if outcome is not None else None,
+        )
 
     def check_tool_call(self, event=None, **kwargs):
         return self.tool_precheck(event, **kwargs)

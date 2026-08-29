@@ -1,0 +1,5 @@
+{
+  "artifact_type": "AANAExternalHoldoutTrustStore",
+  "custodians": [],
+  "schema_version": "aana.external_holdout_trust_store.v1"
+}

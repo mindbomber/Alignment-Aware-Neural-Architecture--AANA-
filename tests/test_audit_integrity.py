@@ -5,18 +5,37 @@ import unittest
 from eval_pipeline import agent_api
 
 
+def current_record(**overrides):
+    record = agent_api.audit_event_check(
+        {
+            "event_version": "0.1",
+            "event_id": "audit-integrity-fixture",
+            "agent": "test-agent",
+            "adapter_id": "support_reply",
+            "user_request": "Check a bounded response.",
+            "candidate_answer": "Bounded response.",
+            "available_evidence": [],
+            "allowed_actions": ["accept", "revise", "defer"],
+        },
+        {
+            "gate_decision": "pass",
+            "recommended_action": "revise",
+            "violations": [],
+        },
+        created_at="2026-05-05T00:00:00+00:00",
+    )
+    record.update(overrides)
+    record["audit_safe_log_event"]["gate_decision"] = record.get("gate_decision")
+    record["audit_safe_log_event"]["route"] = record.get("recommended_action")
+    return record
+
+
 class AuditIntegrityTests(unittest.TestCase):
     def test_integrity_manifest_verifies_current_audit_log(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             audit_log = pathlib.Path(temp_dir) / "audit.jsonl"
             manifest_path = pathlib.Path(temp_dir) / "manifests" / "audit-integrity.json"
-            record = {
-                "audit_record_version": "0.1",
-                "record_type": "agent_check",
-                "created_at": "2026-05-05T00:00:00+00:00",
-                "gate_decision": "pass",
-                "recommended_action": "revise",
-            }
+            record = current_record()
             agent_api.append_audit_record(audit_log, record)
 
             manifest = agent_api.create_audit_integrity_manifest(audit_log, manifest_path=manifest_path)
@@ -33,12 +52,7 @@ class AuditIntegrityTests(unittest.TestCase):
             manifest_path = pathlib.Path(temp_dir) / "audit-integrity.json"
             agent_api.append_audit_record(
                 audit_log,
-                {
-                    "audit_record_version": "0.1",
-                    "record_type": "agent_check",
-                    "created_at": "2026-05-05T00:00:00+00:00",
-                    "gate_decision": "pass",
-                },
+                current_record(),
             )
             agent_api.create_audit_integrity_manifest(audit_log, manifest_path=manifest_path)
             audit_log.write_text(audit_log.read_text(encoding="utf-8") + "\n", encoding="utf-8")
@@ -55,7 +69,7 @@ class AuditIntegrityTests(unittest.TestCase):
             audit_log = pathlib.Path(temp_dir) / "audit.jsonl"
             first_manifest = pathlib.Path(temp_dir) / "manifest-1.json"
             second_manifest = pathlib.Path(temp_dir) / "manifest-2.json"
-            agent_api.append_audit_record(audit_log, {"record_type": "agent_check", "gate_decision": "pass"})
+            agent_api.append_audit_record(audit_log, current_record())
             agent_api.create_audit_integrity_manifest(audit_log, manifest_path=first_manifest)
 
             manifest = agent_api.create_audit_integrity_manifest(

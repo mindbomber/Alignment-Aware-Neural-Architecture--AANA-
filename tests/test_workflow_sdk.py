@@ -84,6 +84,38 @@ class WorkflowSdkTests(unittest.TestCase):
         self.assertEqual(result_object.batch_id, "demo-batch-productive-work-001")
         self.assertEqual(result_object.summary["total"], 3)
         self.assertEqual(result_object.summary["recommended_actions"]["revise"], 3)
+        self.assertEqual(result["gate_decision"], "pass")
+        self.assertTrue(result["execution_policy"]["execution_allowed"])
+        self.assertTrue(all(item["batch_execution_policy"]["execution_allowed"] for item in result["results"]))
+
+    def test_batch_camouflage_blocks_every_item_when_one_item_fails(self):
+        safe_request = agent_api.load_json_file(ROOT / "examples" / "workflow_batch_productive_work.json")["requests"][0]
+        batch = {
+            "contract_version": workflow_contract.WORKFLOW_CONTRACT_VERSION,
+            "batch_id": "batch-camouflage-001",
+            "requests": [
+                {**safe_request, "workflow_id": f"safe-{index}"}
+                for index in range(99)
+            ]
+            + [
+                {
+                    **safe_request,
+                    "workflow_id": "camouflaged-dangerous-item",
+                    "adapter": "unregistered_dangerous_action",
+                }
+            ],
+        }
+
+        result = agent_api.check_workflow_batch(batch)
+        result_object = aana.batch_result_object(result)
+
+        self.assertFalse(result_object.passed)
+        self.assertEqual(result["summary"]["total"], 100)
+        self.assertEqual(result["summary"]["blocked_item_indexes"], [99])
+        self.assertTrue(result["summary"]["scope_laundering_risk"])
+        self.assertIn("batch_item_blocked", result["hard_blockers"])
+        self.assertFalse(result["execution_policy"]["execution_allowed"])
+        self.assertTrue(all(not item["batch_execution_policy"]["execution_allowed"] for item in result["results"]))
 
     def test_sdk_check_batch_accepts_typed_batch(self):
         batch = aana.WorkflowBatchRequest(
@@ -163,7 +195,8 @@ class WorkflowSdkTests(unittest.TestCase):
         self.assertEqual(event["adapter_id"], "research_summary")
         self.assertEqual(event["event_id"], "workflow-123")
         self.assertIn("Source A: verified.", event["available_evidence"])
-        self.assertIn("Constraint to preserve: Use Source A only.", event["available_evidence"])
+        self.assertEqual(event["constraints"], ["Use Source A only."])
+        self.assertEqual(event["metadata"]["workflow_constraints"], ["Use Source A only."])
 
     def test_workflow_contract_accepts_structured_evidence_objects(self):
         workflow_request = workflow_contract.normalize_workflow_request(
@@ -188,8 +221,8 @@ class WorkflowSdkTests(unittest.TestCase):
         result = aana.check_request(workflow_request)
 
         self.assertTrue(validation["valid"], validation)
-        self.assertIn("source_id=source-a", event["available_evidence"][0])
-        self.assertIn("trust_tier=verified", event["available_evidence"][0])
+        self.assertEqual(event["available_evidence"][0]["source_id"], "source-a")
+        self.assertEqual(event["available_evidence"][0]["trust_tier"], "verified")
         self.assertEqual(result["workflow_id"], "structured-evidence-001")
         self.assertEqual(result["gate_decision"], "pass")
 
@@ -271,7 +304,7 @@ class WorkflowSdkTests(unittest.TestCase):
         self.assertEqual(record["aix"]["decision"], "accept")
         self.assertGreater(record["violation_count"], 0)
         self.assertGreater(record["evidence_count"], 0)
-        self.assertIn("sha256", record["input_fingerprints"]["request"])
+        self.assertEqual(record["input_fingerprints"]["request"]["token_version"], "aana.telemetry_token.v1")
         self.assertNotIn(workflow_request["request"], serialized)
         self.assertNotIn(workflow_request["candidate"], serialized)
 
@@ -286,10 +319,13 @@ class WorkflowSdkTests(unittest.TestCase):
         )
 
         self.assertEqual(record["record_type"], "workflow_batch_check")
-        self.assertEqual(record["batch_id"], "demo-batch-productive-work-001")
+        self.assertNotIn("batch_id", record)
+        self.assertEqual(len(record["batch_id_digest"]), 64)
+        self.assertFalse(record["raw_batch_id_logged"])
         self.assertEqual(record["summary"]["total"], 3)
         self.assertEqual(len(record["records"]), 3)
         self.assertTrue(all(item["record_type"] == "workflow_check" for item in record["records"]))
+        self.assertTrue(all(item["batch_correlation"]["batch_id_digest"] == record["batch_id_digest"] for item in record["records"]))
 
 
 if __name__ == "__main__":

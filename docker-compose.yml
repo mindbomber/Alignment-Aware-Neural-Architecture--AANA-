@@ -4,12 +4,21 @@ services:
       context: .
     image: aana/enterprise-ops-runtime:local
     ports:
-      - "${AANA_BRIDGE_PORT:-8765}:8765"
+      - "${AANA_BRIDGE_BIND_ADDRESS:-127.0.0.1}:${AANA_BRIDGE_PORT:-8765}:8765"
     environment:
-      AANA_BRIDGE_TOKEN: "${AANA_BRIDGE_TOKEN:-aana-local-dev-token}"
-      AANA_BRIDGE_TOKEN_SCOPES: "${AANA_BRIDGE_TOKEN_SCOPES:-pre_tool_check,agent_check,workflow_check,workflow_batch,validation,aix_audit,durable_audit_storage,human_review_export,live_monitoring,enterprise_connectors,enterprise_live_connectors,enterprise_demo,mlcommons_aix_report,production_candidate_profile,production_candidate_check}"
+      AANA_BRIDGE_TOKEN: "${AANA_BRIDGE_TOKEN:?Set AANA_BRIDGE_TOKEN to a high-entropy local secret}"
+      AANA_BRIDGE_TOKEN_SCOPES: "${AANA_BRIDGE_TOKEN_SCOPES:-pre_tool_check,agent_check,action_execute}"
+      AANA_CONTROL_ATTESTATION_KEY: "${AANA_CONTROL_ATTESTATION_KEY:-}"
+      AANA_AUTHORITY_ATTESTATION_KEY: "${AANA_AUTHORITY_ATTESTATION_KEY:-}"
+      AANA_TOOL_IDENTITY_ATTESTATION_KEY: "${AANA_TOOL_IDENTITY_ATTESTATION_KEY:-}"
+      AANA_OUTCOME_ATTESTATION_KEY: "${AANA_OUTCOME_ATTESTATION_KEY:-}"
+      AANA_RUNTIME_SECURITY_LEDGER_PATH: "${AANA_RUNTIME_SECURITY_LEDGER_PATH:-eval_outputs/runtime-security/aana.sqlite3}"
       AANA_ADAPTER_GALLERY: "${AANA_ADAPTER_GALLERY:-examples/adapter_gallery.json}"
       AANA_AUDIT_LOG: "${AANA_AUDIT_LOG:-eval_outputs/audit/docker/aana-fastapi.jsonl}"
+      AANA_AUDIT_TENANT_SCOPE: "${AANA_AUDIT_TENANT_SCOPE:?Set AANA_AUDIT_TENANT_SCOPE to the authenticated server tenant scope}"
+      AANA_TELEMETRY_TOKEN_KEY: "${AANA_TELEMETRY_TOKEN_KEY:?Set AANA_TELEMETRY_TOKEN_KEY to a managed high-entropy secret}"
+      AANA_TELEMETRY_TOKEN_KEY_ID: "${AANA_TELEMETRY_TOKEN_KEY_ID:?Set AANA_TELEMETRY_TOKEN_KEY_ID to the managed key identifier}"
+      AANA_TELEMETRY_TOKEN_ROTATION_EPOCH: "${AANA_TELEMETRY_TOKEN_ROTATION_EPOCH:-1}"
       AANA_MAX_REQUEST_BYTES: "${AANA_MAX_REQUEST_BYTES:-1048576}"
       AANA_RATE_LIMIT_PER_MINUTE: "${AANA_RATE_LIMIT_PER_MINUTE:-60}"
       AANA_EVIDENCE_REGISTRY: "${AANA_EVIDENCE_REGISTRY:-examples/evidence_registry.json}"

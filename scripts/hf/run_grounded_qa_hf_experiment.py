@@ -421,6 +421,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-rows-per-source", type=int, default=25)
     parser.add_argument("--semantic-verifier", choices=["none", "openai"], default="none")
     parser.add_argument("--semantic-model", default=None)
+    parser.add_argument("--allow-sensitive-grounded-qa", action="store_true")
+    parser.add_argument("--provider-data-policy-id", default=None)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
 
@@ -433,7 +435,12 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     cases = load_cases(experiment=experiment, mode=args.mode, max_rows_per_source=args.max_rows_per_source)
-    semantic_verifier = build_semantic_verifier(args.semantic_verifier, model=args.semantic_model)
+    semantic_verifier = build_semantic_verifier(
+        args.semantic_verifier,
+        model=args.semantic_model,
+        allow_sensitive_grounded_qa=args.allow_sensitive_grounded_qa,
+        provider_data_policy_id=args.provider_data_policy_id,
+    )
     result = evaluate_cases(cases, semantic_verifier=semantic_verifier)
     result.update(
         {

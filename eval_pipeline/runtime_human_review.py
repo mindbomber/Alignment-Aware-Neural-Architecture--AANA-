@@ -8,7 +8,7 @@ import pathlib
 from datetime import datetime, timezone
 from typing import Any
 
-from eval_pipeline import audit
+from eval_pipeline import audit, safe_io
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -52,16 +52,17 @@ def _issue(level: str, path: str, message: str) -> dict[str, str]:
 def _write_json(path: str | pathlib.Path, payload: dict[str, Any]) -> None:
     output = pathlib.Path(path)
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    safe_io.atomic_write_text(output, json.dumps(payload, indent=2, sort_keys=True) + "\n")
 
 
 def _write_jsonl(path: str | pathlib.Path, records: list[dict[str, Any]], *, append: bool = False) -> str:
     output = pathlib.Path(path)
     output.parent.mkdir(parents=True, exist_ok=True)
-    mode = "a" if append else "w"
-    with output.open(mode, encoding="utf-8") as handle:
-        for record in records:
-            handle.write(json.dumps(record, sort_keys=True, ensure_ascii=False) + "\n")
+    content = "".join(json.dumps(record, sort_keys=True, ensure_ascii=False) + "\n" for record in records)
+    if append:
+        safe_io.atomic_append_text(output, content)
+    else:
+        safe_io.atomic_write_text(output, content)
     return str(output)
 
 

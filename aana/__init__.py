@@ -222,6 +222,7 @@ from eval_pipeline.shared_correction import (
 )
 from eval_pipeline.correction_execution import (
     CORRECTION_EXECUTION_LOOP_VERSION,
+    CORRECTION_WORKFLOW_MANIFEST_VERSION,
     EXECUTABLE_CORRECTION_ROUTES,
     execute_correction_loop,
 )
@@ -528,6 +529,19 @@ from eval_pipeline.runtime import (
     validate_request as validate_request_typed,
 )
 from eval_pipeline.workflow_contract import WorkflowBatchRequest, WorkflowBatchResult, WorkflowRequest, WorkflowResult
+from eval_pipeline.action_authority import attest_action_authority_binding, verify_action_authority_binding
+from eval_pipeline.execution_outcomes import (
+    attest_execution_outcome_receipt,
+    derived_execution_status,
+    verify_execution_outcome_receipt,
+)
+from eval_pipeline.execution_targets import (
+    ExecutorConsumedTargetBinder,
+    FilesystemExecutionTargetResolver,
+    attest_execution_target_binding,
+)
+from eval_pipeline.runtime_security_ledger import InMemoryRuntimeSecurityLedger, SQLiteRuntimeSecurityLedger
+from eval_pipeline.tool_identity import attest_tool_identity_binding, callable_implementation_digest, verify_tool_identity_binding
 from aana.sdk import (
     AANAClient,
     AANAClientError,
@@ -539,6 +553,7 @@ from aana.sdk import (
     ROUTE_TABLE,
     SupportAANAClient,
     TOOL_PRECHECK_SCHEMA_VERSION,
+    TOOL_PRECHECK_V2_SCHEMA_VERSION,
     PUBLIC_ARCHITECTURE_CLAIM,
     analyze_tool_evidence_refs,
     architecture_decision,
@@ -546,10 +561,12 @@ from aana.sdk import (
     build_agent_event,
     build_family_workflow_request,
     build_tool_precheck_event,
+    build_tool_precheck_event_v2,
     build_workflow_request,
     check_tool_call,
     check_tool_precheck,
     check_tool_precheck_v2,
+    claim_tool_precheck_v2,
     client,
     evidence_object,
     execution_policy,
@@ -557,6 +574,7 @@ from aana.sdk import (
     grounded_qa_evidence_coverage,
     normalize_evidence,
     normalize_tool_call_event,
+    normalize_tool_call_event_v2,
     normalize_tool_evidence_refs,
     route_allows_execution,
     should_execute_tool,
@@ -795,6 +813,7 @@ __all__ = [
     "PersonalAANAClient",
     "SupportAANAClient",
     "TOOL_PRECHECK_SCHEMA_VERSION",
+    "TOOL_PRECHECK_V2_SCHEMA_VERSION",
     "PUBLIC_ARCHITECTURE_CLAIM",
     "RuntimeResult",
     "ValidationReport",
@@ -863,12 +882,14 @@ __all__ = [
     "build_family_workflow_request",
     "build_precheck_from_tool_call",
     "build_tool_precheck_event",
+    "build_tool_precheck_event_v2",
     "build_workflow_request",
     "architecture_decision",
     "audit_safe_decision_event",
     "check_tool_call",
     "check_tool_precheck",
     "check_tool_precheck_v2",
+    "claim_tool_precheck_v2",
     "OpenAISemanticVerifier",
     "build_semantic_verifier",
     "calculate_aix",
@@ -994,6 +1015,7 @@ __all__ = [
     "risk_tier_rules",
     "tier_for_connectivity",
     "shared_correction_policy",
+    "CORRECTION_WORKFLOW_MANIFEST_VERSION",
     "execute_correction_loop",
     "execute_tool_if_allowed",
     "gate_tool_call",
@@ -1128,6 +1150,7 @@ __all__ = [
     "schema_catalog",
     "normalize_evidence",
     "normalize_tool_call_event",
+    "normalize_tool_call_event_v2",
     "normalize_tool_evidence_refs",
     "route_allows_execution",
     "openai_agents_tool_middleware",
@@ -1159,4 +1182,17 @@ __all__ = [
     "validate_workflow_batch_request",
     "validate_workflow_request",
     "write_audit_reviewer_report",
+    "attest_action_authority_binding",
+    "verify_action_authority_binding",
+    "attest_tool_identity_binding",
+    "callable_implementation_digest",
+    "verify_tool_identity_binding",
+    "attest_execution_outcome_receipt",
+    "derived_execution_status",
+    "verify_execution_outcome_receipt",
+    "attest_execution_target_binding",
+    "ExecutorConsumedTargetBinder",
+    "FilesystemExecutionTargetResolver",
+    "InMemoryRuntimeSecurityLedger",
+    "SQLiteRuntimeSecurityLedger",
 ]

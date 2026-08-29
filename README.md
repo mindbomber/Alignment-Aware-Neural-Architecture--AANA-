@@ -21,6 +21,8 @@ Static docs demo: [docs/tool-call-demo/index.html](docs/tool-call-demo/index.htm
 
 AANA is a pre-action control layer for AI agents: agents propose actions, AANA checks evidence/auth/risk, and tools execute only when the route is accept.
 
+The opt-in [Daybreak Blue action-effect pilot](docs/daybreak-action-effect-pilot.md) adds deterministic downstream-effect closure, expiring exact approval binding, atomic one-use execution grants, and conservative cross-call credential/sensitive-data flow labels for v2 tool checks. Daybreak is used as a development-time critic; the previously independently labeled checked-in set is now immutable regression evidence, and fresh evidence requires the external-blind custodian protocol. The runtime gate remains deterministic and fail-closed.
+
 > **NOT EXTERNAL CERTIFICATION:** AANA generates technical certification-readiness evidence only. It does not grant legal, regulatory, medical, financial, employment, third-party, or notified-body certification.
 
 Maintainers and reviewers should start with [docs/reviewer-start-here.md](docs/reviewer-start-here.md). It gives the 10-minute review path, the exact claim boundary, the validation commands, and the failure cases we want challenged.
@@ -391,6 +393,7 @@ The current Python distribution name is the transitional legacy name `aana-eval-
 - [Community Issue Intake And PR Targeting](docs/community-issue-intake.md)
 - [Build Adapter](docs/build-adapter/index.md)
 - [Evidence Handling](docs/evidence-handling.md)
+- [Executor-bound target safety](docs/executor-target-binding.md)
 - [Architecture Map](docs/architecture-map.md)
 - [Repository Organization](docs/repo-organization.md)
 - [Auditability](docs/auditability.md)

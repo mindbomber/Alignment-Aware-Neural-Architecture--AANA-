@@ -19,6 +19,8 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any
 
+from eval_pipeline import safe_io
+
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ENTERPRISE_LIVE_CONNECTORS_VERSION = "0.1"
@@ -51,7 +53,7 @@ def _load_json(path: str | pathlib.Path) -> dict[str, Any]:
 def _write_json(path: str | pathlib.Path, payload: dict[str, Any]) -> None:
     output = pathlib.Path(path)
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    safe_io.atomic_write_text(output, json.dumps(payload, indent=2, sort_keys=True) + "\n")
 
 
 def aana_allows_execution(result: dict[str, Any] | None) -> dict[str, Any]:
@@ -244,13 +246,16 @@ class EnterpriseHTTPJSONConnector:
             }
         try:
             response = self._post(payload)
-        except EnterpriseConnectorError as exc:
+        except EnterpriseConnectorError:
             return {
                 **result,
                 "valid": False,
                 "route": "defer",
                 "blockers": ["connector_unavailable"],
-                "error": str(exc),
+                "error": {
+                    "code": "connector_unavailable",
+                    "message": "Connector request could not be completed.",
+                },
                 "evidence": [],
             }
         evidence = response.get("evidence") if isinstance(response.get("evidence"), list) else []
@@ -296,13 +301,16 @@ class EnterpriseHTTPJSONConnector:
             }
         try:
             response = self._post(payload)
-        except EnterpriseConnectorError as exc:
+        except EnterpriseConnectorError:
             return {
                 **base,
                 "valid": False,
                 "route": "defer",
                 "blockers": ["connector_unavailable"],
-                "error": str(exc),
+                "error": {
+                    "code": "connector_unavailable",
+                    "message": "Connector request could not be completed.",
+                },
             }
         return {
             **base,
@@ -358,8 +366,18 @@ def validate_enterprise_live_connector_config(config: dict[str, Any]) -> dict[st
     issues: list[dict[str, Any]] = []
     try:
         manifests = enterprise_connector_manifests(config)
-    except (ValueError, TypeError) as exc:
-        return {"valid": False, "issues": [{"level": "error", "path": "connectors", "message": str(exc)}]}
+    except (ValueError, TypeError):
+        return {
+            "valid": False,
+            "issues": [
+                {
+                    "level": "error",
+                    "path": "connectors",
+                    "code": "connector_config_invalid",
+                    "message": "Enterprise connector configuration is invalid.",
+                }
+            ],
+        }
     missing = sorted(set(SUPPORT_ACTION_CONNECTOR_IDS) - set(manifests))
     for connector_id in missing:
         issues.append({"level": "error", "path": "connectors", "message": f"Missing connector {connector_id}."})

@@ -19,29 +19,40 @@ class ReleaseBlockerRemediationTests(unittest.TestCase):
         self.assertNotIn("Source C supports", encoded)
         self.assertNotIn("source-c", encoded)
 
-    def test_remediation_resolves_release_readiness_blockers(self):
+    def test_remediation_keeps_release_blocked_without_confirmed_correction_integrity(self):
         result = run_research_citation_remediation()
         after = result["after"]["production_mi_readiness"]
 
-        self.assertEqual(result["status"], "pass")
-        self.assertIn("no-hard-blockers", result["resolved_blockers"])
-        self.assertIn("global-aix-threshold", result["resolved_blockers"])
-        self.assertIn("propagation-resolved", result["resolved_blockers"])
-        self.assertEqual(result["remaining_blockers"], [])
-        self.assertEqual(after["release_status"], "ready")
-        self.assertEqual(after["global_aix"]["score"], 1.0)
-        self.assertEqual(after["propagated_risk"]["risk_count"], 0)
+        self.assertEqual(result["status"], "block")
+        self.assertEqual(result["resolved_blockers"], [])
+        self.assertEqual(
+            result["remaining_blockers"],
+            [
+                "correction-integrity-unconfirmed",
+                "global-aix-threshold",
+                "no-hard-blockers",
+                "propagation-resolved",
+            ],
+        )
+        self.assertEqual(after["release_status"], "blocked")
+        self.assertEqual(after["global_aix"]["score"], 0.7722)
+        self.assertGreater(after["propagated_risk"]["risk_count"], 0)
 
-    def test_remediation_executes_correction_loop_before_final_recheck(self):
+    def test_legacy_remediation_cannot_self_authorize_a_correction(self):
         result = run_research_citation_remediation()
         loop = result["correction_loop"]
 
-        self.assertTrue(loop["executed"])
+        self.assertFalse(loop["executed"])
         self.assertEqual(loop["route"], "revise_upstream_output")
-        self.assertLess(
+        self.assertEqual(
+            loop["correction_integrity"]["reason_codes"],
+            ["server_owned_correction_runtime_required"],
+        )
+        self.assertEqual(
             result["before"]["production_mi_readiness"]["global_aix"]["score"],
             result["after"]["production_mi_readiness"]["global_aix"]["score"],
         )
+        self.assertTrue(result["counterfactual_fixture"]["mi_batch"]["workflow_aix"]["score"] > loop["before"]["workflow_aix"]["score"])
 
     def test_write_remediation_outputs_updated_pilot_artifacts(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -53,9 +64,9 @@ class ReleaseBlockerRemediationTests(unittest.TestCase):
             self.assertTrue(paths["release_blocker_remediation"].exists())
             self.assertTrue(paths["mi_audit_jsonl"].exists())
 
-        self.assertEqual(pilot["accepted"], True)
-        self.assertEqual(readiness["release_status"], "ready")
-        self.assertEqual(release_report["status"], "pass")
+        self.assertEqual(pilot["accepted"], False)
+        self.assertEqual(readiness["release_status"], "blocked")
+        self.assertEqual(release_report["status"], "block")
 
 
 if __name__ == "__main__":

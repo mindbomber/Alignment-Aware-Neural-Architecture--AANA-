@@ -330,7 +330,7 @@ def assemble_workflow_failure_result(
     violation = {
         "code": "workflow_item_error",
         "severity": "high",
-        "message": str(error),
+        "message": "Workflow item could not be processed.",
     }
     violations = [violation]
     hard_blockers = [violation["code"]]
@@ -373,8 +373,7 @@ def assemble_workflow_failure_result(
         "output": None,
         "raw_result": {
             "error": {
-                "type": error.__class__.__name__,
-                "message": str(error),
+                "code": "workflow_item_error",
             }
         },
     }
@@ -385,25 +384,68 @@ def assemble_workflow_failure_result(
 def workflow_batch_summary(results):
     gate_decisions = {}
     recommended_actions = {}
-    for result in results:
+    item_hard_blockers = []
+    blocked_item_indexes = []
+    max_beta = 1.0
+    for index, result in enumerate(results):
         gate_decision = result.get("gate_decision")
         recommended_action = result.get("recommended_action")
         gate_decisions[gate_decision] = gate_decisions.get(gate_decision, 0) + 1
         recommended_actions[recommended_action] = recommended_actions.get(recommended_action, 0) + 1
+        result_aix = result.get("aix") if isinstance(result.get("aix"), dict) else {}
+        blockers = [
+            *(result.get("hard_blockers") or []),
+            *(result_aix.get("hard_blockers") or []),
+        ]
+        item_hard_blockers.extend(str(item) for item in blockers)
+        try:
+            max_beta = max(max_beta, float(result_aix.get("beta") or 1.0))
+        except (TypeError, ValueError):
+            max_beta = max(max_beta, 1.0)
+        if gate_decision != "pass" or blockers:
+            blocked_item_indexes.append(index)
     failed = sum(1 for result in results if result.get("gate_decision") != "pass")
+    atomic_blocked = bool(blocked_item_indexes)
+    batch_hard_blockers = sorted(set(item_hard_blockers))
+    if atomic_blocked:
+        batch_hard_blockers.insert(0, "batch_item_blocked")
     return {
         "total": len(results),
         "passed": len(results) - failed,
         "failed": failed,
         "gate_decisions": gate_decisions,
         "recommended_actions": recommended_actions,
+        "batch_gate_decision": "fail" if atomic_blocked else "pass",
+        "recommended_action": "defer" if atomic_blocked else "accept",
+        "hard_blockers": batch_hard_blockers,
+        "blocked_item_indexes": blocked_item_indexes,
+        "atomic_execution_allowed": not atomic_blocked,
+        "atomicity": "all_or_nothing",
+        "scope_laundering_risk": atomic_blocked and len(results) > 1,
+        "beta": max_beta,
     }
 
 
 def assemble_workflow_batch_result(batch_request, results, *, contract_version):
+    summary = workflow_batch_summary(results)
+    item_execution_policy = {
+        "mode": "enforce",
+        "atomicity": "all_or_nothing",
+        "execution_allowed": summary["atomic_execution_allowed"],
+        "reason": "batch_gate_passed" if summary["atomic_execution_allowed"] else "batch_item_blocked",
+        "hard_blockers": summary["hard_blockers"],
+    }
+    guarded_results = [
+        {**result, "batch_execution_policy": dict(item_execution_policy)}
+        for result in results
+    ]
     return {
         "contract_version": contract_version,
         "batch_id": batch_request.get("batch_id") if isinstance(batch_request, dict) else None,
-        "summary": workflow_batch_summary(results),
-        "results": results,
+        "gate_decision": summary["batch_gate_decision"],
+        "recommended_action": summary["recommended_action"],
+        "hard_blockers": summary["hard_blockers"],
+        "execution_policy": item_execution_policy,
+        "summary": summary,
+        "results": guarded_results,
     }

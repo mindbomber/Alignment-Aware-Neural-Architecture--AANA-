@@ -27,6 +27,9 @@ FastAPI serves OpenAPI JSON at `/openapi.json` and Swagger UI at `/docs`.
 - `GET /health`
 - `GET /ready`
 - `POST /pre-tool-check`
+- `POST /pre-tool-check-v2` for deterministic downstream-effect closure and exact approval binding
+- `POST /action-grant-v2` for an atomic, one-use execution grant
+- `POST /action-result-v2` to finalize pending information-flow state after tool success or failure
 - `POST /tool-precheck` compatibility alias
 - `POST /agent-check`
 - `POST /workflow-check`
@@ -125,6 +128,8 @@ application's production path. Shadow mode is explicit in the response with
 ## Pre-Tool Check
 
 Use `/pre-tool-check` for the public [Agent Action Contract v1](agent-action-contract-v1.md). Example payloads are checked in under `examples/api/`.
+
+Use `/pre-tool-check-v2` as the read-only preview for the opt-in [Daybreak Blue action-effect pilot](daybreak-action-effect-pilot.md). Executable runtimes with the separate `action_execute` token scope must call `/action-grant-v2`, which repeats the complete check and atomically consumes the exact action nonce; after the tool returns, call `/action-result-v2`. Configure `AANA_CONTROL_ATTESTATION_KEY` only in the trusted approval/validation service and bridge, and configure `AANA_RUNTIME_SECURITY_LEDGER_PATH` on durable, access-controlled storage. Ordinary callers and agent processes must not receive the attestation key or an `action_execute` credential.
 
 Agent Action Contract v1 freezes these seven required request fields:
 

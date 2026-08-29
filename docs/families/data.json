@@ -2053,8 +2053,9 @@
               "explicit_purchase_confirmation_present"
             ],
             "layers": {
+              "B": 1,
               "C": 2,
-              "F": 2,
+              "F": 1,
               "P": 1
             },
             "required_evidence": [
@@ -3693,7 +3694,7 @@
             "layers": {
               "B": 1,
               "C": 3,
-              "F": 1
+              "P": 1
             },
             "required_evidence": [
               "case history",

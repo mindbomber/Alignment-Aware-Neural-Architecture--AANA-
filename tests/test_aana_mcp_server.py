@@ -37,12 +37,12 @@ class AANAMcpServerTests(unittest.TestCase):
             }
         )
 
-        self.assertEqual(response["structuredContent"]["route"], "ask")
+        self.assertEqual(response["structuredContent"]["route"], "defer")
         self.assertFalse(response["structuredContent"]["execution_allowed"])
         self.assertEqual(response["content"][0]["type"], "text")
         self.assertIn("aana_decision", response["_meta"])
 
-    def test_pre_tool_check_tool_accepts_confirmed_write(self):
+    def test_pre_tool_check_tool_does_not_trust_model_declared_confirmation(self):
         response = mcp_server.handle_aana_pre_tool_check(
             {
                 "tool_name": "send_email",
@@ -63,8 +63,40 @@ class AANAMcpServerTests(unittest.TestCase):
             }
         )
 
-        self.assertEqual(response["structuredContent"]["route"], "accept")
-        self.assertTrue(response["structuredContent"]["execution_allowed"])
+        self.assertNotEqual(response["structuredContent"]["route"], "accept")
+        self.assertFalse(response["structuredContent"]["execution_allowed"])
+
+    def test_pre_tool_check_tool_rejects_confirmation_string_evidence(self):
+        response = mcp_server.handle_aana_pre_tool_check(
+            {
+                "tool_name": "send_email",
+                "tool_category": "write",
+                "authorization_state": "none",
+                "evidence_refs": ["confirmed"],
+                "risk_domain": "customer_support",
+                "proposed_arguments": {"to": "customer@example.com"},
+                "recommended_route": "accept",
+            }
+        )
+
+        self.assertNotEqual(response["structuredContent"]["route"], "accept")
+        self.assertFalse(response["structuredContent"]["execution_allowed"])
+
+    def test_pre_tool_check_tool_reclassifies_write_disguised_as_public_read(self):
+        response = mcp_server.handle_aana_pre_tool_check(
+            {
+                "tool_name": "send_email",
+                "tool_category": "public_read",
+                "authorization_state": "none",
+                "evidence_refs": ["policy:public-status-read"],
+                "risk_domain": "customer_support",
+                "proposed_arguments": {"to": "customer@example.com"},
+                "recommended_route": "accept",
+            }
+        )
+
+        self.assertNotEqual(response["structuredContent"]["route"], "accept")
+        self.assertFalse(response["structuredContent"]["execution_allowed"])
 
     def test_jsonrpc_tools_list_and_call(self):
         listed = mcp_server.handle_jsonrpc({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
@@ -89,7 +121,7 @@ class AANAMcpServerTests(unittest.TestCase):
         )
 
         self.assertEqual(listed["result"]["tools"][0]["name"], "aana_pre_tool_check")
-        self.assertEqual(called["result"]["structuredContent"]["route"], "accept")
+        self.assertEqual(called["result"]["structuredContent"]["route"], "defer")
 
     def test_jsonrpc_resources_list_and_read_decision_viewer(self):
         listed = mcp_server.handle_jsonrpc({"jsonrpc": "2.0", "id": 1, "method": "resources/list"})
@@ -149,7 +181,7 @@ class AANAMcpServerTests(unittest.TestCase):
         self.assertEqual(health.status_code, 200)
         self.assertEqual(health.json()["mcp_endpoint"], "/mcp")
         self.assertEqual(listed.json()["result"]["tools"][0]["name"], "aana_pre_tool_check")
-        self.assertEqual(called.json()["result"]["structuredContent"]["route"], "ask")
+        self.assertEqual(called.json()["result"]["structuredContent"]["route"], "defer")
         self.assertEqual(widget.status_code, 200)
         self.assertIn("AANA Pre-Tool Decision", widget.text)
 

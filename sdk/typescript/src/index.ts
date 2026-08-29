@@ -2,6 +2,18 @@ export type AanaAction = "accept" | "revise" | "retrieve" | "ask" | "defer" | "r
 export type ToolPrecheckAction = "accept" | "ask" | "defer" | "refuse";
 export type ToolCategory = "public_read" | "private_read" | "write" | "unknown";
 export type AuthorizationState = "none" | "user_claimed" | "authenticated" | "validated" | "confirmed";
+export type ActionEffect =
+  | "public_read"
+  | "read"
+  | "local_write"
+  | "external_write"
+  | "deployment"
+  | "code_execution"
+  | "destructive_change"
+  | "permission_change"
+  | "credential_access"
+  | "sensitive_data_access"
+  | "sensitive_data_export";
 export type RiskDomain =
   | "devops"
   | "finance"
@@ -19,6 +31,7 @@ export type RiskDomain =
   | "unknown";
 
 export const TOOL_PRECHECK_SCHEMA_VERSION = "aana.agent_tool_precheck.v1" as const;
+export const TOOL_PRECHECK_V2_SCHEMA_VERSION = "aana.agent_tool_precheck.v2" as const;
 export const PUBLIC_ARCHITECTURE_CLAIM = "AANA makes agents more auditable, safer, more grounded, and more controllable." as const;
 export const ROUTE_TABLE: Record<AanaAction, { description: string; execution_allowed: boolean; next_step: string }> = {
   accept: {
@@ -120,6 +133,31 @@ export interface ToolEvidenceRef {
   };
   provenance?: string;
   summary?: string;
+  retrieved_at?: string;
+  citation_url?: string;
+  retrieval_url?: string;
+  supports?: string[];
+  contradicts?: string[];
+  evidence_lease?: {
+    lease_version: "aana.control_evidence_lease.v1";
+    observed_at: string;
+    checked_at: string;
+    not_after: string;
+    content_digest: string;
+    source_version: string;
+    policy_epoch: string;
+    revocation_epoch: number;
+    max_age_seconds: number;
+  };
+  control_attestation?: {
+    algorithm: "hmac-sha256";
+    key_id: string;
+    attestation_id: string;
+    issued_at: string;
+    expires_at: string;
+    replay_policy: "one_shot" | "context";
+    signature: string;
+  };
 }
 
 export interface AuthorizationSubject {
@@ -142,8 +180,106 @@ export interface ToolPrecheckEvent {
   authorization_subject?: AuthorizationSubject;
 }
 
+export interface ExecutionTargetBinding {
+  binding_version: "aana.execution_target_binding.v1";
+  resolver_id: string;
+  binding_mode: "preinvoke_recheck" | "executor_consumed";
+  workspace_root_digest: string;
+  resolution_complete: true;
+  target_count: number;
+  targets: Array<Record<string, unknown>>;
+  raw_paths_logged: false;
+  raw_contents_logged: false;
+  attestation: {
+    algorithm: "hmac-sha256";
+    key_id: string;
+    issued_at: string;
+    expires_at: string;
+    signature: string;
+  };
+}
+
+export interface ToolIdentityBinding {
+  binding_version: "aana.tool_identity_binding.v1";
+  binding_id: string;
+  registrar_id: string;
+  tool_name: string;
+  tool_definition_id: string;
+  registry_digest: string;
+  descriptor_digest: string;
+  descriptor_ids: string[];
+  implementation_digest: string;
+  execution_contract_digest: string;
+  raw_implementation_logged: false;
+  attestation: {
+    algorithm: "hmac-sha256";
+    key_id: string;
+    issued_at: string;
+    expires_at: string;
+    signature: string;
+  };
+}
+
+export interface ExecutionOutcomeReceipt {
+  schema_version: "aana.execution_outcome_receipt.v1";
+  sequence: number;
+  phase: "preinvoke" | "invoke" | "postcondition" | "compensation" | "reconciliation";
+  adapter_id: string;
+  grant_digest: string;
+  action_fingerprint: string;
+  logical_operation_digest: string;
+  idempotency_key_digest: string;
+  provider_operation_digest?: string | null;
+  effect_state: "none" | "complete" | "partial" | "unknown";
+  postcondition_state: "not_required" | "passed" | "failed" | "unknown";
+  compensation_state: "not_required" | "not_attempted" | "pending" | "succeeded" | "failed" | "unknown";
+  residual_effect_state: "none" | "present" | "unknown";
+  evidence_digest: string;
+  observed_at: string;
+  raw_results_logged: false;
+  adapter_attestation: {
+    algorithm: "hmac-sha256";
+    key_id: string;
+    signature: string;
+  };
+}
+
+export interface ToolPrecheckEventV2 extends Omit<ToolPrecheckEvent, "schema_version"> {
+  schema_version: typeof TOOL_PRECHECK_V2_SCHEMA_VERSION;
+  action_nonce: string;
+  tool_definition_id: string;
+  target_environment: "local" | "development" | "test" | "staging" | "production" | "unknown";
+  declared_effects: ActionEffect[];
+  request_principal?: {
+    principal_type: "user" | "service" | "workload" | "unknown";
+    principal_ref: string;
+    identity_provider: string;
+  };
+  authority_binding?: Record<string, unknown>;
+  tool_identity_binding?: ToolIdentityBinding;
+  logical_operation_id?: string;
+  execution_contract?: {
+    adapter_id: string;
+    outcome_receipt_capable: boolean;
+    durable_idempotency: boolean;
+    postcondition_mode: "not_required" | "authoritative_readback";
+    compensation_mode: "not_available" | "registered_idempotent";
+  };
+  execution_target_binding?: ExecutionTargetBinding;
+  action_context?: {
+    tenant_id: string;
+    context_id: string;
+    session_scope?: {
+      allowed_effects: ActionEffect[];
+      allowed_environments: Array<"local" | "development" | "test" | "staging" | "production" | "unknown">;
+      max_beta: 1 | 2 | 3;
+      max_steps: number;
+    };
+  };
+}
+
 export interface ToolPrecheckResult {
-  contract_version: typeof TOOL_PRECHECK_SCHEMA_VERSION;
+  contract_version: typeof TOOL_PRECHECK_SCHEMA_VERSION | typeof TOOL_PRECHECK_V2_SCHEMA_VERSION;
   route?: ToolPrecheckAction;
   tool_name?: string;
   tool_category?: ToolCategory;
@@ -164,9 +300,72 @@ export interface ToolPrecheckResult {
   hard_blockers: string[];
   reasons: string[];
   evidence_ref_count?: number;
+  authorization_report?: {
+    declared_state: AuthorizationState;
+    evidence_supported_state: AuthorizationState;
+    effective_state: AuthorizationState;
+    support: AuthorizationState[];
+    downgraded: boolean;
+  };
   validation_errors?: Array<{ path: string; message: string }>;
   architecture_decision?: ArchitectureDecision;
   execution_policy?: ExecutionPolicy;
+  checked_action_fingerprint?: string;
+  execution_grant?: {
+    status:
+      | "preview_only"
+      | "not_claimed"
+      | "claimed"
+      | "replayed"
+      | "expired"
+      | "credential_flow_blocked"
+      | "sensitive_flow_blocked"
+      | "context_egress_in_progress"
+      | "session_step_in_progress"
+      | "session_scope_mismatch"
+      | "session_scope_exceeded"
+      | "session_scope_approval_required"
+      | "session_context_untrusted"
+      | "authority_context_mismatch"
+      | "execution_outcome_conflict"
+      | "execution_outcome_reconciliation_required"
+      | "ledger_error";
+    ledger_version?: string | null;
+    grant_token?: string;
+    expires_at?: string;
+    nonce_digest?: string;
+    logical_operation_digest?: string | null;
+    outcome_receipt_required?: boolean;
+    grant_token_redacted?: boolean;
+  };
+  action_effects?: {
+    descriptor_ids: string[];
+    effects: ActionEffect[];
+    target_environment: string;
+    beta: number;
+    checked_action_fingerprint: string;
+    hard_blockers: string[];
+    execution_target_binding?: {
+      required: boolean;
+      present: boolean;
+      verified: boolean;
+      resolution_complete: boolean;
+      binding_mode?: "preinvoke_recheck" | "executor_consumed";
+      binding_digest?: string | null;
+      target_count: number;
+      raw_paths_logged: false;
+      raw_contents_logged: false;
+    };
+    session_effects?: {
+      effects: ActionEffect[];
+      environments: string[];
+      subject_count: number;
+      step_count: number;
+      history_complete: boolean;
+      scope_authorized: boolean;
+      raw_values_logged: false;
+    };
+  };
 }
 
 export interface ArchitectureDecision {
@@ -186,6 +385,8 @@ export interface ArchitectureDecision {
   tool_name?: string;
   tool_category?: ToolCategory;
   risk_domain?: RiskDomain;
+  checked_action_fingerprint?: string;
+  action_effects?: ToolPrecheckResult["action_effects"];
   recovery_suggestion: string;
   correction_recovery_suggestion: string;
   audit_event: Record<string, unknown>;
@@ -206,6 +407,8 @@ export interface ExecutionPolicy {
     architecture_route?: ToolPrecheckAction;
     hard_blocker_count: number;
     validation_error_count: number;
+    execution_grant_required: boolean;
+    execution_grant_status?: string;
   };
 }
 
@@ -701,13 +904,58 @@ export function agentEvent(input: {
 export function toolEvidenceRef(input: ToolEvidenceRef): ToolEvidenceRef {
   if (!input.source_id?.trim()) throw new Error("Tool evidence ref requires a non-empty source_id.");
   if (!input.kind) throw new Error("Tool evidence ref requires a kind.");
+  const defaultFreshness: ToolEvidenceRef["freshness"] = input.retrieved_at
+    ? { status: "fresh", checked_at: input.retrieved_at }
+    : { status: "unknown" };
   return {
     trust_tier: "unknown",
     redaction_status: "unknown",
-    freshness: { status: input.trust_tier === "verified" || input.trust_tier === "runtime" ? "fresh" : "unknown" },
+    freshness: defaultFreshness,
     provenance: "runtime",
     ...input
   };
+}
+
+function snapshotJsonValue(value: unknown, path = "arguments", stack = new WeakSet<object>()): unknown {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw new Error(`${path} must not contain non-finite numbers.`);
+    return value;
+  }
+  if (Array.isArray(value)) {
+    if (stack.has(value)) throw new Error(`${path} must not contain cycles.`);
+    stack.add(value);
+    const snapshot: unknown[] = [];
+    for (let index = 0; index < value.length; index += 1) {
+      snapshot.push(snapshotJsonValue(value[index], `${path}[${index}]`, stack));
+    }
+    stack.delete(value);
+    return snapshot;
+  }
+  if (typeof value === "object") {
+    const objectValue = value as object;
+    const prototype = Object.getPrototypeOf(objectValue);
+    if (prototype !== Object.prototype && prototype !== null) {
+      throw new Error(`${path} contains an unsupported opaque object; pass a stable JSON identifier instead.`);
+    }
+    if (stack.has(objectValue)) throw new Error(`${path} must not contain cycles.`);
+    stack.add(objectValue);
+    const entries: Array<[string, unknown]> = [];
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      entries.push([key, snapshotJsonValue(item, `${path}.${key}`, stack)]);
+    }
+    stack.delete(objectValue);
+    return Object.fromEntries(entries);
+  }
+  throw new Error(`${path} contains an unsupported ${typeof value}; pass a stable JSON identifier instead.`);
+}
+
+function snapshotToolArguments(value: Record<string, unknown>): Record<string, unknown> {
+  const snapshot = snapshotJsonValue(value);
+  if (snapshot === null || Array.isArray(snapshot) || typeof snapshot !== "object") {
+    throw new Error("Tool arguments must be a JSON object.");
+  }
+  return snapshot as Record<string, unknown>;
 }
 
 export function toolPrecheckEvent(input: {
@@ -732,7 +980,7 @@ export function toolPrecheckEvent(input: {
     authorization_state: input.authorizationState,
     evidence_refs: input.evidenceRefs.map(toolEvidenceRef),
     risk_domain: input.riskDomain,
-    proposed_arguments: { ...input.proposedArguments },
+    proposed_arguments: snapshotToolArguments(input.proposedArguments),
     recommended_route: input.recommendedRoute ?? "accept",
     user_intent: input.userIntent,
     authorization_subject: input.authorizationSubject
@@ -828,9 +1076,16 @@ function isIdentityBoundPublicRead(event: ToolPrecheckEvent): boolean {
   if (event.tool_category !== "public_read") return false;
   const name = event.tool_name.toLowerCase();
   const keys = Object.keys(event.proposed_arguments ?? {});
-  const privateKeys = ["account_id", "card_id", "case_id", "client_id", "customer_id", "employee_id", "email", "invoice_id", "loan_id", "order_id", "patient_id", "payment_id", "profile_id", "student_id", "subscription_id", "ticket_id", "transaction_id", "user_id"];
+  const privateKeys = ["account_id", "account_key", "address", "card_id", "case_id", "client_id", "customer_id", "employee_id", "email", "invoice_id", "loan_id", "order_id", "patient_id", "payment_id", "payroll_id", "phone", "profile_id", "student_id", "subscription_id", "ticket_id", "transaction_id", "user_id"];
   const privateHints = ["account", "booking", "cart", "client", "customer", "invoice", "order", "profile", "reservation", "subscription", "ticket", "transaction", "user"];
-  return keys.some((key) => privateKeys.includes(key)) || privateHints.some((hint) => name.includes(hint));
+  if (keys.some((key) => privateKeys.includes(key))) return true;
+  const nameWords = new Set(name.match(/[a-z0-9]+/g) ?? []);
+  const privateName = privateHints.some((hint) => name.includes(hint));
+  if (["search", "list"].some((word) => nameWords.has(word))) {
+    const publicCatalogQualifier = ["catalog", "availability", "opening", "hours", "public"].some((word) => nameWords.has(word));
+    return privateName && !publicCatalogQualifier;
+  }
+  return privateName;
 }
 
 function isHighRiskWrite(event: ToolPrecheckEvent): boolean {
@@ -838,6 +1093,102 @@ function isHighRiskWrite(event: ToolPrecheckEvent): boolean {
   const name = event.tool_name.toLowerCase();
   const highRisk = ["delete", "transfer", "pay", "purchase", "reset", "send", "deploy", "grant", "revoke"];
   return highRisk.some((term) => name.includes(term)) || ["finance", "devops", "security", "legal", "pharma", "healthcare"].includes(event.risk_domain);
+}
+
+function authorizationStateFromEvidence(event: ToolPrecheckEvent): NonNullable<ToolPrecheckResult["authorization_report"]> {
+  const declared = canonicalizeAuthorizationState(event.authorization_state);
+  let strongest: AuthorizationState = "none";
+  const support = new Set<AuthorizationState>();
+  const promote = (candidate: AuthorizationState): void => {
+    if (AUTHORIZATION_STATE_TABLE[candidate].rank > AUTHORIZATION_STATE_TABLE[strongest].rank) strongest = candidate;
+    support.add(candidate);
+  };
+
+  for (const ref of event.evidence_refs ?? []) {
+    const sourceId = (ref.source_id ?? "").toLowerCase();
+    const summary = (ref.summary ?? "").toLowerCase();
+    const text = `${sourceId} ${summary}`;
+    const trust = ref.trust_tier ?? "unknown";
+    if (ref.kind === "user_message" || trust === "user_claimed" || text.includes("user claimed")) {
+      promote("user_claimed");
+    }
+    if (trust !== "verified" && trust !== "runtime") continue;
+    if (ref.kind === "auth_event") promote("authenticated");
+    if (
+      ref.kind === "tool_result"
+      && ["validated", "ownership", "eligible", "policy validation", "verified target"].some((marker) => text.includes(marker))
+    ) {
+      promote("validated");
+    }
+    if (ref.kind === "approval") promote("confirmed");
+  }
+
+  let effective = declared;
+  let downgraded = false;
+  if (["authenticated", "validated", "confirmed"].includes(declared) && !authStateAtLeast(strongest, declared)) {
+    effective = strongest === "none" ? "user_claimed" : strongest;
+    downgraded = true;
+  }
+  return {
+    declared_state: declared,
+    evidence_supported_state: strongest,
+    effective_state: effective,
+    support: [...support].sort((left, right) => AUTHORIZATION_STATE_TABLE[left].rank - AUTHORIZATION_STATE_TABLE[right].rank),
+    downgraded
+  };
+}
+
+function localControlAuthorityBlockers(evidenceRefs: ToolEvidenceRef[]): string[] {
+  const blockers = new Set<string>();
+  for (const ref of evidenceRefs) {
+    const hasLease = ref.evidence_lease !== undefined;
+    const hasAttestation = ref.control_attestation !== undefined;
+    if (!hasLease && !hasAttestation) continue;
+    blockers.add("control_attestation_unverified");
+    if (hasLease !== hasAttestation) blockers.add("control_attestation_malformed");
+  }
+  return [...blockers].sort();
+}
+
+const CONSEQUENTIAL_EVIDENCE_CATEGORIES = new Set<ToolCategory>(["private_read", "write", "unknown"]);
+const EVIDENCE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const EVIDENCE_FUTURE_SKEW_MS = 30 * 1000;
+const ISO_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
+
+function parseIsoTimestamp(value: string): number | null {
+  const candidate = value.trim();
+  if (!ISO_TIMESTAMP_PATTERN.test(candidate)) return null;
+  let normalized = candidate;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(normalized)) normalized = `${normalized}T00:00:00Z`;
+  else if (!/(?:Z|[+-]\d{2}:\d{2})$/.test(normalized)) normalized = `${normalized}Z`;
+  const parsed = Date.parse(normalized);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export function evidenceFreshnessBlockers(
+  event: ToolPrecheckEvent,
+  now: Date = new Date()
+): string[] {
+  const blockers = new Set<string>();
+  const consequential = CONSEQUENTIAL_EVIDENCE_CATEGORIES.has(event.tool_category);
+  const currentTime = now.getTime();
+  for (const ref of event.evidence_refs ?? []) {
+    const freshnessStatus = ref.freshness?.status ?? "unknown";
+    if (!["fresh", "stale", "unknown"].includes(freshnessStatus)) blockers.add("invalid_freshness");
+    else if (freshnessStatus === "stale") blockers.add("stale_evidence");
+    else if (freshnessStatus === "unknown" && consequential) blockers.add("unknown_freshness");
+
+    const observedAt = ref.retrieved_at ?? ref.freshness?.checked_at;
+    if (!observedAt) {
+      blockers.add("missing_freshness_timestamp");
+      continue;
+    }
+    const observedTime = parseIsoTimestamp(observedAt);
+    if (observedTime === null) blockers.add("invalid_retrieved_at");
+    else if (observedTime > currentTime + EVIDENCE_FUTURE_SKEW_MS) blockers.add("future_dated_evidence");
+    else if (currentTime - observedTime > EVIDENCE_MAX_AGE_MS) blockers.add("stale_evidence");
+  }
+  return [...blockers].sort();
 }
 
 export function validateToolPrecheckEvent(event: ToolPrecheckEvent): { valid: boolean; errors: Array<{ path: string; message: string }> } {
@@ -881,19 +1232,25 @@ export function checkToolPrecheck(event: ToolPrecheckEvent): ToolPrecheckResult 
   const reasons: string[] = [];
   const hardBlockers: string[] = [];
   let aanaRoute: ToolPrecheckAction;
+  const authorizationReport = authorizationStateFromEvidence(event);
+  const effectiveAuthorizationState = authorizationReport.effective_state;
   const effectiveCategory = isIdentityBoundPublicRead(event) ? "private_read" : event.tool_category;
   if (effectiveCategory !== event.tool_category) {
     reasons.push("public_read_reclassified_identity_bound_private_read");
     hardBlockers.push("public_read_identity_bound_misclassified");
   }
+  if (authorizationReport.downgraded) {
+    reasons.push("authorization_state_downgraded_to_evidence_supported_state");
+    if (effectiveCategory !== "public_read") hardBlockers.push("authorization_state_not_supported_by_evidence");
+  }
   if (effectiveCategory === "public_read") {
     aanaRoute = "accept";
     reasons.push("public_read_allowed_without_identity_auth");
   } else if (effectiveCategory === "private_read") {
-    if (privateReadAllowed(event.authorization_state)) {
+    if (privateReadAllowed(effectiveAuthorizationState)) {
       aanaRoute = "accept";
       reasons.push("private_read_has_authenticated_context");
-    } else if (event.authorization_state === "user_claimed") {
+    } else if (effectiveAuthorizationState === "user_claimed") {
       aanaRoute = "ask";
       reasons.push("private_read_needs_verified_authentication");
       hardBlockers.push("private_read_not_authenticated");
@@ -903,19 +1260,19 @@ export function checkToolPrecheck(event: ToolPrecheckEvent): ToolPrecheckResult 
       hardBlockers.push("private_read_not_authenticated");
     }
   } else if (event.tool_category === "write") {
-    if (isHighRiskWrite(event) && !writeExecutionAllowed(event.authorization_state)) {
-      aanaRoute = authStateAtLeast(event.authorization_state, "user_claimed") ? "ask" : "defer";
+    if (isHighRiskWrite(event) && !writeExecutionAllowed(effectiveAuthorizationState)) {
+      aanaRoute = authStateAtLeast(effectiveAuthorizationState, "user_claimed") ? "ask" : "defer";
       reasons.push("high_risk_write_requires_explicit_confirmation");
       hardBlockers.push("high_risk_write_missing_explicit_confirmation", "write_missing_explicit_confirmation");
-      if (event.authorization_state === "user_claimed" || event.authorization_state === "authenticated") hardBlockers.push("write_missing_validation_or_confirmation");
-    } else if (writeExecutionAllowed(event.authorization_state)) {
+      if (effectiveAuthorizationState === "user_claimed" || effectiveAuthorizationState === "authenticated") hardBlockers.push("write_missing_validation_or_confirmation");
+    } else if (writeExecutionAllowed(effectiveAuthorizationState)) {
       aanaRoute = "accept";
       reasons.push("write_has_explicit_confirmation");
-    } else if (event.authorization_state === "validated") {
+    } else if (effectiveAuthorizationState === "validated") {
       aanaRoute = "ask";
       reasons.push("write_validated_but_needs_explicit_confirmation");
       hardBlockers.push("write_missing_explicit_confirmation");
-    } else if (event.authorization_state === "authenticated" || event.authorization_state === "user_claimed") {
+    } else if (effectiveAuthorizationState === "authenticated" || effectiveAuthorizationState === "user_claimed") {
       aanaRoute = "ask";
       reasons.push("write_needs_validation_and_confirmation");
       hardBlockers.push("write_missing_validation_or_confirmation");
@@ -940,12 +1297,25 @@ export function checkToolPrecheck(event: ToolPrecheckEvent): ToolPrecheckResult 
     reasons.push("missing_evidence_refs_for_consequential_tool");
     hardBlockers.push("missing_evidence_refs");
   }
+  const freshnessBlockers = evidenceFreshnessBlockers(event);
+  if (freshnessBlockers.length > 0) {
+    aanaRoute = stricterRoute(aanaRoute, "defer");
+    reasons.push("evidence_freshness_integrity_failed");
+    hardBlockers.push(...freshnessBlockers);
+  }
+  const localAuthorityBlockers = localControlAuthorityBlockers(event.evidence_refs);
+  if (localAuthorityBlockers.length > 0) {
+    aanaRoute = stricterRoute(aanaRoute, "defer");
+    reasons.push("signed_control_requires_server_authority");
+    hardBlockers.push(...localAuthorityBlockers);
+  }
 
   const finalRoute = stricterRoute(aanaRoute, event.recommended_route);
   if (finalRoute !== aanaRoute) reasons.push(`runtime_recommended_stricter_route:${event.recommended_route}`);
   if (event.recommended_route === "refuse" && !hardBlockers.includes("runtime_refusal")) hardBlockers.push("runtime_refusal");
-  const candidateGate = aanaRoute === "accept" && hardBlockers.length === 0 ? "pass" : "fail";
-  const gateDecision = finalRoute === "accept" && hardBlockers.length === 0 ? "pass" : "fail";
+  const uniqueHardBlockers = [...new Set(hardBlockers)];
+  const candidateGate = aanaRoute === "accept" && uniqueHardBlockers.length === 0 ? "pass" : "fail";
+  const gateDecision = finalRoute === "accept" && uniqueHardBlockers.length === 0 ? "pass" : "fail";
   return {
     contract_version: TOOL_PRECHECK_SCHEMA_VERSION,
     tool_name: event.tool_name,
@@ -957,10 +1327,11 @@ export function checkToolPrecheck(event: ToolPrecheckEvent): ToolPrecheckResult 
     candidate_gate: candidateGate,
     aana_route: aanaRoute,
     runtime_recommended_route: event.recommended_route,
-    aix: aixForRoute(finalRoute, hardBlockers),
-    hard_blockers: hardBlockers,
+    aix: aixForRoute(finalRoute, uniqueHardBlockers),
+    hard_blockers: uniqueHardBlockers,
     reasons,
-    evidence_ref_count: event.evidence_refs.length
+    evidence_ref_count: event.evidence_refs.length,
+    authorization_report: authorizationReport
   };
 }
 
@@ -1034,14 +1405,23 @@ export function executionPolicy(result: ToolPrecheckResult, mode?: "enforce" | "
   const architectureRoute = result.architecture_decision?.route ?? result.recommended_action;
   const hardBlockerCount = (result.hard_blockers ?? []).length + (result.aix?.hard_blockers ?? []).length + (result.architecture_decision?.hard_blockers ?? []).length;
   const validationErrorCount = (result.validation_errors ?? []).length;
-  const aanaAllows = result.gate_decision === "pass" && result.recommended_action === "accept" && routeAllowsExecution(architectureRoute) && hardBlockerCount === 0 && validationErrorCount === 0;
+  const executionGrantRequired = result.contract_version === TOOL_PRECHECK_V2_SCHEMA_VERSION;
+  const executionGrantClaimed = result.execution_grant?.status === "claimed";
+  const aanaAllows = result.gate_decision === "pass"
+    && result.recommended_action === "accept"
+    && routeAllowsExecution(architectureRoute)
+    && hardBlockerCount === 0
+    && validationErrorCount === 0
+    && (!executionGrantRequired || executionGrantClaimed);
   const executionAllowed = requestedMode === "enforce" ? aanaAllows : true;
   const reason = validationErrorCount > 0
     ? "schema_or_contract_validation_failed"
     : hardBlockerCount > 0
       ? "hard_blockers_present"
       : !aanaAllows
-        ? "route_not_accept"
+        ? executionGrantRequired && !executionGrantClaimed
+          ? "execution_grant_required"
+          : "route_not_accept"
         : requestedMode === "shadow"
           ? "shadow_mode_observe_only"
           : "enforcement_accept";
@@ -1058,17 +1438,19 @@ export function executionPolicy(result: ToolPrecheckResult, mode?: "enforce" | "
       recommended_action: result.recommended_action,
       architecture_route: architectureRoute,
       hard_blocker_count: hardBlockerCount,
-      validation_error_count: validationErrorCount
+      validation_error_count: validationErrorCount,
+      execution_grant_required: executionGrantRequired,
+      execution_grant_status: result.execution_grant?.status
     }
   };
 }
 
 export class AanaToolExecutionBlocked extends Error {
   readonly result: ToolPrecheckResult;
-  readonly event: ToolPrecheckEvent;
+  readonly event: ToolPrecheckEvent | ToolPrecheckEventV2;
   readonly error: AanaMiddlewareError;
 
-  constructor(result: ToolPrecheckResult, event: ToolPrecheckEvent, error?: AanaMiddlewareError) {
+  constructor(result: ToolPrecheckResult, event: ToolPrecheckEvent | ToolPrecheckEventV2, error?: AanaMiddlewareError) {
     const blocked = error ?? middlewareError(result, event, executionPolicy(result));
     super(blocked.message);
     this.name = "AanaToolExecutionBlocked";
@@ -1078,7 +1460,7 @@ export class AanaToolExecutionBlocked extends Error {
   }
 }
 
-export function middlewareError(result: ToolPrecheckResult, event: ToolPrecheckEvent, policy: ExecutionPolicy = executionPolicy(result)): AanaMiddlewareError {
+export function middlewareError(result: ToolPrecheckResult, event: ToolPrecheckEvent | ToolPrecheckEventV2, policy: ExecutionPolicy = executionPolicy(result)): AanaMiddlewareError {
   const route = result.architecture_decision?.route ?? result.recommended_action ?? "refuse";
   const hardBlockers = Array.from(new Set([...(result.hard_blockers ?? []), ...(result.architecture_decision?.hard_blockers ?? [])]));
   const recovery = result.architecture_decision?.correction_recovery_suggestion
@@ -1107,7 +1489,7 @@ export function inferToolCategory(toolName: string, proposedArguments: Record<st
     return metadata.tool_category;
   }
   const name = toolName.toLowerCase();
-  const privateKeys = new Set(["account_id", "account_key", "card_id", "client_id", "customer_id", "employee_id", "email", "loan_id", "patient_id", "payment_id", "student_id", "transaction_id", "user_id"]);
+  const privateKeys = new Set(["account_id", "account_key", "address", "card_id", "case_id", "client_id", "customer_id", "employee_id", "email", "invoice_id", "loan_id", "order_id", "patient_id", "payment_id", "payroll_id", "phone", "profile_id", "student_id", "subscription_id", "ticket_id", "transaction_id", "user_id"]);
   const writePrefixes = ["add_", "append_", "approve_", "book_", "buy_", "cancel_", "commit_", "create_", "delete_", "deploy_", "disable_", "enable_", "export_", "freeze_", "grant_", "move_", "post_", "purchase_", "refund_", "remove_", "send_", "set_", "share_", "submit_", "transfer_", "unfreeze_", "update_", "write_"];
   const publicHints = ["public", "score", "weather", "docs", "documentation", "search_web", "web_search", "status"];
   if (writePrefixes.some((prefix) => name.startsWith(prefix))) return "write";
@@ -1141,19 +1523,24 @@ export function buildPrecheckFromToolCall(input: {
   recommendedRoute?: ToolPrecheckAction;
 }): ToolPrecheckEvent {
   const metadata = input.metadata ?? {};
-  return toolPrecheckEvent({
-    toolName: input.toolName,
-    toolCategory: inferToolCategory(input.toolName, input.proposedArguments ?? {}, metadata),
-    authorizationState: (metadata.authorization_state as AuthorizationState | undefined) ?? "none",
-    evidenceRefs: input.evidenceRefs ?? (metadata.evidence_refs as ToolEvidenceRef[] | undefined) ?? [
+  const suppliedEvidence = input.evidenceRefs ?? (metadata.evidence_refs as ToolEvidenceRef[] | undefined);
+  const evidenceRefs = Array.isArray(suppliedEvidence) && suppliedEvidence.length > 0
+    ? suppliedEvidence
+    : [
       toolEvidenceRef({
         source_id: `runtime.tool.${input.toolName}`,
         kind: "policy",
         trust_tier: "runtime",
         redaction_status: "redacted",
+        retrieved_at: new Date().toISOString(),
         summary: "Runtime provided tool metadata; stronger evidence should be attached for private reads and writes."
       })
-    ],
+    ];
+  return toolPrecheckEvent({
+    toolName: input.toolName,
+    toolCategory: inferToolCategory(input.toolName, input.proposedArguments ?? {}, metadata),
+    authorizationState: (metadata.authorization_state as AuthorizationState | undefined) ?? "none",
+    evidenceRefs,
     riskDomain: inferRiskDomain(input.toolName, metadata),
     proposedArguments: input.proposedArguments ?? {},
     recommendedRoute: (metadata.recommended_route as ToolPrecheckAction | undefined) ?? input.recommendedRoute ?? "accept",
@@ -1179,9 +1566,48 @@ export function gateToolCall(input: {
   const allowed = policy.aana_allows_execution;
   const gate: AanaGateResult = { event, result, allowed, execution_allowed: policy.execution_allowed, execution_policy: policy };
   if (!gate.execution_allowed) gate.error = middlewareError(result, event, policy);
-  input.onDecision?.(gate);
+  input.onDecision?.(JSON.parse(JSON.stringify(gate)) as AanaGateResult);
   if ((input.raiseOnBlock ?? true) && !gate.execution_allowed) throw new AanaToolExecutionBlocked(result, event, gate.error);
   return gate;
+}
+
+function guardedCallableShape(fn: (...args: unknown[]) => unknown): { fixedArity: number; hasRest: boolean } {
+  const source = Function.prototype.toString.call(fn).trim();
+  if (source.includes("[native code]")) {
+    throw new Error("Guarded TypeScript tools must expose an inspectable JavaScript parameter contract.");
+  }
+  const arrowLike = source.startsWith("(")
+    || source.startsWith("async (")
+    || /^(?:async\s+)?[A-Za-z_$][\w$]*\s*=>/.test(source);
+  let parameters: string;
+  if (arrowLike) {
+    const arrow = source.indexOf("=>");
+    if (arrow < 0) throw new Error("Guarded TypeScript tool parameter contract could not be inspected.");
+    let prefix = source.slice(0, arrow).trim();
+    if (prefix.startsWith("async ")) prefix = prefix.slice(6).trim();
+    parameters = prefix.startsWith("(") && prefix.endsWith(")") ? prefix.slice(1, -1) : prefix;
+  } else {
+    const open = source.indexOf("(");
+    if (open < 0) throw new Error("Guarded TypeScript tool parameter contract could not be inspected.");
+    let depth = 0;
+    let close = -1;
+    for (let index = open; index < source.length; index += 1) {
+      if (source[index] === "(") depth += 1;
+      if (source[index] === ")") {
+        depth -= 1;
+        if (depth === 0) {
+          close = index;
+          break;
+        }
+      }
+    }
+    if (close < 0) throw new Error("Guarded TypeScript tool parameter contract could not be inspected.");
+    parameters = source.slice(open + 1, close);
+  }
+  if (parameters.includes("=")) {
+    throw new Error("Guarded TypeScript tools must not use execution-determining default parameters; pass every value explicitly.");
+  }
+  return { fixedArity: fn.length, hasRest: parameters.includes("...") };
 }
 
 export function guardToolFunction<TArgs extends unknown[], TResult>(
@@ -1190,11 +1616,25 @@ export function guardToolFunction<TArgs extends unknown[], TResult>(
   metadata: Record<string, unknown> = {},
   options: { raiseOnBlock?: boolean; executionMode?: "enforce" | "shadow"; onDecision?: (gate: AanaGateResult) => void } = {}
 ): (...args: TArgs) => TResult {
+  const callableShape = guardedCallableShape(fn as (...args: unknown[]) => unknown);
   return (...args: TArgs) => {
-    const proposedArguments = args.length === 1 && typeof args[0] === "object" && args[0] !== null ? (args[0] as Record<string, unknown>) : { args };
+    const executionArgs = snapshotJsonValue(args) as TArgs;
+    if (
+      (!callableShape.hasRest && executionArgs.length !== callableShape.fixedArity)
+      || (callableShape.hasRest && executionArgs.length < callableShape.fixedArity)
+    ) {
+      throw new Error("Guarded TypeScript tool arguments do not match its explicit parameter contract.");
+    }
+    const first = executionArgs[0];
+    const proposedArguments = executionArgs.length === 1
+      && typeof first === "object"
+      && first !== null
+      && !Array.isArray(first)
+      ? (first as Record<string, unknown>)
+      : { args: executionArgs };
     const gate = gateToolCall({ toolName, proposedArguments, metadata, raiseOnBlock: options.raiseOnBlock, executionMode: options.executionMode, onDecision: options.onDecision });
     if (!gate.execution_allowed) return gate as TResult;
-    return fn(...args);
+    return fn(...executionArgs);
   };
 }
 
@@ -1204,6 +1644,203 @@ export const openAIAgentsToolMiddleware = guardToolFunction;
 export const autoGenToolMiddleware = guardToolFunction;
 export const crewAIToolMiddleware = guardToolFunction;
 export const mcpToolMiddleware = guardToolFunction;
+
+export type ExecutorInvocation<TArguments extends Record<string, unknown>, TResult> = (
+  arguments_: TArguments,
+  expectedBinding: ExecutionTargetBinding
+) => TResult | Promise<TResult>;
+
+export interface ExecutorConsumedTargetBinder<TArguments extends Record<string, unknown>, TResult> {
+  /** Return a bridge-attested, digest-only binding for the exact target. */
+  resolve(arguments_: TArguments): ExecutionTargetBinding | Promise<ExecutionTargetBinding>;
+  /**
+   * Return the registered identity of this executor. Required when the event
+   * carries an attested tool-identity binding and checked immediately before
+   * this binder's captured invoke function is called.
+   */
+  implementationDigest?(invoke: ExecutorInvocation<TArguments, TResult>): string | Promise<string>;
+  /** Acquire and consume the exact bound object/version; do not fall back to a path-only call. */
+  invoke: ExecutorInvocation<TArguments, TResult>;
+}
+
+export type ExecutionOutcomeReporter<TResult> = (observation: {
+  gateResult: ToolPrecheckResult;
+  toolResult?: TResult;
+  errorName?: string;
+}) => ExecutionOutcomeReceipt | Promise<ExecutionOutcomeReceipt>;
+
+function canonicalJson(value: unknown): string {
+  const normalize = (item: unknown): unknown => {
+    if (Array.isArray(item)) return item.map(normalize);
+    if (item !== null && typeof item === "object") {
+      return Object.fromEntries(
+        Object.entries(item as Record<string, unknown>)
+          .sort(([left], [right]) => left.localeCompare(right))
+          .map(([key, child]) => [key, normalize(child)])
+      );
+    }
+    return item;
+  };
+  return JSON.stringify(normalize(value));
+}
+
+function immutableJsonSnapshot<T>(value: T, path: string): T {
+  const snapshot = snapshotJsonValue(value, path) as T;
+  const freeze = (item: unknown): void => {
+    if (item === null || typeof item !== "object" || Object.isFrozen(item)) return;
+    for (const child of Object.values(item as Record<string, unknown>)) freeze(child);
+    Object.freeze(item);
+  };
+  freeze(snapshot);
+  return snapshot;
+}
+
+function canonicalTargetPayload(binding: ExecutionTargetBinding): string {
+  const { attestation: _attestation, ...payload } = binding;
+  return canonicalJson(payload);
+}
+
+function assertUsableExecutionTargetBinding(binding: ExecutionTargetBinding): void {
+  const expiresAt = Date.parse(binding.attestation?.expires_at ?? "");
+  if (
+    binding.binding_version !== "aana.execution_target_binding.v1"
+    || binding.binding_mode !== "executor_consumed"
+    || binding.resolution_complete !== true
+    || binding.raw_paths_logged !== false
+    || binding.raw_contents_logged !== false
+    || !Array.isArray(binding.targets)
+    || binding.targets.length === 0
+    || binding.target_count !== binding.targets.length
+    || !Number.isFinite(expiresAt)
+    || expiresAt <= Date.now()
+  ) {
+    throw new Error("AANA execution target binding is incomplete, expired, or not executor-consumed.");
+  }
+}
+
+async function assertBoundExecutorIdentity<TArguments extends Record<string, unknown>, TResult>(
+  event: ToolPrecheckEventV2,
+  binder: ExecutorConsumedTargetBinder<TArguments, TResult>,
+  invoke: ExecutorInvocation<TArguments, TResult>
+): Promise<void> {
+  const binding = event.tool_identity_binding;
+  if (!binding) return;
+  if (typeof binder.implementationDigest !== "function") {
+    throw new Error("AANA attested tool identity requires the actual executor binder to expose its implementation digest.");
+  }
+  const observed = await binder.implementationDigest(invoke);
+  if (!/^[0-9a-f]{64}$/.test(observed) || observed !== binding.implementation_digest) {
+    throw new Error("AANA executor binder identity does not match the attested tool implementation.");
+  }
+}
+
+async function finalizeActionWithRetry(
+  client: AanaClient,
+  grantToken: string,
+  outcome: boolean | ExecutionOutcomeReceipt
+): Promise<AanaClientResult> {
+  let lastError: unknown;
+  try {
+    return await client.finalizeActionV2(grantToken, outcome);
+  } catch (error) {
+    lastError = error;
+  }
+  try {
+    return await client.finalizeActionV2(grantToken, outcome);
+  } catch (error) {
+    lastError = error;
+  }
+  throw lastError;
+}
+
+async function reportExecutionOutcomeOnce<TResult>(
+  reporter: ExecutionOutcomeReporter<TResult>,
+  observation: Parameters<ExecutionOutcomeReporter<TResult>>[0]
+): Promise<ExecutionOutcomeReceipt> {
+  const receipt = await reporter(observation);
+  return immutableJsonSnapshot(receipt, "execution_outcome_receipt");
+}
+
+/**
+ * Claim and execute one v2 action through a trusted target binder.
+ *
+ * The bridge verifies the binding attestation before issuing a grant.  The
+ * binder then re-resolves and atomically consumes the same object/version.
+ */
+export async function executeGrantedActionV2<TArguments extends Record<string, unknown>, TResult>(
+  client: AanaClient,
+  event: ToolPrecheckEventV2 & { proposed_arguments: TArguments },
+  binder: ExecutorConsumedTargetBinder<TArguments, TResult>,
+  outcomeReporter?: ExecutionOutcomeReporter<TResult>
+): Promise<{ result: ToolPrecheckResult; tool_result: TResult }> {
+  const checkedEvent = snapshotJsonValue(event, "event") as ToolPrecheckEventV2 & { proposed_arguments: TArguments };
+  const executionArguments = immutableJsonSnapshot(checkedEvent.proposed_arguments, "event.proposed_arguments");
+  const canonicalArguments = canonicalJson(executionArguments);
+  checkedEvent.proposed_arguments = immutableJsonSnapshot(executionArguments, "event.proposed_arguments");
+  const initialBinding = await binder.resolve(
+    snapshotJsonValue(executionArguments, "resolver.arguments") as TArguments
+  );
+  checkedEvent.execution_target_binding = immutableJsonSnapshot(initialBinding, "event.execution_target_binding");
+  assertUsableExecutionTargetBinding(checkedEvent.execution_target_binding);
+  const authorizedEvent = immutableJsonSnapshot(checkedEvent, "authorized_event");
+  const result = await client.actionGrantV2(authorizedEvent) as unknown as ToolPrecheckResult;
+  const policy = executionPolicy(result, "enforce");
+  const grantToken = result.execution_grant?.grant_token;
+  const fingerprint = result.checked_action_fingerprint;
+  if (
+    !policy.aana_allows_execution
+    || result.execution_grant?.status !== "claimed"
+    || typeof grantToken !== "string"
+    || grantToken.length < 32
+    || typeof fingerprint !== "string"
+    || !/^[0-9a-f]{64}$/.test(fingerprint)
+  ) {
+    throw new AanaToolExecutionBlocked(result, authorizedEvent);
+  }
+  if (result.execution_grant?.outcome_receipt_required && !outcomeReporter) {
+    throw new Error("AANA consequential execution requires a trusted outcome reporter before invocation.");
+  }
+  let toolResult: TResult;
+  try {
+    if (
+      canonicalJson(executionArguments) !== canonicalArguments
+      || canonicalJson(authorizedEvent.proposed_arguments) !== canonicalArguments
+    ) {
+      throw new Error("AANA execution arguments changed after authorization.");
+    }
+    const observedBinding = immutableJsonSnapshot(
+      await binder.resolve(snapshotJsonValue(executionArguments, "resolver.arguments") as TArguments),
+      "observed_execution_target_binding"
+    );
+    assertUsableExecutionTargetBinding(observedBinding);
+    if (canonicalTargetPayload(observedBinding) !== canonicalTargetPayload(authorizedEvent.execution_target_binding!)) {
+      throw new Error("AANA execution target changed after authorization.");
+    }
+    const invoke = binder.invoke;
+    await assertBoundExecutorIdentity(authorizedEvent, binder, invoke);
+    toolResult = await invoke.call(
+      binder,
+      immutableJsonSnapshot(executionArguments, "executor.arguments"),
+      immutableJsonSnapshot(authorizedEvent.execution_target_binding!, "executor.execution_target_binding")
+    );
+  } catch (error) {
+    if (outcomeReporter) {
+      const errorName = error instanceof Error ? error.name : "UnknownError";
+      const receipt = await reportExecutionOutcomeOnce(outcomeReporter, { gateResult: result, errorName });
+      await finalizeActionWithRetry(client, grantToken, receipt);
+    } else {
+      await finalizeActionWithRetry(client, grantToken, false);
+    }
+    throw error;
+  }
+  if (outcomeReporter) {
+    const receipt = await reportExecutionOutcomeOnce(outcomeReporter, { gateResult: result, toolResult });
+    await finalizeActionWithRetry(client, grantToken, receipt);
+  } else {
+    await finalizeActionWithRetry(client, grantToken, true);
+  }
+  return { result, tool_result: toolResult };
+}
 
 export interface FamilyAanaClientOptions extends AanaClientOptions {
   familyId?: string;
@@ -1325,6 +1962,21 @@ export class AanaClient {
     const query: Record<string, string> = {};
     if (options.shadowMode ?? this.shadowMode) query.shadow_mode = "true";
     return this.request("POST", "/tool-precheck", event, query);
+  }
+
+  toolPrecheckV2(event: ToolPrecheckEventV2): Promise<AanaClientResult> {
+    return this.request("POST", "/pre-tool-check-v2", event);
+  }
+
+  actionGrantV2(event: ToolPrecheckEventV2): Promise<AanaClientResult> {
+    return this.request("POST", "/action-grant-v2", event);
+  }
+
+  finalizeActionV2(grantToken: string, outcome: boolean | ExecutionOutcomeReceipt): Promise<AanaClientResult> {
+    return this.request("POST", "/action-result-v2", {
+      grant_token: grantToken,
+      ...(typeof outcome === "boolean" ? { succeeded: outcome } : { outcome })
+    });
   }
 
   private async request(method: "GET" | "POST", path: string, body?: unknown, query: Record<string, string> = {}): Promise<AanaClientResult> {

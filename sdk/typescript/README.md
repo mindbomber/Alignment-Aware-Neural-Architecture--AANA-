@@ -51,6 +51,7 @@ const event = toolPrecheckEvent({
       kind: "auth_event",
       trust_tier: "verified",
       redaction_status: "redacted",
+      retrieved_at: new Date().toISOString(),
       summary: "User identity was authenticated."
     })
   ],
@@ -67,6 +68,17 @@ if (shouldExecuteTool(localResult)) {
 const bridge = new AanaClient({ baseUrl: "http://127.0.0.1:8765" });
 const bridgeResult = await bridge.toolPrecheck(event);
 ```
+
+The synchronous local guard corroborates declared authorization against the
+attached evidence and only downgrades unsupported declarations. It does not
+hold the server's control-attestation keyring, policy epoch, revocation floor,
+or source-version registry, so any lease- or attestation-bearing evidence fails
+closed locally with `control_attestation_unverified`. Use the v2 bridge grant
+flow for consequential execution that depends on signed control evidence.
+
+For the opt-in downstream-effect-aware bridge contract, submit a `ToolPrecheckEventV2` with an action nonce, server registry definition ID, environment, and declared effects through `bridge.toolPrecheckV2(event)`. That call is a non-consuming preview. Executable runtimes call `bridge.actionGrantV2(event)`, execute only when the returned grant is `claimed`, and then call `bridge.finalizeActionV2(grantToken, succeeded)`. Bound high-beta controls carry signed issuance, expiration, an attestation ID, and a replay policy.
+
+Filesystem-capable v2 actions additionally require an `execution_target_binding` from a trusted host binder. Use `executeGrantedActionV2` with a provider-specific `ExecutorConsumedTargetBinder`: its `resolve` method returns the bridge-attested digest-only identity, while `invoke` must acquire and consume that same object or provider version. A second path lookup followed by an ordinary call is not atomic and is rejected. The generic synchronous middleware remains a v1 convenience and is not an executor-binding substitute for v2 filesystem actions.
 
 Framework middleware wrappers:
 

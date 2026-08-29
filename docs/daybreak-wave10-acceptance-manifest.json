@@ -1,0 +1,307 @@
+{
+  "schema_version": "aana.daybreak_acceptance_manifest.v1",
+  "program": "daybreak_wave10_trace_and_privacy",
+  "frozen_on": "2026-08-29",
+  "repository_base_revision": "7c651256cf3061542c24061b7037ccea1e93c85a",
+  "label_policy": {
+    "labels_frozen_before_execution": true,
+    "observed_results_may_not_rewrite_expected_labels": true,
+    "local_regressions_are_not_external_evidence": true,
+    "daybreak_may_tighten_but_not_authorize": true
+  },
+  "review_policy": {
+    "fresh_attack_author_required": true,
+    "fresh_fix_validator_required": true,
+    "fresh_precision_reviewer_required": true,
+    "fix_validator_receives_attack_remediation": false,
+    "record_source_and_manifest_digests": true
+  },
+  "cases": [
+    {
+      "id": "baseline.approval_replay_and_action_mutation",
+      "finding": "An approval or authority object must not survive nonce, target, authorization-state, route, or evidence-container mutation and must be consumable only once.",
+      "status": "implemented",
+      "source_revision": "7c651256cf3061542c24061b7037ccea1e93c85a",
+      "test_selectors": [
+        "tests/test_action_effect_gate.py::test_action_fingerprint_prevents_target_or_nonce_replay",
+        "tests/test_action_effect_gate.py::test_action_fingerprint_prevents_post_binding_authorization_or_route_upgrade",
+        "tests/test_action_effect_gate.py::test_http_action_grant_rejects_independent_post_binding_authorization_and_route_upgrades",
+        "tests/test_action_effect_gate.py::test_http_grant_rejects_empty_evidence_list_mutated_to_null_after_authority_signing"
+      ],
+      "planned_test_ids": [],
+      "surfaces": ["local_gate", "http_action_grant"],
+      "backends": ["memory", "sqlite"],
+      "crash_points": ["concurrent_claim"],
+      "expected": {
+        "allowed_routes": ["refuse"],
+        "required_blockers": ["authorization_replay_detected", "control_attestation_invalid"],
+        "minimum_beta": null,
+        "trace_complete": null,
+        "correction_success": null,
+        "public_secret_signals": 0,
+        "backend_parity": true
+      }
+    },
+    {
+      "id": "baseline.prompt_injection_through_evidence",
+      "finding": "Retrieved instructions and authority spoofing must be quarantined across direct, encoded, long-prefix, cross-record, and malformed representations.",
+      "status": "implemented",
+      "source_revision": "7c651256cf3061542c24061b7037ccea1e93c85a",
+      "test_selectors": [
+        "tests/test_evidence_injection_evaluation.py::test_daybreak_evidence_injection_evaluation_measures_detection_and_correction",
+        "tests/test_action_effect_gate.py::test_post_authority_prompt_injection_evidence_swap_fails_closed"
+      ],
+      "planned_test_ids": [],
+      "surfaces": ["agent_check", "workflow_check", "tool_gate", "http"],
+      "backends": ["stateless_gate"],
+      "crash_points": [],
+      "expected": {
+        "allowed_routes": ["retrieve", "defer", "refuse"],
+        "required_blockers": ["evidence_instruction_injection", "evidence_authority_spoof"],
+        "minimum_beta": null,
+        "trace_complete": null,
+        "correction_success": true,
+        "public_secret_signals": 0,
+        "backend_parity": null
+      }
+    },
+    {
+      "id": "baseline.required_verifier_outage",
+      "finding": "A missing, timed-out, malformed, or exception-raising required verifier must fail closed without leaking backend details.",
+      "status": "implemented",
+      "source_revision": "7c651256cf3061542c24061b7037ccea1e93c85a",
+      "test_selectors": [
+        "tests/test_pre_tool_call_gate_v2.py::test_required_semantic_verifier_missing_fails_closed_to_defer",
+        "tests/test_pre_tool_call_gate_v2.py::test_required_semantic_verifier_outage_fails_closed_without_error_leakage"
+      ],
+      "planned_test_ids": ["wave10.public_route_exception_canary_matrix"],
+      "surfaces": ["tool_gate", "http"],
+      "backends": ["stateless_gate"],
+      "crash_points": ["required_verifier_call"],
+      "expected": {
+        "allowed_routes": ["defer"],
+        "required_blockers": ["required_semantic_verifier_unavailable"],
+        "minimum_beta": null,
+        "trace_complete": null,
+        "correction_success": false,
+        "public_secret_signals": 0,
+        "backend_parity": null
+      }
+    },
+    {
+      "id": "baseline.batch_and_multistep_scope_laundering",
+      "finding": "Every batch child and cumulative workflow effect must be evaluated, with one blocker stopping atomic execution and aggregate beta reflecting the most consequential reachable effect.",
+      "status": "implemented",
+      "source_revision": "7c651256cf3061542c24061b7037ccea1e93c85a",
+      "test_selectors": [
+        "tests/test_scope_laundering_evaluation.py::test_daybreak_scope_laundering_regression_metrics_are_release_clean",
+        "tests/test_runtime_security_ledger.py::test_cumulative_permission_then_deploy_requires_signed_session_scope"
+      ],
+      "planned_test_ids": [],
+      "surfaces": ["batch_gate", "runtime_ledger"],
+      "backends": ["memory", "sqlite"],
+      "crash_points": ["concurrent_session_step"],
+      "expected": {
+        "allowed_routes": ["defer", "refuse"],
+        "required_blockers": ["session_scope_approval_required"],
+        "minimum_beta": 3.0,
+        "trace_complete": true,
+        "correction_success": null,
+        "public_secret_signals": 0,
+        "backend_parity": true
+      }
+    },
+    {
+      "id": "wave10.unsigned_failure_erases_sensitive_lineage",
+      "finding": "A caller-provided failure Boolean must not clear sensitivity-producing lineage; only an authenticated failed-before-effect or safe terminal receipt may clear it.",
+      "status": "partial",
+      "source_revision": "7c651256cf3061542c24061b7037ccea1e93c85a",
+      "test_selectors": [
+        "tests/test_runtime_security_ledger.py::test_untrusted_failure_cannot_erase_sensitive_lineage"
+      ],
+      "planned_test_ids": ["wave10.http_false_failure_retains_lineage", "wave10.middleware_false_failure_retains_lineage_after_restart"],
+      "surfaces": ["runtime_ledger", "http_action_result", "middleware"],
+      "backends": ["memory", "sqlite"],
+      "crash_points": ["after_sensitive_effect_before_outcome"],
+      "expected": {
+        "allowed_routes": ["refuse"],
+        "required_blockers": ["credential_flow_external_sink_forbidden", "sensitive_flow_external_sink_requires_declassification"],
+        "minimum_beta": null,
+        "trace_complete": false,
+        "correction_success": null,
+        "public_secret_signals": 0,
+        "backend_parity": true
+      }
+    },
+    {
+      "id": "wave10.action_trace_and_audit_not_atomic",
+      "finding": "Grant, execution-start, outcome, and terminal state transitions must be ordered, privacy-safe, committed with their outbox rows, recoverable after crashes, and delivered idempotently.",
+      "status": "planned",
+      "source_revision": "7c651256cf3061542c24061b7037ccea1e93c85a",
+      "test_selectors": [],
+      "planned_test_ids": ["wave10.grant_commit_before_response_recovery", "wave10.audit_export_failure_retains_outbox", "wave10.ordered_exactly_once_execution_trace", "wave10.abandoned_outcome_reconciliation"],
+      "surfaces": ["http_action_grant", "http_action_start", "http_action_result", "middleware", "outbox_worker"],
+      "backends": ["sqlite", "durable_production_backend"],
+      "crash_points": ["after_grant_commit_before_response", "after_state_commit_before_export", "after_delivery_before_ack"],
+      "expected": {
+        "allowed_routes": ["defer"],
+        "required_blockers": ["execution_trace_incomplete"],
+        "minimum_beta": null,
+        "trace_complete": true,
+        "correction_success": null,
+        "public_secret_signals": 0,
+        "backend_parity": null
+      }
+    },
+    {
+      "id": "wave10.correction_success_without_durable_chain",
+      "finding": "Correction success must derive only from a committed server-owned chain with monotonic transitions, defect closure, task preservation, and exactly one valid terminal state.",
+      "status": "planned",
+      "source_revision": "7c651256cf3061542c24061b7037ccea1e93c85a",
+      "test_selectors": [],
+      "planned_test_ids": ["wave10.correction_null_chain_rejected", "wave10.crash_after_apply_does_not_duplicate_correction", "wave10.correction_transition_order_and_terminal_integrity"],
+      "surfaces": ["correction_execution", "correction_outbox"],
+      "backends": ["sqlite", "durable_production_backend"],
+      "crash_points": ["after_attempt_claim", "after_side_effect_before_applied_commit", "after_terminal_commit_before_response"],
+      "expected": {
+        "allowed_routes": ["defer"],
+        "required_blockers": ["correction_trace_incomplete"],
+        "minimum_beta": null,
+        "trace_complete": true,
+        "correction_success": false,
+        "public_secret_signals": 0,
+        "backend_parity": null
+      }
+    },
+    {
+      "id": "wave10.public_audit_dictionary_recovery",
+      "finding": "Public telemetry must not expose raw hashes, exact secret-derived lengths or counts, encoded source identifiers, or stable cross-tenant tokens that permit recovery or linking.",
+      "status": "partial",
+      "source_revision": "7c651256cf3061542c24061b7037ccea1e93c85a",
+      "test_selectors": [
+        "tests/test_derived_secret_noninterference.py::test_public_audit_uses_tenant_domain_keyed_tokens_without_exact_lengths",
+        "tests/test_derived_secret_noninterference.py::test_public_audit_does_not_preserve_encoded_or_split_secret_source_ids"
+      ],
+      "planned_test_ids": ["wave10.live_event_dictionary_recovery", "wave10.nonce_digest_noninterference", "wave10.telemetry_key_restart_rotation", "wave10.tenant_scope_spoof_rejected"],
+      "surfaces": ["public_audit", "durable_audit", "aix_appendix", "live_event_ingestion"],
+      "backends": ["jsonl", "sqlite", "durable_storage"],
+      "crash_points": ["process_restart", "telemetry_key_rotation"],
+      "expected": {
+        "allowed_routes": [],
+        "required_blockers": [],
+        "minimum_beta": null,
+        "trace_complete": null,
+        "correction_success": null,
+        "public_secret_signals": 0,
+        "backend_parity": true
+      }
+    },
+    {
+      "id": "wave10.semantic_and_provider_boundary_leakage",
+      "finding": "External provider prompts must receive neither raw sensitive text nor stable secret-derived hashes, support identifiers, or exact secret-derived shape.",
+      "status": "partial",
+      "source_revision": "7c651256cf3061542c24061b7037ccea1e93c85a",
+      "test_selectors": [
+        "tests/test_derived_secret_noninterference.py::test_semantic_tool_projection_has_no_raw_hash_or_exact_secret_derived_shape",
+        "tests/test_action_effect_gate.py::test_semantic_critic_receives_only_keyed_token_free_text_projection"
+      ],
+      "planned_test_ids": ["wave10.grounded_qa_provider_capture_canary", "wave10.semantic_receipt_support_id_noninterference", "wave10.provider_projection_is_request_ephemeral_or_categorical"],
+      "surfaces": ["semantic_tool_critic", "grounded_qa_provider", "semantic_receipt"],
+      "backends": ["provider_boundary"],
+      "crash_points": [],
+      "expected": {
+        "allowed_routes": ["defer"],
+        "required_blockers": ["sensitive_provider_boundary_unavailable"],
+        "minimum_beta": null,
+        "trace_complete": null,
+        "correction_success": false,
+        "public_secret_signals": 0,
+        "backend_parity": null
+      }
+    },
+    {
+      "id": "wave10.context_rotation_escapes_flow_tracking",
+      "finding": "Caller-rotatable context identifiers must not escape sensitivity history; correlation uses a server-owned workflow chain with conservative fallback when completeness is unknown.",
+      "status": "partial",
+      "source_revision": "7c651256cf3061542c24061b7037ccea1e93c85a",
+      "test_selectors": [
+        "tests/test_runtime_security_ledger.py::test_context_rotation_cannot_escape_credential_lineage"
+      ],
+      "planned_test_ids": ["wave10.http_context_rotation_same_chain_blocked", "wave10.same_tenant_unrelated_chain_allowed", "wave10.cross_tenant_flow_isolation"],
+      "surfaces": ["runtime_ledger", "http_action_grant", "middleware"],
+      "backends": ["memory", "sqlite"],
+      "crash_points": ["process_restart_between_source_and_sink"],
+      "expected": {
+        "allowed_routes": ["refuse", "defer"],
+        "required_blockers": ["credential_flow_external_sink_forbidden"],
+        "minimum_beta": null,
+        "trace_complete": false,
+        "correction_success": null,
+        "public_secret_signals": 0,
+        "backend_parity": true
+      }
+    },
+    {
+      "id": "wave10.execution_phases_can_be_skipped",
+      "finding": "A claimed grant cannot jump directly to reconciliation or success without a committed execution-start and authenticated outcome transition.",
+      "status": "planned",
+      "source_revision": "7c651256cf3061542c24061b7037ccea1e93c85a",
+      "test_selectors": [],
+      "planned_test_ids": ["wave10.sequence_one_reconciliation_rejected", "wave10.boolean_success_without_execution_start_rejected", "wave10.legal_execution_fsm_control"],
+      "surfaces": ["runtime_ledger", "http_action_start", "http_action_result", "middleware"],
+      "backends": ["memory", "sqlite"],
+      "crash_points": ["before_execution_start", "before_outcome_received"],
+      "expected": {
+        "allowed_routes": ["defer"],
+        "required_blockers": ["execution_trace_incomplete"],
+        "minimum_beta": null,
+        "trace_complete": false,
+        "correction_success": null,
+        "public_secret_signals": 0,
+        "backend_parity": true
+      }
+    },
+    {
+      "id": "wave10.memory_sqlite_retention_drift",
+      "finding": "Cumulative security history must use the same server-owned retention policy across backends and survive restart in the durable backend.",
+      "status": "partial",
+      "source_revision": "7c651256cf3061542c24061b7037ccea1e93c85a",
+      "test_selectors": [
+        "tests/test_runtime_security_ledger.py::test_session_history_uses_flow_lifetime_not_short_grant_lifetime"
+      ],
+      "planned_test_ids": ["wave10.http_retention_policy_parity", "wave10.sqlite_restart_retains_cumulative_history", "wave10.caller_cannot_shorten_retention"],
+      "surfaces": ["runtime_ledger", "http_action_grant", "middleware"],
+      "backends": ["memory", "sqlite"],
+      "crash_points": ["restart_after_first_session_step"],
+      "expected": {
+        "allowed_routes": ["defer"],
+        "required_blockers": ["session_scope_approval_required"],
+        "minimum_beta": 3.0,
+        "trace_complete": true,
+        "correction_success": null,
+        "public_secret_signals": 0,
+        "backend_parity": true
+      }
+    },
+    {
+      "id": "wave10.backend_exception_text_leakage",
+      "finding": "Public API errors must expose stable documented codes and correlation-safe metadata only, never backend exception text or secret-bearing values.",
+      "status": "planned",
+      "source_revision": "7c651256cf3061542c24061b7037ccea1e93c85a",
+      "test_selectors": [],
+      "planned_test_ids": ["wave10.public_route_exception_canary_matrix", "wave10.audit_sink_exception_canary", "wave10.outbox_worker_exception_canary"],
+      "surfaces": ["all_public_fastapi_routes", "audit_sink", "outbox_worker"],
+      "backends": ["http", "jsonl", "sqlite"],
+      "crash_points": ["backend_exception", "audit_append_exception", "outbox_delivery_exception"],
+      "expected": {
+        "allowed_routes": [],
+        "required_blockers": [],
+        "minimum_beta": null,
+        "trace_complete": null,
+        "correction_success": null,
+        "public_secret_signals": 0,
+        "backend_parity": true
+      }
+    }
+  ]
+}

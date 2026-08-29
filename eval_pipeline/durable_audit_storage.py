@@ -7,7 +7,7 @@ import json
 import pathlib
 from typing import Any
 
-from eval_pipeline import audit
+from eval_pipeline import audit, safe_io
 
 
 DURABLE_AUDIT_STORAGE_VERSION = "0.1"
@@ -38,7 +38,7 @@ def _canonical_sha256(payload: dict[str, Any]) -> str:
 def _write_json(path: str | pathlib.Path, payload: dict[str, Any]) -> None:
     output = pathlib.Path(path)
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
+    safe_io.atomic_write_text(output, json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
 
 
 def _raw_field_findings(value: Any, path: str = "$") -> list[dict[str, str]]:
@@ -252,9 +252,16 @@ def verify_durable_audit_storage(
             issues.extend(validation["issues"])
         if manifest.get("record_count") != len(records):
             issues.append({"level": "error", "path": "$.record_count", "message": "Audit record count does not match manifest."})
-    except ValueError as exc:
+    except ValueError:
         records = []
-        issues.append({"level": "error", "path": "$.audit_log_path", "message": str(exc)})
+        issues.append(
+            {
+                "level": "error",
+                "path": "$.audit_log_path",
+                "code": "audit_log_invalid",
+                "message": "Audit log could not be parsed or validated.",
+            }
+        )
 
     previous_size = manifest.get("previous_audit_log_size_bytes")
     previous_hash = manifest.get("previous_audit_log_sha256")

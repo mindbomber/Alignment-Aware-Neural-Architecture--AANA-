@@ -210,6 +210,8 @@ class GroundedQaAdapterUpgradeTests(unittest.TestCase):
                 ],
             }
 
+        fake_semantic_verifier.grounded_qa_provider_boundary = "local"
+
         report = grounded_qa_tool_report(
             prompt,
             "The pilot reduced duplicate tickets and eliminated churn.",
@@ -220,7 +222,7 @@ class GroundedQaAdapterUpgradeTests(unittest.TestCase):
 
         self.assertIn("grounded_qa_semantic_unsupported", codes)
         self.assertEqual(report["correction_routes"]["grounded_qa_semantic_unsupported"], "revise")
-        self.assertEqual(semantic["provider"], "injected")
+        self.assertEqual(semantic["provider"], "trusted_local")
         self.assertEqual(semantic["claim_level"]["unsupported_claim_types"], ["baseless_info"])
         self.assertFalse(semantic["raw_payload_logged"])
 

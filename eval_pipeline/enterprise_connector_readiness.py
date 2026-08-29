@@ -7,6 +7,8 @@ import json
 import pathlib
 from typing import Any
 
+from eval_pipeline import safe_io
+
 from eval_pipeline import evidence_integrations
 
 
@@ -398,7 +400,7 @@ def write_enterprise_connector_readiness_plan(
     output.parent.mkdir(parents=True, exist_ok=True)
     plan = enterprise_connector_readiness_plan(connectors)
     validation = validate_enterprise_connector_readiness_plan(plan)
-    output.write_text(json.dumps(plan, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    safe_io.atomic_write_text(output, json.dumps(plan, indent=2, sort_keys=True) + "\n")
     return {"path": str(output), "plan": plan, "validation": validation, "bytes": output.stat().st_size}
 
 

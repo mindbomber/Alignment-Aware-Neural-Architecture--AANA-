@@ -2602,7 +2602,7 @@ class AanaCliTests(unittest.TestCase):
             self.assertEqual(summary_code, 0)
             log_text = audit_log.read_text(encoding="utf-8")
             self.assertIn("tool_precheck", log_text)
-            self.assertIn("[redacted_sensitive_key]", log_text)
+            self.assertIn("aana_tok_", log_text)
             self.assertIn("AANA audit validation: valid", validate_output)
             self.assertIn("AANA audit summary", summary_output)
             self.assertNotIn("customer@example.com", log_text)

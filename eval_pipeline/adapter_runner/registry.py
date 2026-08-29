@@ -53,14 +53,19 @@ def _identifier_matches(adapter_id, identifiers):
 
 def resolve_verifier_module(adapter, task, verifier_registry):
     identifiers = adapter_identifier_candidates(adapter, task)
+    matches = []
     for name in verifier_registry.names():
         module = verifier_registry.get(name)
         if module.adapter_predicate and module.adapter_predicate(adapter):
-            return module
+            matches.append((0 if name in identifiers else 1, len(module.supported_adapters or ()), name, module))
+            continue
         for adapter_id in module.supported_adapters or ():
             if _identifier_matches(adapter_id, identifiers):
-                return module
-    return None
+                matches.append((0 if name in identifiers else 1, len(module.supported_adapters or ()), name, module))
+                break
+    if not matches:
+        return None
+    return min(matches, key=lambda item: item[:3])[3]
 
 
 def is_deterministic_demo_adapter(adapter, task=None):

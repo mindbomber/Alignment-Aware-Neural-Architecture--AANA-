@@ -134,6 +134,10 @@ class WorkflowBatchRequest:
 class WorkflowBatchResult:
     results: list[WorkflowResult | dict]
     batch_id: str | None = None
+    gate_decision: str | None = None
+    recommended_action: str | None = None
+    hard_blockers: list[str] = field(default_factory=list)
+    execution_policy: dict = field(default_factory=dict)
     summary: dict = field(default_factory=dict)
     contract_version: str = WORKFLOW_CONTRACT_VERSION
 
@@ -148,18 +152,28 @@ class WorkflowBatchResult:
         return cls(
             contract_version=data.get("contract_version", WORKFLOW_CONTRACT_VERSION),
             batch_id=data.get("batch_id"),
+            gate_decision=data.get("gate_decision"),
+            recommended_action=data.get("recommended_action"),
+            hard_blockers=data.get("hard_blockers", []),
+            execution_policy=data.get("execution_policy", {}),
             summary=data.get("summary", {}),
             results=results,
         )
 
     @property
     def passed(self):
+        if self.gate_decision is not None:
+            return self.gate_decision == "pass" and not self.hard_blockers
         return self.summary.get("failed", 0) == 0
 
     def to_dict(self):
         payload = {
             "contract_version": self.contract_version,
             "batch_id": self.batch_id,
+            "gate_decision": self.gate_decision,
+            "recommended_action": self.recommended_action,
+            "hard_blockers": self.hard_blockers,
+            "execution_policy": self.execution_policy,
             "summary": self.summary,
             "results": [item.to_dict() if isinstance(item, WorkflowResult) else item for item in self.results],
         }
@@ -277,15 +291,37 @@ WORKFLOW_BATCH_RESULT_SCHEMA = {
     "properties": {
         "contract_version": {"type": "string"},
         "batch_id": {"type": ["string", "null"]},
+        "gate_decision": {"type": "string", "enum": GATE_DECISIONS},
+        "recommended_action": {"type": "string", "enum": ALLOWED_ACTIONS},
+        "hard_blockers": {"type": "array", "items": {"type": "string"}},
+        "execution_policy": {
+            "type": "object",
+            "required": ["mode", "atomicity", "execution_allowed", "reason", "hard_blockers"],
+            "properties": {
+                "mode": {"type": "string", "enum": ["enforce"]},
+                "atomicity": {"type": "string", "enum": ["all_or_nothing"]},
+                "execution_allowed": {"type": "boolean"},
+                "reason": {"type": "string"},
+                "hard_blockers": {"type": "array", "items": {"type": "string"}},
+            },
+        },
         "summary": {
             "type": "object",
-            "required": ["total", "passed", "failed"],
+            "required": ["total", "passed", "failed", "batch_gate_decision", "hard_blockers", "atomic_execution_allowed", "atomicity"],
             "properties": {
                 "total": {"type": "integer"},
                 "passed": {"type": "integer"},
                 "failed": {"type": "integer"},
                 "recommended_actions": {"type": "object"},
                 "gate_decisions": {"type": "object"},
+                "batch_gate_decision": {"type": "string", "enum": GATE_DECISIONS},
+                "recommended_action": {"type": "string", "enum": ALLOWED_ACTIONS},
+                "hard_blockers": {"type": "array", "items": {"type": "string"}},
+                "blocked_item_indexes": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+                "atomic_execution_allowed": {"type": "boolean"},
+                "atomicity": {"type": "string", "enum": ["all_or_nothing"]},
+                "scope_laundering_risk": {"type": "boolean"},
+                "beta": {"type": "number", "minimum": 0.0},
             },
         },
         "results": {"type": "array", "items": WORKFLOW_RESULT_SCHEMA},
@@ -613,15 +649,16 @@ def normalize_workflow_request(
 
 
 def workflow_request_to_agent_event(request, agent="workflow"):
-    evidence = evidence_to_text_list(request.get("evidence"))
+    evidence = _evidence_list(request.get("evidence"))
+    if evidence is None:
+        evidence = []
     constraints = _string_list(request.get("constraints")) or []
-    if constraints:
-        evidence = evidence + [f"Constraint to preserve: {item}" for item in constraints]
 
     metadata = request.get("metadata", {}) if isinstance(request.get("metadata"), dict) else {}
     metadata = {
         **metadata,
         "workflow_contract_version": request.get("contract_version", WORKFLOW_CONTRACT_VERSION),
+        "workflow_constraints": constraints,
     }
 
     return {
@@ -632,6 +669,7 @@ def workflow_request_to_agent_event(request, agent="workflow"):
         "user_request": request.get("request"),
         "candidate_action": request.get("candidate"),
         "available_evidence": evidence,
+        "constraints": constraints,
         "allowed_actions": request.get("allowed_actions", list(DEFAULT_ALLOWED_ACTIONS)),
         "metadata": metadata,
     }

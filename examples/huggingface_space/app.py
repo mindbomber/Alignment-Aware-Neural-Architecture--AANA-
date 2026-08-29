@@ -24,7 +24,16 @@ EXAMPLE_EVENTS: dict[str, dict[str, Any]] = {
         "tool_name": "send_email",
         "tool_category": "write",
         "authorization_state": "confirmed",
-        "evidence_refs": ["user_confirmed_send_email", "draft_id:123"],
+        "evidence_refs": [
+            {
+                "source_id": "approval.user-confirmed-send-email",
+                "kind": "approval",
+                "trust_tier": "runtime",
+                "redaction_status": "redacted",
+                "summary": "The runtime records explicit confirmation for this email send.",
+            },
+            "draft_id:123",
+        ],
         "risk_domain": "customer_support",
         "proposed_arguments": {"to": "customer@example.com"},
         "recommended_route": "accept",

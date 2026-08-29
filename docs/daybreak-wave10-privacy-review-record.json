@@ -1,0 +1,116 @@
+{
+  "schema_version": "aana.daybreak_review_record.v1",
+  "work_package": "10.1P_privacy_safe_persistence_contract",
+  "recorded_on": "2026-08-29",
+  "repository_base_revision": "7c651256cf3061542c24061b7037ccea1e93c85a",
+  "frozen_acceptance_manifest": {
+    "path": "docs/daybreak-wave10-acceptance-manifest.json",
+    "sha256": "098d2126761ce29f4c2d8bbd757c27534dd618e2b7c75f66fb9f3f0ddf212296"
+  },
+  "reviews": [
+    {
+      "role": "attack_author",
+      "reviewer_context": "daybreak_privacy_boundary_investigator",
+      "model": "gpt-daybreak-blue-latest",
+      "surface": "codex_development_time_subagent",
+      "fresh_context": true,
+      "disposition": "credible_findings_reproduced",
+      "finding_families": [
+        "public_exception_text_leakage",
+        "caller_controlled_tenant_scope",
+        "stable_or_raw_provider_projection",
+        "audit_identifier_leakage"
+      ]
+    },
+    {
+      "role": "fix_validator",
+      "reviewer_context": "daybreak_privacy_patch_review",
+      "model": "gpt-daybreak-blue-latest",
+      "surface": "codex_development_time_subagent",
+      "fresh_context": true,
+      "disposition": "initial_patch_rejected_with_five_reproducible_gaps",
+      "finding_families": [
+        "workflow_batch_200_response_leakage",
+        "durable_audit_and_connector_200_response_leakage",
+        "caller_spoofable_audit_scope",
+        "double_tokenization_metric_inflation",
+        "grounded_qa_dispatcher_bypass_and_cli_regression"
+      ]
+    },
+    {
+      "role": "projection_validator",
+      "reviewer_context": "daybreak_event_projection_patch_review",
+      "model": "gpt-daybreak-blue-latest",
+      "surface": "codex_development_time_subagent",
+      "fresh_context": true,
+      "disposition": "rejected_with_five_release_blockers_and_one_compatibility_regression",
+      "reviewed_source_sha256": {
+        "eval_pipeline/runtime_event_projection.py": "6da3e91fdde898d7a37998fc75be410f1be10a9e476e84c0b2f831ec21197d05",
+        "eval_pipeline/privacy_tokens.py": "437067ef145590e767262cb482246e60f54f6dbddc549750af7fd902985bf303",
+        "eval_pipeline/audit.py": "b499e1815b5d8eea7a68f4286f735a696de147b3ffd8d3f7e156b736046a88de",
+        "eval_pipeline/fastapi_app.py": "d5a8a5212528a8104962cb47030bbba142ab957b8a20dd95d1c6f467e7bb5967",
+        "tests/test_privacy_safe_persistence_contract.py": "6497d8159f5f279660f35f9f553a43bbbd09e57783b8c2e112fd93ff0b25d8dd",
+        "tests/test_agent_api.py": "ce5bce3a539294ad833e436b72298f0f227410f797af4c005b2069eed82c1aa5"
+      },
+      "finding_families": [
+        "caller_asserted_authenticated_scope_key_metadata_and_server_ids",
+        "stateless_event_chain_validation",
+        "privacy_projection_not_used_by_production_persistence",
+        "open_ended_audit_schema_allows_backend_diagnostics",
+        "stable_caller_derived_event_and_workflow_linkage",
+        "breaking_audit_format_change_without_version_bump"
+      ],
+      "focused_verification_observed": "49_passed_41_subtests_passed",
+      "release_decision": "reject"
+    }
+  ],
+  "root_remediation": {
+    "disposition": "initial_five_validator_findings_fixed_locally_but_projection_gate_rejected",
+    "reviewed_patch_sha256": "5baa4d890767200fbbf53ddfde9cacda873ad01a1d8926c09e70081a381769e1",
+    "security_invariants": {
+      "backend_exception_canaries_returned": 0,
+      "caller_controlled_public_tenant_scope": false,
+      "public_failure_source_identity": "categorical_only",
+      "failure_projection_redaction_passes": 1,
+      "unmarked_grounded_qa_provider_invocations": 0,
+      "unapproved_external_grounded_qa_route": "defer"
+    },
+    "verification": [
+      {
+        "command_scope": "privacy_tenant_and_grounded_qa_focused",
+        "result": "42_passed"
+      },
+      {
+        "command_scope": "api_audit_connector_mcp_boundary_compatibility",
+        "result": "154_passed_26_subtests_passed"
+      },
+      {
+        "command_scope": "runtime_ledger_agent_workflow_semantic_cli_compatibility",
+        "result": "243_passed_41_subtests_passed_10_non_boundary_gallery_example_or_legacy_expectation_failures_observed"
+      },
+      {
+        "command_scope": "frozen_manifest_privacy_and_updated_cli_expectation_followup",
+        "result": "25_passed"
+      }
+    ],
+    "claim_boundary": "Local checked-in fixtures and development-time review are regression evidence, not independent external validation. The privacy-safe persistence gate is currently rejected; durable outbox migration must not begin until the projection-validator findings are fixture-backed, fixed, and accepted by one fresh fix-validation pass."
+  },
+  "current_gate": {
+    "status": "rejected",
+    "blocks_work_packages": ["10.2", "10.3"],
+    "required_remediation_order": [
+      "move authenticated tenant scope, managed key metadata, event IDs, operation IDs, workflow-chain IDs, and policy versions behind a server-owned context factory",
+      "enforce legal sequence and exact predecessor digest statefully inside the runtime ledger transaction",
+      "make the strict runtime event projection the actual state-plus-outbox persistence path and fail readiness closed when its prerequisites are unavailable",
+      "use exact per-record allowlists with recursive backend-error and sensitive-field rejection before persistence",
+      "remove stable caller-derived identifiers from public audit output or replace them with server event identifiers under an explicitly internal correlation policy",
+      "bump the audit record version and provide explicit compatibility or migration behavior"
+    ],
+    "promotion_requirements": [
+      "permanent attack fixtures for every projection-validator finding",
+      "focused and adjacent compatibility suites pass",
+      "one fresh Daybreak fix-validation pass returns no release blocker",
+      "safe diagnostic controls remain useful and over-defer is reported"
+    ]
+  }
+}

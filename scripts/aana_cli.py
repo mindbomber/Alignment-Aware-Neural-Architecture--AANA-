@@ -1871,6 +1871,8 @@ def command_agent_check(args):
         adapter_id=args.adapter_id,
         semantic_verifier_kind=args.semantic_verifier,
         semantic_model=args.semantic_model,
+        semantic_allow_sensitive_grounded_qa=args.allow_sensitive_grounded_qa,
+        semantic_provider_data_policy_id=args.provider_data_policy_id,
     )
     response.setdefault("audit_metadata", {})["latency_ms"] = round((time.perf_counter() - started_at) * 1000, 3)
     if args.shadow_mode:
@@ -5292,6 +5294,16 @@ def build_parser():
     agent_parser.add_argument("--require-structured-evidence", action="store_true", help="Reject unstructured event evidence strings before checking.")
     agent_parser.add_argument("--semantic-verifier", choices=["none", "openai"], default="none", help="Optional semantic verifier/reviser layer. Deterministic AANA remains the route/enforcement source of truth.")
     agent_parser.add_argument("--semantic-model", default=None, help="Optional model for --semantic-verifier openai.")
+    agent_parser.add_argument(
+        "--allow-sensitive-grounded-qa",
+        action="store_true",
+        help="Explicitly approve sending raw grounded-QA evidence and candidate text to the configured external semantic provider.",
+    )
+    agent_parser.add_argument(
+        "--provider-data-policy-id",
+        default=None,
+        help="Reviewed sensitive-data policy identifier required with --allow-sensitive-grounded-qa.",
+    )
     agent_parser.add_argument("--shadow-mode", action="store_true", help="Observe and audit what AANA would recommend without returning a blocking exit code.")
     agent_parser.set_defaults(func=command_agent_check)
 

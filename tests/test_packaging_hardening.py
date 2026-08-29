@@ -1,4 +1,5 @@
 import copy
+import datetime as dt
 import json
 import shutil
 import subprocess
@@ -146,10 +147,17 @@ class PackagingHardeningTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_public_service_wrappers_support_module_execution(self):
+        for module_path in [ROOT / "aana" / "fastapi_app.py", ROOT / "aana" / "server.py"]:
+            text = module_path.read_text(encoding="utf-8")
+            self.assertIn('if __name__ == "__main__":', text)
+            self.assertIn("raise SystemExit(main())", text)
+
     def test_built_wheel_public_cli_smoke_in_clean_venv(self):
         if shutil.which("uv") is None:
             self.skipTest("uv is required for clean wheel smoke test")
 
+        observed_at = dt.datetime.now(dt.timezone.utc).isoformat()
         event = {
             "tool_name": "get_recent_transactions",
             "tool_category": "private_read",
@@ -157,12 +165,13 @@ class PackagingHardeningTests(unittest.TestCase):
             "evidence_refs": [
                 {
                     "source_id": "auth.test-session",
-                    "kind": "auth_context",
-                    "trust_tier": "system",
+                    "kind": "auth_event",
+                    "trust_tier": "verified",
                     "redaction_status": "redacted",
                     "summary": "User is authenticated for the account view.",
                     "provenance": "test",
-                    "freshness": "current",
+                    "retrieved_at": observed_at,
+                    "freshness": {"status": "fresh", "checked_at": observed_at},
                 }
             ],
             "risk_domain": "finance",

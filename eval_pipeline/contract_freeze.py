@@ -58,11 +58,17 @@ AUDIT_RECORD_SCHEMA = {
     "title": "AANA Redacted Audit Record",
     "description": "A redacted audit record for an agent or workflow gate decision.",
     "type": "object",
-    "required": ["audit_record_version", "created_at", "record_type", "gate_decision", "recommended_action", "input_fingerprints"],
+    "required": ["audit_record_version", "created_at", "record_type"],
     "properties": {
+        **{
+            field: {}
+            for field in sorted(
+                set().union(*audit.AUDIT_RECORD_ALLOWED_FIELDS.values())
+            )
+        },
         "audit_record_version": {"type": "string", "examples": [audit.AUDIT_RECORD_VERSION]},
         "created_at": {"type": "string"},
-        "record_type": {"type": "string", "enum": ["agent_check", "workflow_check"]},
+        "record_type": {"type": "string", "enum": sorted(audit.AUDIT_RECORD_TYPES)},
         "event_version": {"type": ["string", "null"]},
         "contract_version": {"type": ["string", "null"]},
         "adapter_id": {"type": ["string", "null"]},
@@ -75,7 +81,7 @@ AUDIT_RECORD_SCHEMA = {
         "violation_codes": {"type": "array", "items": {"type": "string"}},
         "input_fingerprints": {"type": "object"},
     },
-    "additionalProperties": True,
+    "additionalProperties": False,
 }
 
 

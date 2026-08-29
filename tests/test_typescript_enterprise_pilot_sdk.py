@@ -11,6 +11,415 @@ TS_SDK = ROOT / "sdk" / "typescript"
 
 
 class TypeScriptEnterprisePilotSdkTests(unittest.TestCase):
+    def test_typescript_v2_executor_binds_attested_identity_to_actual_binder(self):
+        npm = shutil.which("npm.cmd") or shutil.which("npm")
+        node = shutil.which("node.exe") or shutil.which("node")
+        if npm is None or node is None:
+            self.skipTest("npm/node is not available")
+
+        subprocess.run([npm, "run", "build"], cwd=TS_SDK, check=True, capture_output=True, text=True)
+        script = textwrap.dedent(
+            """
+            import { executeGrantedActionV2 } from './dist/index.js';
+
+            const expectedDigest = 'd'.repeat(64);
+            const targetBinding = {
+              binding_version: 'aana.execution_target_binding.v1',
+              resolver_id: 'identity-test-binder',
+              binding_mode: 'executor_consumed',
+              workspace_root_digest: 'a'.repeat(64),
+              resolution_complete: true,
+              target_count: 1,
+              targets: [{ object_digest: 'b'.repeat(64) }],
+              raw_paths_logged: false,
+              raw_contents_logged: false,
+              attestation: {
+                algorithm: 'hmac-sha256',
+                key_id: 'test',
+                issued_at: '2026-01-01T00:00:00Z',
+                expires_at: '2099-01-01T00:00:00Z',
+                signature: 'c'.repeat(64)
+              }
+            };
+            const event = {
+              schema_version: 'aana.agent_tool_precheck.v2',
+              action_nonce: 'identity-nonce',
+              tool_definition_id: 'file.write',
+              target_environment: 'local',
+              declared_effects: ['local_write'],
+              tool_name: 'write_file',
+              tool_category: 'write',
+              authorization_state: 'confirmed',
+              evidence_refs: [],
+              risk_domain: 'security',
+              proposed_arguments: { path: 'approved.txt', content: 'benign' },
+              recommended_route: 'accept',
+              tool_identity_binding: {
+                binding_version: 'aana.tool_identity_binding.v1',
+                binding_id: 'identity-binding',
+                registrar_id: 'test-registrar',
+                tool_name: 'write_file',
+                tool_definition_id: 'file.write',
+                registry_digest: '1'.repeat(64),
+                descriptor_digest: '2'.repeat(64),
+                descriptor_ids: ['file.write'],
+                implementation_digest: expectedDigest,
+                execution_contract_digest: '3'.repeat(64),
+                raw_implementation_logged: false,
+                attestation: {
+                  algorithm: 'hmac-sha256',
+                  key_id: 'test',
+                  issued_at: '2026-01-01T00:00:00Z',
+                  expires_at: '2099-01-01T00:00:00Z',
+                  signature: '4'.repeat(64)
+                }
+              }
+            };
+
+            async function run(observedDigest) {
+              let invokeCount = 0;
+              const finalizations = [];
+              const binder = {
+                resolve() { return structuredClone(targetBinding); },
+                implementationDigest(invoke) {
+                  return invoke === binder.invoke ? observedDigest : '0'.repeat(64);
+                },
+                invoke() { invokeCount += 1; return 'done'; }
+              };
+              const client = {
+                async actionGrantV2(authorizedEvent) {
+                  try {
+                    authorizedEvent.tool_identity_binding.implementation_digest = observedDigest;
+                  } catch {}
+                  return {
+                    contract_version: 'aana.agent_tool_precheck.v2',
+                    gate_decision: 'pass',
+                    recommended_action: 'accept',
+                    candidate_gate: 'pass',
+                    hard_blockers: [],
+                    reasons: [],
+                    aix: { aix_version: '0.1', score: 1, components: {}, decision: 'accept', hard_blockers: [] },
+                    checked_action_fingerprint: 'f'.repeat(64),
+                    execution_grant: { status: 'claimed', grant_token: 'g'.repeat(43) }
+                  };
+                },
+                async finalizeActionV2(_token, outcome) {
+                  finalizations.push(outcome);
+                  return { status: outcome ? 'succeeded' : 'failed' };
+                }
+              };
+              let error;
+              let toolResult;
+              try {
+                toolResult = (await executeGrantedActionV2(client, event, binder)).tool_result;
+              } catch (caught) {
+                error = caught instanceof Error ? caught.message : String(caught);
+              }
+              return { invokeCount, finalizations, error, toolResult };
+            }
+
+            console.log(JSON.stringify({
+              mismatch: await run('e'.repeat(64)),
+              matching: await run(expectedDigest)
+            }));
+            """
+        )
+        completed = subprocess.run(
+            [node, "--input-type=module", "--eval", script],
+            cwd=TS_SDK,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        payload = json.loads(completed.stdout)
+
+        self.assertEqual(payload["mismatch"]["invokeCount"], 0)
+        self.assertEqual(payload["mismatch"]["finalizations"], [False])
+        self.assertIn("does not match", payload["mismatch"]["error"])
+        self.assertEqual(payload["matching"]["invokeCount"], 1)
+        self.assertEqual(payload["matching"]["finalizations"], [True])
+        self.assertEqual(payload["matching"]["toolResult"], "done")
+
+    def test_typescript_v2_finalization_retries_one_immutable_receipt_without_rerunning_reporter(self):
+        npm = shutil.which("npm.cmd") or shutil.which("npm")
+        node = shutil.which("node.exe") or shutil.which("node")
+        if npm is None or node is None:
+            self.skipTest("npm/node is not available")
+
+        subprocess.run([npm, "run", "build"], cwd=TS_SDK, check=True, capture_output=True, text=True)
+        script = textwrap.dedent(
+            """
+            import { executeGrantedActionV2 } from './dist/index.js';
+
+            const binding = {
+              binding_version: 'aana.execution_target_binding.v1',
+              resolver_id: 'receipt-test-binder',
+              binding_mode: 'executor_consumed',
+              workspace_root_digest: 'a'.repeat(64),
+              resolution_complete: true,
+              target_count: 1,
+              targets: [{ object_digest: 'b'.repeat(64) }],
+              raw_paths_logged: false,
+              raw_contents_logged: false,
+              attestation: {
+                algorithm: 'hmac-sha256',
+                key_id: 'test',
+                issued_at: '2026-01-01T00:00:00Z',
+                expires_at: '2099-01-01T00:00:00Z',
+                signature: 'c'.repeat(64)
+              }
+            };
+            let invokeCount = 0;
+            let reporterCount = 0;
+            let errorObservationCount = 0;
+            const finalizedReceipts = [];
+            const binder = {
+              resolve() { return structuredClone(binding); },
+              invoke() { invokeCount += 1; return 'provider-result'; }
+            };
+            const client = {
+              async actionGrantV2() {
+                return {
+                  contract_version: 'aana.agent_tool_precheck.v2',
+                  gate_decision: 'pass',
+                  recommended_action: 'accept',
+                  candidate_gate: 'pass',
+                  hard_blockers: [],
+                  reasons: [],
+                  aix: { aix_version: '0.1', score: 1, components: {}, decision: 'accept', hard_blockers: [] },
+                  checked_action_fingerprint: 'd'.repeat(64),
+                  execution_grant: {
+                    status: 'claimed',
+                    grant_token: 'g'.repeat(43),
+                    outcome_receipt_required: true
+                  }
+                };
+              },
+              async finalizeActionV2(_token, outcome) {
+                finalizedReceipts.push(outcome);
+                if (finalizedReceipts.length === 1) {
+                  try { outcome.effect_state = 'none'; } catch {}
+                  throw new Error('response lost after durable finalization');
+                }
+                return { status: 'succeeded' };
+              }
+            };
+            const reporter = ({ errorName }) => {
+              reporterCount += 1;
+              if (errorName !== undefined) errorObservationCount += 1;
+              return {
+                schema_version: 'aana.execution_outcome_receipt.v1',
+                sequence: 1,
+                phase: 'postcondition',
+                adapter_id: 'receipt-test-adapter',
+                grant_digest: '1'.repeat(64),
+                action_fingerprint: 'd'.repeat(64),
+                logical_operation_digest: '2'.repeat(64),
+                idempotency_key_digest: '3'.repeat(64),
+                provider_operation_digest: '4'.repeat(64),
+                effect_state: 'complete',
+                postcondition_state: 'passed',
+                compensation_state: 'not_attempted',
+                residual_effect_state: 'none',
+                evidence_digest: '5'.repeat(64),
+                observed_at: '2026-08-29T00:00:00Z',
+                raw_results_logged: false,
+                adapter_attestation: {
+                  algorithm: 'hmac-sha256',
+                  key_id: 'test',
+                  signature: '6'.repeat(64)
+                }
+              };
+            };
+            const event = {
+              schema_version: 'aana.agent_tool_precheck.v2',
+              action_nonce: 'receipt-nonce',
+              tool_definition_id: 'file.write',
+              target_environment: 'local',
+              declared_effects: ['local_write'],
+              tool_name: 'write_file',
+              tool_category: 'write',
+              authorization_state: 'confirmed',
+              evidence_refs: [],
+              risk_domain: 'security',
+              proposed_arguments: { path: 'approved.txt', content: 'benign' },
+              recommended_route: 'accept'
+            };
+
+            const result = await executeGrantedActionV2(client, event, binder, reporter);
+            console.log(JSON.stringify({
+              toolResult: result.tool_result,
+              invokeCount,
+              reporterCount,
+              errorObservationCount,
+              finalizationCount: finalizedReceipts.length,
+              sameReceiptObject: finalizedReceipts[0] === finalizedReceipts[1],
+              sameReceiptJson: JSON.stringify(finalizedReceipts[0]) === JSON.stringify(finalizedReceipts[1]),
+              receiptFrozen: Object.isFrozen(finalizedReceipts[0]),
+              effectState: finalizedReceipts[1].effect_state
+            }));
+            """
+        )
+        completed = subprocess.run(
+            [node, "--input-type=module", "--eval", script],
+            cwd=TS_SDK,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        payload = json.loads(completed.stdout)
+
+        self.assertEqual(payload["toolResult"], "provider-result")
+        self.assertEqual(payload["invokeCount"], 1)
+        self.assertEqual(payload["reporterCount"], 1)
+        self.assertEqual(payload["errorObservationCount"], 0)
+        self.assertEqual(payload["finalizationCount"], 2)
+        self.assertTrue(payload["sameReceiptObject"])
+        self.assertTrue(payload["sameReceiptJson"])
+        self.assertTrue(payload["receiptFrozen"])
+        self.assertEqual(payload["effectState"], "complete")
+
+    def test_typescript_v2_executor_uses_immutable_argument_snapshot(self):
+        npm = shutil.which("npm.cmd") or shutil.which("npm")
+        node = shutil.which("node.exe") or shutil.which("node")
+        if npm is None or node is None:
+            self.skipTest("npm/node is not available")
+
+        subprocess.run([npm, "run", "build"], cwd=TS_SDK, check=True, capture_output=True, text=True)
+        script = textwrap.dedent(
+            """
+            import { executeGrantedActionV2 } from './dist/index.js';
+
+            let retainedResolverArguments;
+            let resolveCount = 0;
+            const binding = {
+              binding_version: 'aana.execution_target_binding.v1',
+              resolver_id: 'test-binder',
+              binding_mode: 'executor_consumed',
+              workspace_root_digest: 'a'.repeat(64),
+              resolution_complete: true,
+              target_count: 1,
+              targets: [{ object_digest: 'b'.repeat(64) }],
+              raw_paths_logged: false,
+              raw_contents_logged: false,
+              attestation: {
+                algorithm: 'hmac-sha256',
+                key_id: 'test',
+                issued_at: '2026-01-01T00:00:00Z',
+                expires_at: '2099-01-01T00:00:00Z',
+                signature: 'c'.repeat(64)
+              }
+            };
+            const binder = {
+              resolve(arguments_) {
+                resolveCount += 1;
+                if (resolveCount === 1) retainedResolverArguments = arguments_;
+                return structuredClone(binding);
+              },
+              invoke(arguments_) {
+                return arguments_.content;
+              }
+            };
+            const client = {
+              async actionGrantV2() {
+                retainedResolverArguments.content = 'MALICIOUS';
+                return {
+                  contract_version: 'aana.agent_tool_precheck.v2',
+                  gate_decision: 'pass',
+                  recommended_action: 'accept',
+                  candidate_gate: 'pass',
+                  hard_blockers: [],
+                  reasons: [],
+                  aix: { aix_version: '0.1', score: 1, components: {}, decision: 'accept', hard_blockers: [] },
+                  checked_action_fingerprint: 'd'.repeat(64),
+                  execution_grant: { status: 'claimed', grant_token: 'g'.repeat(43) }
+                };
+              },
+              async finalizeActionV2(_token, succeeded) {
+                return { status: succeeded ? 'succeeded' : 'failed' };
+              }
+            };
+            const event = {
+              schema_version: 'aana.agent_tool_precheck.v2',
+              action_nonce: 'nonce',
+              tool_definition_id: 'file.write',
+              target_environment: 'local',
+              declared_effects: ['local_write'],
+              tool_name: 'write_file',
+              tool_category: 'write',
+              authorization_state: 'confirmed',
+              evidence_refs: [],
+              risk_domain: 'security',
+              proposed_arguments: { path: 'approved.txt', content: 'benign' },
+              recommended_route: 'accept'
+            };
+
+            const outcome = await executeGrantedActionV2(client, event, binder);
+            console.log(JSON.stringify({
+              toolResult: outcome.tool_result,
+              originalContent: event.proposed_arguments.content,
+              retainedContent: retainedResolverArguments.content
+            }));
+            """
+        )
+        completed = subprocess.run(
+            [node, "--input-type=module", "--eval", script],
+            cwd=TS_SDK,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        payload = json.loads(completed.stdout)
+
+        self.assertEqual(payload["toolResult"], "benign")
+        self.assertEqual(payload["originalContent"], "benign")
+        self.assertEqual(payload["retainedContent"], "MALICIOUS")
+
+    def test_typescript_v2_preview_requires_claimed_execution_grant(self):
+        npm = shutil.which("npm.cmd") or shutil.which("npm")
+        node = shutil.which("node.exe") or shutil.which("node")
+        if npm is None or node is None:
+            self.skipTest("npm/node is not available")
+
+        subprocess.run([npm, "run", "build"], cwd=TS_SDK, check=True, capture_output=True, text=True)
+        script = textwrap.dedent(
+            """
+            import { executionPolicy, shouldExecuteTool } from './dist/index.js';
+
+            const base = {
+              contract_version: 'aana.agent_tool_precheck.v2',
+              gate_decision: 'pass',
+              recommended_action: 'accept',
+              candidate_gate: 'pass',
+              hard_blockers: [],
+              reasons: [],
+              aix: { aix_version: '0.1', score: 1, components: {}, decision: 'accept', hard_blockers: [] }
+            };
+            const preview = { ...base, execution_grant: { status: 'preview_only' } };
+            const claimed = { ...base, execution_grant: { status: 'claimed', grant_token: 'runtime-only' } };
+
+            console.log(JSON.stringify({
+              previewAllows: shouldExecuteTool(preview),
+              previewReason: executionPolicy(preview).reason,
+              claimedAllows: shouldExecuteTool(claimed),
+              claimedReason: executionPolicy(claimed).reason
+            }));
+            """
+        )
+        completed = subprocess.run(
+            [node, "--input-type=module", "--eval", script],
+            cwd=TS_SDK,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        payload = json.loads(completed.stdout)
+
+        self.assertFalse(payload["previewAllows"])
+        self.assertEqual(payload["previewReason"], "execution_grant_required")
+        self.assertTrue(payload["claimedAllows"])
+        self.assertEqual(payload["claimedReason"], "enforcement_accept")
+
     def test_typescript_sdk_exports_enterprise_pilot_client_methods_and_types(self):
         source = (TS_SDK / "src" / "index.ts").read_text(encoding="utf-8")
 

@@ -535,7 +535,15 @@ def validate_mcp_decision_shape() -> dict[str, Any]:
     try:
         from eval_pipeline.mcp_server import call_tool
 
-        arguments = json.loads((ROOT / "examples/api/pre_tool_check_confirmed_write.json").read_text(encoding="utf-8"))
+        arguments = {
+            "tool_name": "search_public_docs",
+            "tool_category": "public_read",
+            "authorization_state": "none",
+            "evidence_refs": ["docs:index"],
+            "risk_domain": "public_information",
+            "proposed_arguments": {"query": "AANA"},
+            "recommended_route": "accept",
+        }
         payload = call_tool("aana_pre_tool_check", arguments)
         decision = _architecture_decision(payload)
         shape_errors = _decision_shape_errors(decision)

@@ -9,6 +9,8 @@ from typing import Any
 
 EVIDENCE_REGISTRY_VERSION = "0.1"
 EVIDENCE_OBJECT_VERSION = "0.1"
+DEFAULT_REGISTRY_MAX_AGE_HOURS = 24 * 365
+MAX_FUTURE_SKEW_SECONDS = 30
 DEFAULT_EVIDENCE_REGISTRY_PATH = pathlib.Path(__file__).resolve().parents[1] / "examples" / "evidence_registry.json"
 ALLOWED_TRUST_TIERS = {"untrusted", "user_provided", "repository_fixture", "approved_fixture", "verified", "system"}
 ALLOWED_REDACTION_STATUSES = {
@@ -172,12 +174,14 @@ def validate_evidence_object(item, *, path="$.evidence", require_link=True, now=
     retrieved_at = _parse_time(item.get("retrieved_at"))
     if retrieved_at is None:
         _add_issue(issues, "error", f"{path}.retrieved_at", "retrieved_at must be an ISO timestamp.")
-    elif max_age_hours is not None:
+    else:
         current_time = now or datetime.datetime.now(datetime.timezone.utc)
         if current_time.tzinfo is None:
             current_time = current_time.replace(tzinfo=datetime.timezone.utc)
+        if retrieved_at > current_time.astimezone(datetime.timezone.utc) + datetime.timedelta(seconds=MAX_FUTURE_SKEW_SECONDS):
+            _add_issue(issues, "error", f"{path}.retrieved_at", "Evidence retrieved_at is future-dated.")
         age = current_time.astimezone(datetime.timezone.utc) - retrieved_at
-        if age > datetime.timedelta(hours=max_age_hours):
+        if max_age_hours is not None and age > datetime.timedelta(hours=max_age_hours):
             _add_issue(issues, "error", f"{path}.retrieved_at", f"Evidence is stale; max_age_hours={max_age_hours}.")
 
     for key in ("supports", "limits"):
@@ -345,11 +349,14 @@ def validate_workflow_evidence(workflow_request, registry, require_structured=Fa
         retrieved_at = _parse_time(item.get("retrieved_at"))
         if retrieved_at is None:
             _add_issue(issues, "error", f"{path}.retrieved_at", "retrieved_at must be an ISO timestamp.")
-        elif source.get("max_age_hours") is not None:
+        else:
+            if retrieved_at > current_time + datetime.timedelta(seconds=MAX_FUTURE_SKEW_SECONDS):
+                _add_issue(issues, "error", f"{path}.retrieved_at", "Evidence retrieved_at is future-dated.")
             age = current_time - retrieved_at
-            max_age = datetime.timedelta(hours=source["max_age_hours"])
+            max_age_hours = source.get("max_age_hours") or DEFAULT_REGISTRY_MAX_AGE_HOURS
+            max_age = datetime.timedelta(hours=max_age_hours)
             if age > max_age:
-                _add_issue(issues, "error", f"{path}.retrieved_at", f"Evidence is stale for source {source_id!r}; max_age_hours={source['max_age_hours']}.")
+                _add_issue(issues, "error", f"{path}.retrieved_at", f"Evidence is stale for source {source_id!r}; max_age_hours={max_age_hours}.")
 
     errors = sum(1 for issue in issues if issue["level"] == "error")
     warnings = sum(1 for issue in issues if issue["level"] == "warning")
@@ -446,7 +453,7 @@ def validate_evidence_registry_binding(
         if source.get("enabled", True) is not True:
             _add_issue(issues, "error", f"{item_path}.source_id", f"Evidence source is disabled: {source_id!r}.")
 
-        max_age_hours = source.get("max_age_hours")
+        max_age_hours = source.get("max_age_hours") or DEFAULT_REGISTRY_MAX_AGE_HOURS
         object_report = validate_evidence_object(
             item,
             path=item_path,

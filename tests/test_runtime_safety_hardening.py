@@ -1,6 +1,8 @@
 import json
 import subprocess
 import sys
+from datetime import datetime, timezone
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -173,20 +175,27 @@ def test_fastapi_pre_tool_check_shadow_mode_keeps_would_route_visible() -> None:
     payload = response.json()
     assert payload["execution_mode"] == "shadow"
     assert payload["shadow_observation"]["enforcement"] == "observe_only"
-    assert payload["recommended_action"] == "ask"
+    assert payload["recommended_action"] == "defer"
+    assert "missing_freshness_timestamp" in payload["hard_blockers"]
     assert payload["execution_policy"]["mode"] == "shadow"
     assert not payload["execution_policy"]["aana_allows_execution"]
     assert payload["execution_policy"]["execution_allowed"]
 
 
-def test_cli_pre_tool_check_exposes_same_execution_policy() -> None:
+def test_cli_pre_tool_check_exposes_same_execution_policy(tmp_path) -> None:
+    event = json.loads(Path("examples/agent_tool_precheck_private_read.json").read_text(encoding="utf-8"))
+    observed_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    event["evidence_refs"][0]["retrieved_at"] = observed_at
+    event["evidence_refs"][0]["freshness"]["checked_at"] = observed_at
+    event_path = tmp_path / "agent_tool_precheck_private_read.json"
+    event_path.write_text(json.dumps(event), encoding="utf-8")
     completed = subprocess.run(
         [
             sys.executable,
             "scripts/aana_cli.py",
             "pre-tool-check",
             "--event",
-            "examples/agent_tool_precheck_private_read.json",
+            str(event_path),
         ],
         check=True,
         capture_output=True,

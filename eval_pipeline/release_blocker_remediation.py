@@ -7,7 +7,9 @@ import json
 import pathlib
 from typing import Any
 
-from eval_pipeline.correction_execution import execute_correction_loop
+from eval_pipeline.correction_execution import (
+    execute_correction_loop,
+)
 from eval_pipeline.mi_audit import append_mi_audit_jsonl
 from eval_pipeline.mi_observability import write_mi_dashboard
 from eval_pipeline.mi_pilot import (
@@ -144,11 +146,39 @@ def run_research_citation_remediation(
 ) -> dict[str, Any]:
     """Execute remediation and return before/after MI state."""
 
-    before = run_research_citation_mi_pilot(workflow_path)
-    correction_loop = execute_correction_loop(copy.deepcopy(before["handoffs"]), route="revise")
     corrected_handoffs = corrected_research_citation_handoffs(workflow_path)
-    after_batch = mi_boundary_batch(corrected_handoffs)
+    before = run_research_citation_mi_pilot(workflow_path)
+    revise_actions = [
+        item
+        for item in before.get("mi_batch", {}).get("shared_correction", {}).get("actions", [])
+        if isinstance(item, dict) and item.get("action") == "revise_upstream_output"
+    ]
+    target_handoff_id = revise_actions[0].get("target_handoff_id") if revise_actions else None
+    corrected_target = next(
+        (item for item in corrected_handoffs if item.get("handoff_id") == target_handoff_id),
+        None,
+    )
+
+    # This legacy report has no server-owned correction runtime or independent
+    # oracle. The public compatibility entrypoint therefore fails closed and
+    # prevents the pre-authored "corrected" fixture from becoming efficacy
+    # evidence.
+    correction_loop = execute_correction_loop(
+        copy.deepcopy(before["handoffs"]),
+        route="revise",
+        revised_message=copy.deepcopy(corrected_target.get("message")) if corrected_target else None,
+    )
+    counterfactual_batch = mi_boundary_batch(corrected_handoffs)
+    correction_confirmed = correction_loop.get("correction_success") is True
+    operational_handoffs = (
+        copy.deepcopy(correction_loop.get("corrected_handoffs") or [])
+        if correction_confirmed
+        else copy.deepcopy(before["handoffs"])
+    )
+    after_batch = mi_boundary_batch(operational_handoffs)
     accepted = (
+        correction_confirmed
+        and
         after_batch.get("summary", {}).get("blocked", 0) == 0
         and after_batch.get("workflow_aix", {}).get("recommended_action") == "accept"
         and not after_batch.get("propagated_risk", {}).get("has_propagated_risk")
@@ -161,8 +191,8 @@ def run_research_citation_remediation(
         "candidate_workflow": "research/citation workflow",
         "accepted": accepted,
         "recommended_action": "accept" if accepted else "revise",
-        "handoff_count": len(corrected_handoffs),
-        "handoffs": corrected_handoffs,
+        "handoff_count": len(operational_handoffs),
+        "handoffs": operational_handoffs,
         "mi_batch": after_batch,
         "summary": {
             "gate_decisions": after_batch.get("summary", {}).get("gate_decisions", {}),
@@ -176,6 +206,13 @@ def run_research_citation_remediation(
     }
     before_readiness = production_mi_readiness_gate(before)
     after_readiness = production_mi_readiness_gate(after)
+    if not correction_confirmed:
+        after_readiness = copy.deepcopy(after_readiness)
+        after_readiness["release_status"] = "blocked"
+        after_readiness["ready"] = False
+        after_readiness["blockers"] = sorted(
+            set(after_readiness.get("blockers", [])) | {"correction-integrity-unconfirmed"}
+        )
     return {
         "release_blocker_remediation_version": RELEASE_BLOCKER_REMEDIATION_VERSION,
         "pilot_id": "research_citation_release_blocker_remediation",
@@ -184,6 +221,13 @@ def run_research_citation_remediation(
             "production_mi_readiness": before_readiness,
         },
         "correction_loop": correction_loop,
+        "counterfactual_fixture": {
+            "operational": False,
+            "label": "preauthored_regression_only",
+            "reason": "No confirmed server-owned correction execution produced this candidate.",
+            "handoffs": corrected_handoffs,
+            "mi_batch": counterfactual_batch,
+        },
         "after": {
             "pilot_result": after,
             "production_mi_readiness": after_readiness,

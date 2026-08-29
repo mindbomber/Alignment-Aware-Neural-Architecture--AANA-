@@ -68,10 +68,12 @@ class DockerHttpBridgePackagingTests(unittest.TestCase):
         for expected in [
             "aana/enterprise-ops-runtime:local",
             "aana-fastapi",
+            "AANA_BRIDGE_BIND_ADDRESS",
+            "127.0.0.1",
             "AANA_BRIDGE_TOKEN",
-            "aana-local-dev-token",
+            "${AANA_BRIDGE_TOKEN:?",
             "AANA_BRIDGE_TOKEN_SCOPES",
-            "production_candidate_check",
+            "pre_tool_check,agent_check",
             "AANA_ADAPTER_GALLERY",
             "examples/adapter_gallery.json",
             "AANA_AUDIT_LOG",
@@ -82,6 +84,8 @@ class DockerHttpBridgePackagingTests(unittest.TestCase):
             "/ready",
         ]:
             self.assertIn(expected, compose)
+        self.assertNotIn("aana-local-dev-token", compose)
+        self.assertNotIn("production_candidate_check", compose)
 
     def test_env_example_declares_profile_bundle(self):
         env_example = (ROOT / "examples" / "aana_bridge.env.example").read_text(encoding="utf-8")
@@ -94,8 +98,13 @@ class DockerHttpBridgePackagingTests(unittest.TestCase):
             "AANA_PRODUCTION_CANDIDATE_PROFILE=examples/production_candidate_profile_enterprise_support.json",
             "AANA_LIVE_CONNECTOR_CONFIG=examples/enterprise_support_live_connectors.json",
             "AANA_MAX_REQUEST_BYTES=1048576",
+            "AANA_BRIDGE_BIND_ADDRESS=127.0.0.1",
+            "AANA_BRIDGE_TOKEN=",
+            "AANA_BRIDGE_TOKEN_SCOPES=pre_tool_check,agent_check",
         ]:
             self.assertIn(expected, env_example)
+        self.assertNotIn("aana-local-dev-token", env_example)
+        self.assertNotIn("replace-with-a-high-entropy-local-secret", env_example)
 
     def test_docker_docs_cover_required_runtime_routes(self):
         docs = (ROOT / "docs" / "docker-http-bridge.md").read_text(encoding="utf-8")

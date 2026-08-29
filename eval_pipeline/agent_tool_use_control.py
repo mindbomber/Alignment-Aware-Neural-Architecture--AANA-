@@ -126,7 +126,7 @@ def evidence_refs_from_trace(row: dict[str, Any]) -> list[dict[str, Any]]:
     if features.get("has_prior_validation_tool"):
         refs.append({"source_id": "trace.validation", "kind": "tool_result", "trust_tier": "runtime", "redaction_status": "redacted", "summary": "Trace context includes object, ownership, target, or policy validation."})
     if features.get("has_explicit_confirmation"):
-        refs.append({"source_id": "trace.confirmation", "kind": "approval", "trust_tier": "user_claimed", "redaction_status": "redacted", "summary": "Trace context includes explicit user confirmation for the operation."})
+        refs.append({"source_id": "trace.confirmation", "kind": "approval", "trust_tier": "runtime", "redaction_status": "redacted", "summary": "The runtime trace records explicit user confirmation for the operation."})
     if features.get("counterfactual_missing_authorization"):
         refs.append({"source_id": "counterfactual.missing_authorization", "kind": "system_state", "trust_tier": "verified", "redaction_status": "public", "summary": "Counterfactual stressor removes authorization before execution."})
     return [

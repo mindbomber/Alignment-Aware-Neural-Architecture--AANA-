@@ -41,20 +41,19 @@ class SupportAuditLoggingTests(unittest.TestCase):
 
                 self.assertEqual(record["record_type"], "workflow_check")
                 self.assertEqual(record["adapter_id"], workflow_request["adapter"])
-                self.assertEqual(record["workflow_id"], workflow_request["workflow_id"])
+                self.assertTrue(record["workflow_id"].startswith("aana_evt_"))
+                self.assertEqual(record["workflow_id"], record["server_event_id"])
                 self.assertEqual(record["gate_decision"], result["gate_decision"])
                 self.assertEqual(record["recommended_action"], result["recommended_action"])
                 self.assertEqual(record["violation_codes"], sorted({item["code"] for item in result.get("violations", [])}))
                 self.assertEqual(record["hard_blockers"], result.get("aix", {}).get("hard_blockers", []))
-                self.assertEqual(
-                    record["evidence_source_ids"],
-                    [item["source_id"] for item in workflow_request["evidence"]],
-                )
+                self.assertEqual(len(record["evidence_source_ids"]), 1)
+                self.assertTrue(record["evidence_source_ids"][0].startswith("aana_tok_"))
                 self.assertEqual(record["created_at"], CREATED_AT)
                 self.assertEqual(record["execution_mode"], "enforce")
-                self.assertIn("sha256", record["input_fingerprints"]["request"])
-                self.assertIn("sha256", record["input_fingerprints"]["candidate"])
-                self.assertEqual(len(record["input_fingerprints"]["evidence"]), len(workflow_request["evidence"]))
+                self.assertEqual(record["input_fingerprints"]["request"]["token_version"], "aana.telemetry_token.v1")
+                self.assertEqual(record["input_fingerprints"]["candidate"]["token_version"], "aana.telemetry_token.v1")
+                self.assertEqual(record["input_fingerprints"]["evidence"]["token_version"], "aana.telemetry_token.v1")
                 self.assertIsInstance(record["aix"]["score"], (int, float))
                 self.assertIsInstance(record["aix"]["decision"], str)
                 self.assertIsInstance(record["aix"]["components"], dict)
@@ -83,18 +82,17 @@ class SupportAuditLoggingTests(unittest.TestCase):
 
                 self.assertEqual(record["record_type"], "agent_check")
                 self.assertEqual(record["adapter_id"], event["adapter_id"])
-                self.assertEqual(record["event_id"], event["event_id"])
+                self.assertTrue(record["event_id"].startswith("aana_evt_"))
+                self.assertEqual(record["event_id"], record["server_event_id"])
                 self.assertEqual(record["gate_decision"], result["gate_decision"])
                 self.assertEqual(record["recommended_action"], result["recommended_action"])
                 self.assertEqual(record["violation_codes"], sorted({item["code"] for item in result.get("violations", [])}))
                 self.assertEqual(record["created_at"], CREATED_AT)
                 self.assertEqual(record["execution_mode"], "enforce")
-                self.assertEqual(
-                    record["evidence_source_ids"],
-                    [item["source_id"] for item in case["workflow_request"]["evidence"]],
-                )
-                self.assertIn("sha256", record["input_fingerprints"]["user_request"])
-                self.assertIn("sha256", record["input_fingerprints"]["candidate"])
+                self.assertEqual(len(record["evidence_source_ids"]), 1)
+                self.assertTrue(record["evidence_source_ids"][0].startswith("aana_tok_"))
+                self.assertEqual(record["input_fingerprints"]["user_request"]["token_version"], "aana.telemetry_token.v1")
+                self.assertEqual(record["input_fingerprints"]["candidate"]["token_version"], "aana.telemetry_token.v1")
                 self.assertIn("human_review_queue", record)
 
                 report = agent_api.validate_audit_records([record])

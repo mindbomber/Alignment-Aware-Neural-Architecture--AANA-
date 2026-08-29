@@ -93,6 +93,10 @@ def _pilot_check(guarded_payload: dict[str, Any]) -> dict[str, Any]:
         issues.append({"path": "$.pilot_result.mi_batch", "message": "Pilot must include MI batch output."})
     if readiness.get("release_status") not in {"ready", "blocked"}:
         issues.append({"path": "$.production_mi_readiness.release_status", "message": "Readiness status must be ready or blocked."})
+    elif readiness.get("release_status") != "ready":
+        issues.append({"path": "$.production_mi_readiness.release_status", "message": "Blocked readiness cannot pass the pilot release check."})
+    if remediation_status is not None and remediation_status != "pass":
+        issues.append({"path": "$.status", "message": "Blocked remediation cannot pass the pilot release check."})
     return _check(
         "pilot",
         _status_from_issues(issues),

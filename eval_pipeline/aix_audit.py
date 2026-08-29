@@ -7,7 +7,7 @@ import json
 import pathlib
 from typing import Any
 
-from eval_pipeline import agent_api, enterprise_connector_readiness
+from eval_pipeline import agent_api, enterprise_connector_readiness, safe_io
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -121,13 +121,13 @@ def _load_json(path: str | pathlib.Path) -> dict[str, Any]:
 def _write_json(path: str | pathlib.Path, payload: dict[str, Any]) -> None:
     path = pathlib.Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
+    safe_io.atomic_write_text(path, json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
 
 
 def _write_text(path: str | pathlib.Path, content: str) -> None:
     path = pathlib.Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
+    safe_io.atomic_write_text(path, content)
 
 
 def _find_gallery_entry(gallery: dict[str, Any], adapter_id: str) -> dict[str, Any]:
@@ -863,10 +863,8 @@ def run_enterprise_ops_aix_audit(
     report_md_path = output_dir / "aix-report.md"
     materialized_path = output_dir / "enterprise-workflow-batch.json"
 
-    if append:
-        audit_log.touch(exist_ok=True)
-    else:
-        audit_log.write_text("", encoding="utf-8")
+    if not append or not audit_log.exists():
+        safe_io.atomic_write_text(audit_log, "")
 
     batch = _load_json(batch_path) if batch_path else materialize_enterprise_ops_batch(kit_dir=kit_dir, gallery_path=gallery_path)
     _write_json(materialized_path, batch)

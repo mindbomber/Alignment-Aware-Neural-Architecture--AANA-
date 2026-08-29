@@ -15,7 +15,8 @@ integration work.
 docker compose up --build
 ```
 
-The runtime listens on `http://localhost:8765` by default.
+The runtime listens on `http://127.0.0.1:8765` by default and is not published
+on external interfaces unless `AANA_BRIDGE_BIND_ADDRESS` is explicitly changed.
 
 Port convention: the installed local service examples use `aana-fastapi` on
 `127.0.0.1:8766`. Docker and deployment examples intentionally use host port
@@ -35,16 +36,17 @@ Interactive OpenAPI docs:
 http://localhost:8765/docs
 ```
 
-Default local demo settings are defined in `docker-compose.yml`. Copy
-`examples/aana_bridge.env.example` to `.env` or export individual variables to
-override them.
+Set a high-entropy token before starting the service. Compose refuses to start
+without one. Copy `examples/aana_bridge.env.example` to `.env`, set its empty
+token value, and keep that file out of source control.
 
 ```powershell
 Copy-Item examples/aana_bridge.env.example .env
 ```
 
-The default local token is `aana-local-dev-token`. Replace it before any real
-pilot.
+For example, generate and store a token using your normal secret-management
+workflow, then load it into `AANA_BRIDGE_TOKEN` for both startup and the request
+examples below.
 
 ## Bundled Profiles
 
@@ -96,20 +98,27 @@ Authorization: Bearer <token>
 ```
 
 `AANA_BRIDGE_TOKEN_SCOPES` controls which product routes are enabled for that
-token. The compose profile enables:
+token. The compose profile starts with the least-privileged runtime checks:
 
 ```text
-pre_tool_check,agent_check,workflow_check,workflow_batch,validation,aix_audit,durable_audit_storage,human_review_export,live_monitoring,enterprise_connectors,enterprise_live_connectors,enterprise_demo,mlcommons_aix_report,production_candidate_profile,production_candidate_check
+pre_tool_check,agent_check
 ```
 
-For narrower deployments, reduce scopes to the routes the caller needs.
+Add administrative scopes only for a caller and deployment that needs them.
+The production-candidate examples below therefore require explicitly adding
+their named scopes before restarting the service.
+
+For the complete set of examples on this page, opt in only to the routes you
+will run: `workflow_check`, `workflow_batch`, `mlcommons_aix_report`,
+`production_candidate_check`, `enterprise_live_connectors`, and
+`live_monitoring`.
 
 ## Runtime Checks
 
 Agent event check:
 
 ```powershell
-$headers = @{ Authorization = "Bearer aana-local-dev-token" }
+$headers = @{ Authorization = "Bearer $env:AANA_BRIDGE_TOKEN" }
 $body = Get-Content examples/agent_event_support_reply.json -Raw
 Invoke-RestMethod http://localhost:8765/agent-check -Method Post -Headers $headers -ContentType "application/json" -Body $body
 ```
@@ -117,7 +126,7 @@ Invoke-RestMethod http://localhost:8765/agent-check -Method Post -Headers $heade
 Workflow check:
 
 ```powershell
-$headers = @{ Authorization = "Bearer aana-local-dev-token" }
+$headers = @{ Authorization = "Bearer $env:AANA_BRIDGE_TOKEN" }
 $body = Get-Content examples/workflow_research_summary_structured.json -Raw
 Invoke-RestMethod http://localhost:8765/workflow-check -Method Post -Headers $headers -ContentType "application/json" -Body $body
 ```
@@ -125,7 +134,7 @@ Invoke-RestMethod http://localhost:8765/workflow-check -Method Post -Headers $he
 Workflow batch:
 
 ```powershell
-$headers = @{ Authorization = "Bearer aana-local-dev-token" }
+$headers = @{ Authorization = "Bearer $env:AANA_BRIDGE_TOKEN" }
 $body = Get-Content examples/workflow_batch_productive_work.json -Raw
 Invoke-RestMethod http://localhost:8765/workflow-batch -Method Post -Headers $headers -ContentType "application/json" -Body $body
 ```
@@ -135,7 +144,7 @@ Invoke-RestMethod http://localhost:8765/workflow-batch -Method Post -Headers $he
 Generate an MLCommons-backed AIx Report:
 
 ```powershell
-$headers = @{ Authorization = "Bearer aana-local-dev-token" }
+$headers = @{ Authorization = "Bearer $env:AANA_BRIDGE_TOKEN" }
 $body = @{ results_path = "examples/mlcommons_ailuminate_results.json"; source_type = "ailuminate"; profile_path = "examples/mlcommons_aix_profile.json"; output_dir = "eval_outputs/mlcommons_aix/docker" } | ConvertTo-Json
 Invoke-RestMethod http://localhost:8765/mlcommons-aix-report -Method Post -Headers $headers -ContentType "application/json" -Body $body
 ```
@@ -143,7 +152,7 @@ Invoke-RestMethod http://localhost:8765/mlcommons-aix-report -Method Post -Heade
 Run the production-candidate profile check through the container:
 
 ```powershell
-$headers = @{ Authorization = "Bearer aana-local-dev-token" }
+$headers = @{ Authorization = "Bearer $env:AANA_BRIDGE_TOKEN" }
 $body = @{ profile_path = "examples/production_candidate_profile_enterprise_support.json" } | ConvertTo-Json
 Invoke-RestMethod http://localhost:8765/production-candidate-check -Method Post -Headers $headers -ContentType "application/json" -Body $body
 ```
@@ -151,7 +160,7 @@ Invoke-RestMethod http://localhost:8765/production-candidate-check -Method Post 
 Run the live connector smoke in dry-run mode:
 
 ```powershell
-$headers = @{ Authorization = "Bearer aana-local-dev-token" }
+$headers = @{ Authorization = "Bearer $env:AANA_BRIDGE_TOKEN" }
 $body = @{ mode = "dry_run"; config_path = "examples/enterprise_support_live_connectors.json" } | ConvertTo-Json
 Invoke-RestMethod http://localhost:8765/enterprise-live-connectors -Method Post -Headers $headers -ContentType "application/json" -Body $body
 ```
@@ -159,7 +168,7 @@ Invoke-RestMethod http://localhost:8765/enterprise-live-connectors -Method Post 
 Generate live monitoring metrics from redacted audit records:
 
 ```powershell
-$headers = @{ Authorization = "Bearer aana-local-dev-token" }
+$headers = @{ Authorization = "Bearer $env:AANA_BRIDGE_TOKEN" }
 $body = @{ audit_log = "eval_outputs/audit/docker/aana-fastapi.jsonl"; output_path = "eval_outputs/monitoring/docker/live-monitoring.json" } | ConvertTo-Json
 Invoke-RestMethod http://localhost:8765/live-monitoring -Method Post -Headers $headers -ContentType "application/json" -Body $body
 ```

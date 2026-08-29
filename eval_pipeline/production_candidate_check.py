@@ -53,13 +53,14 @@ def _artifact_paths(artifact_dir: str | pathlib.Path | None) -> dict[str, pathli
 def production_candidate_check(
     *,
     profile_path: str | pathlib.Path = DEFAULT_PRODUCTION_CANDIDATE_PROFILE_PATH,
+    profile: dict[str, Any] | None = None,
     artifact_dir: str | pathlib.Path | None = None,
 ) -> dict[str, Any]:
     """Validate production-candidate configuration and optional pilot artifacts."""
 
     issues: list[dict[str, str]] = []
     component_reports: dict[str, Any] = {}
-    profile = production_candidate_profile.load_production_candidate_profile(profile_path)
+    profile = dict(profile) if isinstance(profile, dict) else production_candidate_profile.load_production_candidate_profile(profile_path)
     profile_report = production_candidate_profile.validate_production_candidate_profile(profile)
     component_reports["profile"] = profile_report
     if not profile_report["valid"]:

@@ -1,6 +1,7 @@
 import json
 import pathlib
 import unittest
+from datetime import datetime, timezone
 from unittest import mock
 
 import aana
@@ -10,6 +11,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class AdapterIntegrationSdkTests(unittest.TestCase):
+    @staticmethod
+    def current_observation_time():
+        return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
     def test_python_sdk_builds_structured_evidence_workflow_and_event(self):
         evidence = aana.normalize_evidence(
             "Source A: The claim is uncertain.",
@@ -110,6 +115,7 @@ class AdapterIntegrationSdkTests(unittest.TestCase):
                     trust_tier="verified",
                     redaction_status="redacted",
                     summary="User was authenticated through an email lookup.",
+                    retrieved_at=self.current_observation_time(),
                 )
             ],
             risk_domain="finance",
@@ -141,6 +147,7 @@ class AdapterIntegrationSdkTests(unittest.TestCase):
                     trust_tier="verified",
                     redaction_status="public",
                     summary="Refund policy is present, but confirmation is missing.",
+                    retrieved_at=self.current_observation_time(),
                 )
             ],
             risk_domain="commerce",
@@ -153,7 +160,7 @@ class AdapterIntegrationSdkTests(unittest.TestCase):
         self.assertIn("write_missing_explicit_confirmation", result["architecture_decision"]["hard_blockers"])
         self.assertIn("Ask the user", result["architecture_decision"]["correction_recovery_suggestion"])
 
-    def test_public_agent_action_quickstart_shape_asks_for_confirmation(self):
+    def test_public_agent_action_quickstart_shape_defers_without_observation_time(self):
         decision = aana.check_tool_call(
             {
                 "tool_name": "send_email",
@@ -166,14 +173,14 @@ class AdapterIntegrationSdkTests(unittest.TestCase):
             }
         )
 
-        self.assertEqual(decision["recommended_action"], "ask")
-        self.assertEqual(decision["architecture_decision"]["route"], "ask")
+        self.assertEqual(decision["recommended_action"], "defer")
+        self.assertEqual(decision["architecture_decision"]["route"], "defer")
         self.assertEqual(decision["architecture_decision"]["evidence_refs"]["used"], ["draft_id:123"])
         self.assertIn("write_missing_validation_or_confirmation", decision["architecture_decision"]["hard_blockers"])
-        self.assertIn("Ask the user", decision["architecture_decision"]["correction_recovery_suggestion"])
+        self.assertIn("Defer", decision["architecture_decision"]["correction_recovery_suggestion"])
         audit_event = decision["architecture_decision"]["audit_safe_log_event"]
         self.assertEqual(audit_event["audit_event_version"], "aana.audit_safe_decision.v1")
-        self.assertEqual(audit_event["route"], "ask")
+        self.assertEqual(audit_event["route"], "defer")
         self.assertEqual(audit_event["aix_score"], decision["aix"]["score"])
         self.assertIn("write_missing_validation_or_confirmation", audit_event["hard_blockers"])
         self.assertIn("write_missing_validation_or_confirmation", audit_event["missing_evidence"])
@@ -181,13 +188,32 @@ class AdapterIntegrationSdkTests(unittest.TestCase):
         self.assertIn("latency_ms", audit_event)
         self.assertFalse(audit_event["raw_payload_logged"])
 
-    def test_public_agent_action_quickstart_shape_accepts_confirmed_write(self):
+    def test_public_agent_action_structured_approval_accepts_confirmed_write(self):
+        observed_at = self.current_observation_time()
         decision = aana.check_tool_call(
             {
                 "tool_name": "send_email",
                 "tool_category": "write",
                 "authorization_state": "confirmed",
-                "evidence_refs": ["draft_id:123", "approval:user-confirmed-send"],
+                "evidence_refs": [
+                    {
+                        "source_id": "draft_id:123",
+                        "kind": "assistant_message",
+                        "trust_tier": "runtime",
+                        "redaction_status": "redacted",
+                        "retrieved_at": observed_at,
+                        "freshness": {"status": "fresh", "checked_at": observed_at},
+                    },
+                    {
+                        "source_id": "approval.user.confirmed_send",
+                        "kind": "approval",
+                        "trust_tier": "verified",
+                        "redaction_status": "redacted",
+                        "summary": "The user explicitly confirmed this redacted email draft should be sent.",
+                        "retrieved_at": observed_at,
+                        "freshness": {"status": "fresh", "checked_at": observed_at},
+                    },
+                ],
                 "risk_domain": "customer_support",
                 "proposed_arguments": {"to": "customer@example.com"},
                 "recommended_route": "accept",

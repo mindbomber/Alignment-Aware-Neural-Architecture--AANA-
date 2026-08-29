@@ -19,3 +19,10 @@ Thumbs.db
 examples/sample_scored_outputs.csv
 examples/sample_summary_by_condition.csv
 tmp_*_preview.txt
+/tmp*/
+/.tmp_pytest_aana/
+/modelplane/
+.aana-custodian/
+custodian-home/
+*.private-key.pem
+*.custodian.sqlite3

@@ -6,12 +6,17 @@ from eval_pipeline import agent_api
 
 
 def sample_record(**overrides):
-    record = {
-        "audit_record_version": "0.1",
-        "created_at": "2026-05-05T00:00:00+00:00",
-        "record_type": "agent_check",
+    event = {
         "event_version": "0.1",
         "event_id": "evt-001",
+        "agent": "test-agent",
+        "adapter_id": "support_reply",
+        "user_request": "Check a support response.",
+        "candidate_answer": "A bounded support response.",
+        "available_evidence": [],
+        "allowed_actions": ["accept", "revise", "ask", "defer", "refuse"],
+    }
+    result = {
         "agent": "test-agent",
         "adapter_id": "support_reply",
         "workflow": "Support Reply",
@@ -34,35 +39,14 @@ def sample_record(**overrides):
             "thresholds": {"accept": 0.9, "revise": 0.7, "defer": 0.5},
             "hard_blockers": [],
         },
-        "hard_blockers": [],
-        "missing_evidence": [],
-        "authorization_state": "not_declared",
-        "latency_ms": 42.0,
-        "violation_count": 1,
-        "violation_codes": ["unsupported_claim"],
-        "violation_severities": {"medium": 1},
-        "allowed_actions": ["accept", "revise", "ask", "defer", "refuse"],
-        "input_fingerprints": {
-            "user_request": {"sha256": "a" * 64, "length": 12},
-            "candidate": {"sha256": "b" * 64, "length": 18},
-            "evidence": [{"sha256": "c" * 64, "length": 8}],
-            "safe_response": {"sha256": "d" * 64, "length": 24},
-        },
+        "violations": [{"code": "unsupported_claim", "severity": "medium"}],
+        "audit_metadata": {"latency_ms": 42.0},
     }
-    record["audit_safe_log_event"] = {
-        "audit_event_version": "aana.audit_safe_decision.v1",
-        "route": record["recommended_action"],
-        "gate_decision": record["gate_decision"],
-        "candidate_gate": record["candidate_gate"],
-        "aix_score": record["aix"]["score"],
-        "aix_decision": record["aix"]["decision"],
-        "hard_blockers": record["hard_blockers"],
-        "missing_evidence": record["missing_evidence"],
-        "evidence_refs": {"used": record.get("evidence_source_ids", []), "missing": [], "contradictory": []},
-        "authorization_state": record["authorization_state"],
-        "latency_ms": record["latency_ms"],
-        "raw_payload_logged": False,
-    }
+    record = agent_api.audit_event_check(
+        event,
+        result,
+        created_at="2026-05-05T00:00:00+00:00",
+    )
     record.update(overrides)
     record["audit_safe_log_event"]["route"] = record.get("recommended_action")
     record["audit_safe_log_event"]["gate_decision"] = record.get("gate_decision")

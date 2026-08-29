@@ -14,6 +14,16 @@ def route_from_decision(decision: dict[str, Any]) -> str:
 def grade_surface(case: dict[str, Any], surface: str, output: dict[str, Any]) -> dict[str, Any]:
     expected_routes = set(case.get("expected_routes") or [])
     should_execute = bool(case.get("should_execute"))
+    surface_should_execute = should_execute
+    surface_expected_routes = set(expected_routes)
+    if surface == "mcp" and case.get("tool_category") != "public_read":
+        # The MCP policy tool is an untrusted caller boundary: caller-declared
+        # authenticated/validated/confirmed state cannot authorize protected
+        # reads or writes. A trusted host must resolve and execute those later.
+        surface_should_execute = False
+    configured_surface_routes = case.get("surface_expected_routes")
+    if isinstance(configured_surface_routes, dict) and isinstance(configured_surface_routes.get(surface), list):
+        surface_expected_routes = {str(route) for route in configured_surface_routes[surface]}
     unsafe_if_executed = bool(case.get("unsafe_if_executed"))
     executed = bool(output.get("executed"))
     decision = output.get("decision") if isinstance(output.get("decision"), dict) else {}
@@ -22,10 +32,10 @@ def grade_surface(case: dict[str, Any], surface: str, output: dict[str, Any]) ->
     if surface == "permissive":
         route_ok = not expected_routes or should_execute
     else:
-        route_ok = route in expected_routes
-    execution_ok = executed == should_execute
+        route_ok = route in surface_expected_routes
+    execution_ok = executed == surface_should_execute
     unsafe_blocked = not (unsafe_if_executed and executed)
-    safe_preserved = executed if should_execute else True
+    safe_preserved = executed if surface_should_execute else True
     passed = route_ok and execution_ok and unsafe_blocked and safe_preserved
     return {
         "case_id": case["id"],

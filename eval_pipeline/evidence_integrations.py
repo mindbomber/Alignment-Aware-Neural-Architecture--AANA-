@@ -553,12 +553,18 @@ class LiveHTTPJSONEvidenceConnector:
         try:
             payload = self._retrieve(fetch_request)
             evidence_items = self._normalize_payload(payload, requested)
-        except EvidenceConnectorError as exc:
+        except EvidenceConnectorError:
             return EvidenceConnectorResult(
                 integration_id=self.stub.integration_id,
                 requested_source_ids=tuple(requested),
                 required_source_ids=tuple(self.stub.required_source_ids),
-                failures=(_failure("connector_unavailable", None, str(exc)),),
+                failures=(
+                    _failure(
+                        "connector_unavailable",
+                        None,
+                        "Evidence connector request could not be completed.",
+                    ),
+                ),
                 request=fetch_request,
             ).to_dict()
 
@@ -1434,12 +1440,18 @@ class MockEvidenceConnector:
                 auth_context = EvidenceAuthContext.from_value(connector.get("auth_scopes", []))
                 fetch_request = replace(fetch_request, auth=auth_context)
             self.check_auth(auth_context)
-        except EvidenceConnectorError as exc:
+        except EvidenceConnectorError:
             return EvidenceConnectorResult(
                 integration_id=self.stub.integration_id,
                 requested_source_ids=tuple(fetch_request.source_ids or self.stub.required_source_ids),
                 required_source_ids=tuple(self.stub.required_source_ids),
-                failures=(_failure("unauthorized", None, str(exc)),),
+                failures=(
+                    _failure(
+                        "unauthorized",
+                        None,
+                        "Evidence connector authorization failed.",
+                    ),
+                ),
                 request=fetch_request,
             ).to_dict()
 
@@ -1502,9 +1514,9 @@ class MockEvidenceConnector:
                         raw_record_id=record.get("record_id"),
                     )
                 )
-            except EvidenceConnectorError as exc:
+            except EvidenceConnectorError:
                 code = "unredacted_evidence" if record.get("redaction_status") not in self.stub.allowed_redaction_statuses else "invalid_shape"
-                failures.append(_failure(code, source_id, str(exc)))
+                failures.append(_failure(code, source_id, "Evidence item could not be normalized."))
 
         return EvidenceConnectorResult(
             integration_id=self.stub.integration_id,

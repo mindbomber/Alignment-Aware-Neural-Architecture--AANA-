@@ -5,8 +5,14 @@ import hashlib
 import json
 import pathlib
 import re
+import secrets
 
-from eval_pipeline import adapter_gallery
+from eval_pipeline import adapter_gallery, safe_io
+from eval_pipeline.privacy_tokens import (
+    keyed_telemetry_token,
+    telemetry_fingerprint,
+    telemetry_key_metadata,
+)
 from eval_pipeline.alignment_debt import (
     alignment_debt_dashboard_panel,
     runtime_alignment_debt_report,
@@ -22,7 +28,8 @@ from eval_pipeline.constraint_tension_graph import (
 from eval_pipeline.propagation_graph import propagation_risk_report_from_audit_records
 
 
-AUDIT_RECORD_VERSION = "0.1"
+AUDIT_RECORD_VERSION = "0.2"
+AUDIT_RECORD_LEGACY_VERSIONS = frozenset({"0.1"})
 AUDIT_INTEGRITY_MANIFEST_VERSION = "0.1"
 AUDIT_METRICS_EXPORT_VERSION = "0.1"
 AUDIT_DRIFT_REPORT_VERSION = "0.1"
@@ -62,12 +69,168 @@ PROHIBITED_AUDIT_KEY_PATTERN = re.compile(
     r"(?i)(^|_)(api[_-]?key|auth[_-]?token|bearer[_-]?token|client[_-]?secret|"
     r"password|private[_-]?account[_-]?id|raw[_-]?token|secret|session[_-]?token)($|_)"
 )
+PROHIBITED_AUDIT_DIAGNOSTIC_KEY_PATTERN = re.compile(
+    r"(?i)(^|_)(backend|exception|exception_text|error|error_text|diagnostic|diagnostics|"
+    r"traceback|stack|stacktrace|stack_trace|cause|query|sql)($|_)"
+)
 PROHIBITED_AUDIT_VALUE_PATTERNS = [
     ("bearer_token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}")),
     ("api_key", re.compile(r"\b(?:sk|sk-or|sk-proj|hf|ghp|github_pat)_[A-Za-z0-9][A-Za-z0-9._-]{12,}")),
     ("credential_assignment", re.compile(r"(?i)\b(?:api[_-]?key|token|secret|password)\s*[:=]\s*[^,\s}]{8,}")),
     ("private_account_id", re.compile(r"\b(?:acct|account|customer|user|card|payment)_[A-Za-z0-9]{8,}\b")),
+    (
+        "backend_diagnostic",
+        re.compile(r"(?i)\b(?:traceback|stack\s+trace|sqlstate|database\s+(?:unreachable|error)|"
+                   r"internal\s+server\s+error|exception\s+at|caused\s+by:)\b"),
+    ),
+    ("private_filesystem_path", re.compile(r"(?:[A-Za-z]:\\|/(?:home|Users|var|private)/)[^\s,;}]+")),
 ]
+
+_AUDIT_COMMON_FIELDS = {
+    "audit_record_version",
+    "created_at",
+    "record_type",
+    "tenant_scope_authentication",
+    "telemetry_key",
+    "adapter_version",
+    "gate_decision",
+    "recommended_action",
+    "candidate_gate",
+    "candidate_aix",
+    "aix",
+    "hard_blockers",
+    "missing_evidence",
+    "authorization_state",
+    "violation_count",
+    "violation_codes",
+    "violation_severities",
+    "evidence_source_ids",
+    "latency_ms",
+    "connector_failures",
+    "evidence_freshness_failures",
+    "human_review_route",
+    "human_review_queue",
+    "input_fingerprints",
+    "audit_safe_log_event",
+    "server_event_id",
+    "execution_mode",
+    "shadow_observation",
+    "review_outcome",
+    "audit_review",
+    "labels",
+    "review",
+}
+AUDIT_RECORD_ALLOWED_FIELDS = {
+    "agent_check": _AUDIT_COMMON_FIELDS
+    | {
+        "event_version",
+        "event_id",
+        "agent",
+        "adapter_id",
+        "workflow_id",
+        "workflow",
+        "allowed_actions",
+    },
+    "tool_precheck": _AUDIT_COMMON_FIELDS
+    | {
+        "surface",
+        "route",
+        "contract_version",
+        "tool_name",
+        "tool_category",
+        "risk_domain",
+        "proposed_argument_keys",
+        "execution_grant",
+    },
+    "workflow_check": _AUDIT_COMMON_FIELDS
+    | {
+        "contract_version",
+        "workflow_id",
+        "adapter",
+        "adapter_id",
+        "workflow",
+        "allowed_actions",
+        "constraint_count",
+        "evidence_count",
+        "batch_correlation",
+    },
+    "workflow_batch_check": {
+        "audit_record_version",
+        "created_at",
+        "record_type",
+        "tenant_scope_authentication",
+        "telemetry_key",
+        "server_event_id",
+        "batch_correlation_id",
+        "raw_batch_id_logged",
+        "summary",
+        "records",
+    },
+}
+_AUDIT_SAFE_DECISION_FIELDS = {
+    "audit_event_version",
+    "route",
+    "gate_decision",
+    "candidate_gate",
+    "aix_score",
+    "aix_decision",
+    "hard_blockers",
+    "missing_evidence",
+    "evidence_refs",
+    "authorization_state",
+    "latency_ms",
+    "raw_payload_logged",
+    "tool_name",
+    "tool_category",
+    "risk_domain",
+    "proposed_argument_keys",
+}
+_AIX_FIELDS = {"score", "decision", "components", "beta", "thresholds", "hard_blockers"}
+_TENANT_AUTH_FIELDS = {"authenticated", "mode"}
+_TELEMETRY_KEY_FIELDS = {"token_version", "managed", "key_id", "rotation_epoch"}
+_TELEMETRY_FINGERPRINT_FIELDS = {"token_version", "key_id", "rotation_epoch", "managed_key", "token"}
+_HUMAN_REVIEW_ROUTE_FIELDS = {"required", "route", "reason"}
+_HUMAN_REVIEW_QUEUE_FIELDS = {"required", "queue", "route", "priority", "triggers", "reason"}
+_SHADOW_OBSERVATION_FIELDS = {
+    "shadow_mode",
+    "enforcement",
+    "would_gate_decision",
+    "would_recommended_action",
+    "would_candidate_gate",
+    "would_aix_decision",
+    "would_route",
+    "production_effect",
+}
+_EXECUTION_GRANT_AUDIT_FIELDS = {
+    "status",
+    "ledger_version",
+    "nonce_digest_logged",
+    "grant_token_logged",
+}
+_BATCH_CORRELATION_FIELDS = {
+    "batch_event_id",
+    "item_index",
+    "item_count",
+    "atomicity",
+    "execution_allowed",
+    "hard_blockers",
+    "raw_batch_id_logged",
+}
+_BATCH_SUMMARY_FIELDS = {
+    "total",
+    "passed",
+    "failed",
+    "gate_decisions",
+    "recommended_actions",
+    "batch_gate_decision",
+    "recommended_action",
+    "hard_blockers",
+    "blocked_item_indexes",
+    "atomic_execution_allowed",
+    "atomicity",
+    "scope_laundering_risk",
+    "beta",
+}
 SUPPORT_REVIEW_ROUTE_CODES = {
     "missing_account_verification_path": "support_verification_review",
     "wrong_or_unverified_recipient": "support_security_review",
@@ -147,20 +310,33 @@ def _utc_now():
     return datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _fingerprint(value):
-    if value is None:
-        return None
-    text = str(value)
-    return {
-        "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
-        "length": len(text),
-    }
+def _audit_tenant_scope(trusted_tenant_scope=None):
+    """Return a server-owned scope; request payload tenant fields are never authority."""
+
+    trusted = str(trusted_tenant_scope or "").strip()
+    if trusted:
+        return trusted
+    # Public callers that do not provide a server-authenticated scope get
+    # record-local unlinkability instead of a caller-spoofable stable identity.
+    return f"record:{secrets.token_urlsafe(24)}"
 
 
-def _fingerprint_list(values):
+def _fingerprint(value, *, domain, tenant_scope):
+    return telemetry_fingerprint(
+        value,
+        domain=domain,
+        tenant_scope=tenant_scope,
+    )
+
+
+def _fingerprint_list(values, *, domain, tenant_scope):
     if not values:
-        return []
-    return [_fingerprint(item) for item in values]
+        return None
+    return telemetry_fingerprint(
+        list(values),
+        domain=domain,
+        tenant_scope=tenant_scope,
+    )
 
 
 def _audit_safe_identifier(value, fallback):
@@ -173,7 +349,7 @@ def _audit_safe_identifier(value, fallback):
     return text
 
 
-def _evidence_source_ids(evidence):
+def _evidence_source_ids(evidence, *, tenant_scope):
     source_ids = []
     seen = set()
     for item in evidence or []:
@@ -185,14 +361,21 @@ def _evidence_source_ids(evidence):
             if match:
                 value = match.group(1)
         if isinstance(value, str) and value:
-            safe_value = _audit_safe_identifier(value, f"evidence:{len(source_ids) + 1}")
-            if safe_value not in seen:
-                seen.add(safe_value)
-                source_ids.append(safe_value)
-    return source_ids
+            if value not in seen:
+                seen.add(value)
+                source_ids.append(value)
+    if not source_ids:
+        return []
+    return [
+        keyed_telemetry_token(
+            source_ids,
+            domain="audit.evidence_source_set",
+            tenant_scope=tenant_scope,
+        )
+    ]
 
 
-def _tool_evidence_source_ids(evidence_refs):
+def _tool_evidence_source_ids(evidence_refs, *, tenant_scope):
     source_ids = []
     seen = set()
     for index, item in enumerate(evidence_refs or [], start=1):
@@ -203,21 +386,33 @@ def _tool_evidence_source_ids(evidence_refs):
             value = item.strip()
         if not value:
             value = f"evidence_ref:{index}"
-        value = _audit_safe_identifier(value, f"evidence_ref:{index}")
         if value not in seen:
             seen.add(value)
             source_ids.append(value)
-    return source_ids
+    if not source_ids:
+        return []
+    return [
+        keyed_telemetry_token(
+            source_ids,
+            domain="audit.tool_evidence_source_set",
+            tenant_scope=tenant_scope,
+        )
+    ]
 
 
-def _safe_argument_keys(arguments):
+def _safe_argument_keys(arguments, *, tenant_scope):
     if not isinstance(arguments, dict):
         return []
-    keys = []
-    for key in arguments:
-        key_text = str(key)
-        keys.append("[redacted_sensitive_key]" if SENSITIVE_ARGUMENT_KEY_PATTERN.search(key_text) else key_text)
-    return sorted(set(keys))
+    keys = sorted(set(str(key) for key in arguments))
+    if not keys:
+        return []
+    return [
+        keyed_telemetry_token(
+            keys,
+            domain="audit.proposed_argument_key_set",
+            tenant_scope=tenant_scope,
+        )
+    ]
 
 
 def _violation_codes(violations):
@@ -243,25 +438,45 @@ def _safe_code(value):
     return str(value).strip().replace(" ", "_").replace("/", "_") if value is not None else ""
 
 
-def _normalized_failure_items(values, default_code="failure"):
-    items = []
+_PUBLIC_FAILURE_CODES = {
+    "error",
+    "expired",
+    "fail",
+    "failed",
+    "stale",
+    "stale_evidence",
+    "timeout",
+    "unauthorized",
+    "unavailable",
+}
+
+
+def _normalized_failure_code(value, default_code):
+    code = _safe_code(value).lower()
+    return code if code in _PUBLIC_FAILURE_CODES else str(default_code)
+
+
+def _normalized_failure_items(values, default_code="failure", *, category="failure", tenant_scope="global"):
+    identities = set()
     for value in values or []:
         if isinstance(value, str):
-            code = _safe_code(value)
-            if code:
-                items.append(code)
+            source, separator, raw_code = value.rpartition(":")
+            if separator and source:
+                identities.add((source, _normalized_failure_code(raw_code, default_code)))
+            else:
+                identities.add(("unknown", _normalized_failure_code(value, default_code)))
             continue
         if not isinstance(value, dict):
             continue
         source = value.get("source_id") or value.get("connector_id") or value.get("id") or "unknown"
         code = value.get("code") or value.get("status") or value.get("failure") or default_code
-        normalized = ":".join(part for part in (_safe_code(source), _safe_code(code)) if part)
-        if normalized:
-            items.append(normalized)
-    return sorted(set(items))
+        identities.add((str(source), _normalized_failure_code(code, default_code)))
+    # The public/export projection preserves one categorical occurrence per
+    # logical source/code pair, but never publishes a stable source identity.
+    return [f"{category}:{code}" for _source, code in sorted(identities)]
 
 
-def _evidence_observability(evidence):
+def _evidence_observability(evidence, *, tenant_scope):
     connector_failures = []
     freshness_failures = []
     for item in evidence or []:
@@ -269,25 +484,27 @@ def _evidence_observability(evidence):
             continue
         source_id = item.get("source_id") or item.get("connector_id") or "unknown"
         connector_status = str(item.get("connector_status") or item.get("status") or "").lower()
-        if connector_status in {"fail", "failed", "error", "unavailable", "unauthorized"}:
+        if connector_status in {"fail", "failed", "error", "timeout", "unavailable", "unauthorized"}:
             connector_failures.append({"source_id": source_id, "code": connector_status})
         freshness_status = str(item.get("freshness_status") or item.get("freshness") or "").lower()
         if freshness_status in {"fail", "failed", "stale", "expired"}:
             freshness_failures.append({"source_id": source_id, "code": freshness_status})
+    # Keep raw structured identities in memory until all result/evidence
+    # sources have been combined. Redaction happens exactly once below.
     return {
-        "connector_failures": _normalized_failure_items(connector_failures, default_code="connector_failure"),
-        "evidence_freshness_failures": _normalized_failure_items(freshness_failures, default_code="stale_evidence"),
+        "connector_failures": connector_failures,
+        "evidence_freshness_failures": freshness_failures,
     }
 
 
-def _operational_metadata(result, evidence=None):
+def _operational_metadata(result, evidence=None, *, tenant_scope="global"):
     result = result if isinstance(result, dict) else {}
     metadata = {}
     for key in ("audit_metadata", "observability", "runtime_metadata"):
         value = result.get(key)
         if isinstance(value, dict):
             metadata.update(value)
-    evidence_metadata = _evidence_observability(evidence)
+    evidence_metadata = _evidence_observability(evidence, tenant_scope=tenant_scope)
 
     latency_ms = metadata.get("latency_ms")
     if not isinstance(latency_ms, (int, float)):
@@ -306,8 +523,18 @@ def _operational_metadata(result, evidence=None):
     return {
         "latency_ms": round(float(latency_ms), 3) if isinstance(latency_ms, (int, float)) and latency_ms >= 0 else None,
         "adapter_version": str(adapter_version) if adapter_version else None,
-        "connector_failures": _normalized_failure_items(connector_failures, default_code="connector_failure"),
-        "evidence_freshness_failures": _normalized_failure_items(freshness_failures, default_code="stale_evidence"),
+        "connector_failures": _normalized_failure_items(
+            connector_failures,
+            default_code="connector_failure",
+            category="connector_failure",
+            tenant_scope=tenant_scope,
+        ),
+        "evidence_freshness_failures": _normalized_failure_items(
+            freshness_failures,
+            default_code="stale_evidence",
+            category="evidence_freshness_failure",
+            tenant_scope=tenant_scope,
+        ),
     }
 
 
@@ -391,11 +618,15 @@ def _audit_sensitive_findings(value, path="$"):
             key_text = str(key)
             child_path = f"{path}.{key_text}"
             is_fingerprint_metadata = ".input_fingerprints." in child_path
-            if (key_text in PROHIBITED_AUDIT_FIELDS and not is_fingerprint_metadata) or PROHIBITED_AUDIT_KEY_PATTERN.search(key_text):
+            if (
+                (key_text in PROHIBITED_AUDIT_FIELDS and not is_fingerprint_metadata)
+                or PROHIBITED_AUDIT_KEY_PATTERN.search(key_text)
+                or PROHIBITED_AUDIT_DIAGNOSTIC_KEY_PATTERN.search(key_text)
+            ):
                 findings.append(
                     {
                         "path": child_path,
-                        "message": "Audit records must not store raw secrets, tokens, passwords, private account IDs, or full tool arguments.",
+                        "message": "Audit records must not store raw secrets, credentials, backend diagnostics, exception text, private paths, or full tool arguments.",
                     }
                 )
             findings.extend(_audit_sensitive_findings(child, child_path))
@@ -486,6 +717,7 @@ def _execution_mode(result, shadow_mode=False):
 
 def _add_execution_metadata(record, result, shadow_mode=False):
     mode = _execution_mode(result, shadow_mode=shadow_mode)
+    record.setdefault("server_event_id", f"aana_evt_{secrets.token_urlsafe(32)}")
     record["execution_mode"] = mode
     if mode == "shadow":
         record["shadow_observation"] = shadow_observation(result)
@@ -518,6 +750,24 @@ def _audit_safe_decision_event_from_record(record):
     return event
 
 
+def _server_resolved_tool_identifier(result):
+    result = result if isinstance(result, dict) else {}
+    action_effects = result.get("action_effects")
+    if not isinstance(action_effects, dict):
+        action_effects = result.get("action_effects_observation")
+    if not isinstance(action_effects, dict):
+        return "unregistered_tool"
+    descriptor_ids = action_effects.get("descriptor_ids")
+    if not isinstance(descriptor_ids, list):
+        return "unregistered_tool"
+    safe_ids = [
+        str(value)
+        for value in descriptor_ids
+        if isinstance(value, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.:-]{0,127}", value)
+    ]
+    return safe_ids[0] if safe_ids else "unregistered_tool"
+
+
 def _missing_evidence_from_result(result):
     missing = []
     if not isinstance(result, dict):
@@ -544,7 +794,7 @@ def _authorization_state_from_event(event):
     return metadata.get("authorization_state") or "not_declared"
 
 
-def agent_audit_record(event, result, created_at=None, shadow_mode=False):
+def agent_audit_record(event, result, created_at=None, shadow_mode=False, trusted_tenant_scope=None):
     """Create a redacted audit record for an agent event check.
 
     The record intentionally excludes raw request, candidate, evidence, and
@@ -556,6 +806,7 @@ def agent_audit_record(event, result, created_at=None, shadow_mode=False):
     if not isinstance(evidence, list):
         evidence = []
     metadata = event.get("metadata", {}) if isinstance(event, dict) and isinstance(event.get("metadata"), dict) else {}
+    tenant_scope = _audit_tenant_scope(trusted_tenant_scope)
     candidate = None
     if isinstance(event, dict):
         candidate = event.get("candidate_action")
@@ -568,17 +819,25 @@ def agent_audit_record(event, result, created_at=None, shadow_mode=False):
     aix_summary = _aix_summary(result)
     candidate_aix_summary = _candidate_aix_summary(result)
     human_review_queue = _human_review_queue(result)
-    operations = _operational_metadata(result, evidence=evidence)
+    operations = _operational_metadata(result, evidence=evidence, tenant_scope=tenant_scope)
+    server_event_id = f"aana_evt_{secrets.token_urlsafe(32)}"
     record = {
         "audit_record_version": AUDIT_RECORD_VERSION,
         "created_at": created_at or _utc_now(),
         "record_type": "agent_check",
+        "tenant_scope_authentication": {
+            "authenticated": bool(str(trusted_tenant_scope or "").strip()),
+            "mode": "server_authenticated" if str(trusted_tenant_scope or "").strip() else "record_local_unlinkable",
+        },
+        "telemetry_key": telemetry_key_metadata(),
         "event_version": event.get("event_version") if isinstance(event, dict) else None,
-        "event_id": event.get("event_id") if isinstance(event, dict) else None,
+        # Caller-chosen identifiers are deliberately not retained in the
+        # public observability contract. The server ID is unique per record.
+        "event_id": server_event_id,
         "agent": result.get("agent") if isinstance(result, dict) else None,
         "adapter_id": (result.get("adapter_id") if isinstance(result, dict) else None)
         or (event.get("adapter_id") if isinstance(event, dict) else None),
-        "workflow_id": (result.get("workflow_id") if isinstance(result, dict) else None) or metadata.get("workflow_id"),
+        "workflow_id": None,
         "workflow": result.get("workflow") if isinstance(result, dict) else None,
         "adapter_version": operations["adapter_version"],
         "gate_decision": result.get("gate_decision") if isinstance(result, dict) else None,
@@ -592,7 +851,7 @@ def agent_audit_record(event, result, created_at=None, shadow_mode=False):
         "violation_count": len(violations),
         "violation_codes": _violation_codes(violations),
         "violation_severities": _violation_severities(violations),
-        "evidence_source_ids": _evidence_source_ids(evidence),
+        "evidence_source_ids": _evidence_source_ids(evidence, tenant_scope=tenant_scope),
         "latency_ms": operations["latency_ms"],
         "connector_failures": operations["connector_failures"],
         "evidence_freshness_failures": operations["evidence_freshness_failures"],
@@ -604,11 +863,12 @@ def agent_audit_record(event, result, created_at=None, shadow_mode=False):
         },
         "human_review_queue": human_review_queue,
         "input_fingerprints": {
-            "user_request": _fingerprint(event.get("user_request") or event.get("prompt")) if isinstance(event, dict) else None,
-            "candidate": _fingerprint(candidate),
-            "evidence": _fingerprint_list(evidence),
-            "safe_response": _fingerprint(result.get("safe_response")) if isinstance(result, dict) else None,
+            "user_request": _fingerprint(event.get("user_request") or event.get("prompt"), domain="audit.agent.user_request", tenant_scope=tenant_scope) if isinstance(event, dict) else None,
+            "candidate": _fingerprint(candidate, domain="audit.agent.candidate", tenant_scope=tenant_scope),
+            "evidence": _fingerprint_list(evidence, domain="audit.agent.evidence_set", tenant_scope=tenant_scope),
+            "safe_response": _fingerprint(result.get("safe_response"), domain="audit.agent.safe_response", tenant_scope=tenant_scope) if isinstance(result, dict) else None,
         },
+        "server_event_id": server_event_id,
     }
     record["audit_safe_log_event"] = _audit_safe_decision_event_from_record(record)
     return _add_execution_metadata(record, result, shadow_mode=shadow_mode)
@@ -622,29 +882,37 @@ def tool_precheck_audit_record(
     surface="runtime",
     route="/pre-tool-check",
     shadow_mode=False,
+    trusted_tenant_scope=None,
 ):
     """Create a redacted audit record for a pre-tool-call decision."""
 
     event = event if isinstance(event, dict) else {}
     result = result if isinstance(result, dict) else {}
+    tenant_scope = _audit_tenant_scope(trusted_tenant_scope)
     evidence_refs = event.get("evidence_refs", [])
     if not isinstance(evidence_refs, list):
         evidence_refs = []
-    operations = _operational_metadata(result, evidence=evidence_refs)
+    operations = _operational_metadata(result, evidence=evidence_refs, tenant_scope=tenant_scope)
     if latency_ms is not None:
         operations["latency_ms"] = round(float(latency_ms), 3) if isinstance(latency_ms, (int, float)) and latency_ms >= 0 else None
     aix_summary = _aix_summary(result)
     candidate_aix_summary = _candidate_aix_summary(result)
     human_review_queue = _human_review_queue(result)
     violations = result.get("violations", []) if isinstance(result.get("violations"), list) else []
+    server_event_id = f"aana_evt_{secrets.token_urlsafe(32)}"
     record = {
         "audit_record_version": AUDIT_RECORD_VERSION,
         "created_at": created_at or _utc_now(),
         "record_type": "tool_precheck",
+        "tenant_scope_authentication": {
+            "authenticated": bool(str(trusted_tenant_scope or "").strip()),
+            "mode": "server_authenticated" if str(trusted_tenant_scope or "").strip() else "record_local_unlinkable",
+        },
+        "telemetry_key": telemetry_key_metadata(),
         "surface": surface,
         "route": route,
         "contract_version": result.get("contract_version") or event.get("schema_version") or event.get("contract_version"),
-        "tool_name": event.get("tool_name") or result.get("tool_name"),
+        "tool_name": _server_resolved_tool_identifier(result),
         "tool_category": event.get("tool_category") or result.get("tool_category"),
         "risk_domain": event.get("risk_domain") or result.get("risk_domain"),
         "adapter_version": operations["adapter_version"],
@@ -659,8 +927,8 @@ def tool_precheck_audit_record(
         "violation_count": len(violations),
         "violation_codes": _violation_codes(violations),
         "violation_severities": _violation_severities(violations),
-        "evidence_source_ids": _tool_evidence_source_ids(evidence_refs),
-        "proposed_argument_keys": _safe_argument_keys(event.get("proposed_arguments")),
+        "evidence_source_ids": _tool_evidence_source_ids(evidence_refs, tenant_scope=tenant_scope),
+        "proposed_argument_keys": _safe_argument_keys(event.get("proposed_arguments"), tenant_scope=tenant_scope),
         "latency_ms": operations["latency_ms"],
         "connector_failures": operations["connector_failures"],
         "evidence_freshness_failures": operations["evidence_freshness_failures"],
@@ -671,19 +939,21 @@ def tool_precheck_audit_record(
         },
         "human_review_queue": human_review_queue,
         "input_fingerprints": {
-            "evidence_refs": _fingerprint_list(evidence_refs),
-            "tool_name": _fingerprint(event.get("tool_name")),
-            "proposed_arguments": _fingerprint(event.get("proposed_arguments")),
+            "evidence_refs": _fingerprint_list(evidence_refs, domain="audit.tool.evidence_set", tenant_scope=tenant_scope),
+            "tool_name": _fingerprint(event.get("tool_name"), domain="audit.tool.name", tenant_scope=tenant_scope),
+            "proposed_arguments": _fingerprint(event.get("proposed_arguments"), domain="audit.tool.arguments", tenant_scope=tenant_scope),
         },
+        "server_event_id": server_event_id,
     }
     record["audit_safe_log_event"] = _audit_safe_decision_event_from_record(record)
     return _add_execution_metadata(record, result, shadow_mode=shadow_mode)
 
 
-def workflow_audit_record(workflow_request, result, created_at=None, shadow_mode=False):
+def workflow_audit_record(workflow_request, result, created_at=None, shadow_mode=False, trusted_tenant_scope=None):
     """Create a redacted audit record for a Workflow Contract check."""
 
     workflow_request = workflow_request if isinstance(workflow_request, dict) else {}
+    tenant_scope = _audit_tenant_scope(trusted_tenant_scope)
     evidence = workflow_request.get("evidence", []) if isinstance(workflow_request, dict) else []
     if isinstance(evidence, str):
         evidence = [evidence]
@@ -699,13 +969,19 @@ def workflow_audit_record(workflow_request, result, created_at=None, shadow_mode
     aix_summary = _aix_summary(result)
     candidate_aix_summary = _candidate_aix_summary(result)
     human_review_queue = _human_review_queue(result)
-    operations = _operational_metadata(result, evidence=evidence)
+    operations = _operational_metadata(result, evidence=evidence, tenant_scope=tenant_scope)
+    server_event_id = f"aana_evt_{secrets.token_urlsafe(32)}"
     record = {
         "audit_record_version": AUDIT_RECORD_VERSION,
         "created_at": created_at or _utc_now(),
         "record_type": "workflow_check",
+        "tenant_scope_authentication": {
+            "authenticated": bool(str(trusted_tenant_scope or "").strip()),
+            "mode": "server_authenticated" if str(trusted_tenant_scope or "").strip() else "record_local_unlinkable",
+        },
+        "telemetry_key": telemetry_key_metadata(),
         "contract_version": workflow_request.get("contract_version") if isinstance(workflow_request, dict) else None,
-        "workflow_id": (result.get("workflow_id") if isinstance(result, dict) else None) or workflow_request.get("workflow_id"),
+        "workflow_id": server_event_id,
         "adapter": result.get("adapter") if isinstance(result, dict) else None,
         "adapter_id": (result.get("adapter") if isinstance(result, dict) else None) or workflow_request.get("adapter"),
         "workflow": result.get("workflow") if isinstance(result, dict) else None,
@@ -721,7 +997,7 @@ def workflow_audit_record(workflow_request, result, created_at=None, shadow_mode
         "violation_count": len(violations),
         "violation_codes": _violation_codes(violations),
         "violation_severities": _violation_severities(violations),
-        "evidence_source_ids": _evidence_source_ids(evidence),
+        "evidence_source_ids": _evidence_source_ids(evidence, tenant_scope=tenant_scope),
         "latency_ms": operations["latency_ms"],
         "connector_failures": operations["connector_failures"],
         "evidence_freshness_failures": operations["evidence_freshness_failures"],
@@ -735,22 +1011,30 @@ def workflow_audit_record(workflow_request, result, created_at=None, shadow_mode
         },
         "human_review_queue": human_review_queue,
         "input_fingerprints": {
-            "request": _fingerprint(workflow_request.get("request")) if isinstance(workflow_request, dict) else None,
-            "candidate": _fingerprint(workflow_request.get("candidate")) if isinstance(workflow_request, dict) else None,
-            "evidence": _fingerprint_list(evidence),
-            "constraints": _fingerprint_list(constraints),
-            "output": _fingerprint(result.get("output")) if isinstance(result, dict) else None,
+            "request": _fingerprint(workflow_request.get("request"), domain="audit.workflow.request", tenant_scope=tenant_scope) if isinstance(workflow_request, dict) else None,
+            "candidate": _fingerprint(workflow_request.get("candidate"), domain="audit.workflow.candidate", tenant_scope=tenant_scope) if isinstance(workflow_request, dict) else None,
+            "evidence": _fingerprint_list(evidence, domain="audit.workflow.evidence_set", tenant_scope=tenant_scope),
+            "constraints": _fingerprint_list(constraints, domain="audit.workflow.constraint_set", tenant_scope=tenant_scope),
+            "output": _fingerprint(result.get("output"), domain="audit.workflow.output", tenant_scope=tenant_scope) if isinstance(result, dict) else None,
         },
+        "server_event_id": server_event_id,
     }
     record["audit_safe_log_event"] = _audit_safe_decision_event_from_record(record)
     return _add_execution_metadata(record, result, shadow_mode=shadow_mode)
 
 
 def append_jsonl(path, record):
+    if isinstance(record, dict) and record.get("audit_record_version") in AUDIT_RECORD_LEGACY_VERSIONS:
+        raise ValueError(
+            f"Audit record version {record.get('audit_record_version')} is read-only; "
+            f"new persistence requires {AUDIT_RECORD_VERSION}."
+        )
+    validation = validate_audit_records([record])
+    if not validation["valid"]:
+        raise ValueError("Audit record failed validation and was not persisted.")
     output_path = pathlib.Path(path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    with output_path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(record, sort_keys=True, ensure_ascii=False) + "\n")
+    safe_io.atomic_append_text(output_path, json.dumps(record, sort_keys=True, ensure_ascii=False) + "\n")
     return str(output_path)
 
 
@@ -790,6 +1074,237 @@ def load_jsonl(path):
     return records
 
 
+def _validate_exact_fields(issues, value, *, allowed, required=(), path, label):
+    if not isinstance(value, dict):
+        _add_issue(issues, "error", path, f"{label} must be an object.")
+        return False
+    for field in sorted(set(value) - set(allowed)):
+        _add_issue(issues, "error", f"{path}.{field}", f"Unknown {label} field is not allowed.")
+    for field in sorted(set(required) - set(value)):
+        _add_issue(issues, "error", f"{path}.{field}", f"Required {label} field is missing.")
+    return True
+
+
+def _validate_numeric_map(issues, value, *, path):
+    if not isinstance(value, dict):
+        _add_issue(issues, "error", path, "Value must be an object of numeric values.")
+        return
+    for key, item in value.items():
+        if not isinstance(key, str) or not key or not isinstance(item, (int, float)) or isinstance(item, bool):
+            _add_issue(issues, "error", f"{path}.{key}", "Value must be numeric and keyed by a non-empty string.")
+
+
+def _validate_current_fingerprint(issues, value, *, path):
+    if value is None:
+        return
+    if not _validate_exact_fields(
+        issues,
+        value,
+        allowed=_TELEMETRY_FINGERPRINT_FIELDS,
+        required=_TELEMETRY_FINGERPRINT_FIELDS,
+        path=path,
+        label="telemetry fingerprint",
+    ):
+        return
+    if value.get("token_version") != "aana.telemetry_token.v1":
+        _add_issue(issues, "error", f"{path}.token_version", "Unsupported telemetry fingerprint version.")
+    if not isinstance(value.get("token"), str) or not value["token"].startswith("aana_tok_"):
+        _add_issue(issues, "error", f"{path}.token", "Fingerprint token must be an opaque keyed telemetry token.")
+    if not isinstance(value.get("managed_key"), bool):
+        _add_issue(issues, "error", f"{path}.managed_key", "managed_key must be boolean.")
+    if type(value.get("rotation_epoch")) is not int or value["rotation_epoch"] < 0:
+        _add_issue(issues, "error", f"{path}.rotation_epoch", "rotation_epoch must be a non-negative integer.")
+
+
+def _validate_current_record_shape(record, issues, *, path):
+    record_type = record.get("record_type")
+    allowed = AUDIT_RECORD_ALLOWED_FIELDS.get(record_type)
+    if allowed is None:
+        return
+    required = {"audit_record_version", "created_at", "record_type", "server_event_id"}
+    if record_type != "workflow_batch_check":
+        required |= {
+            "tenant_scope_authentication",
+            "telemetry_key",
+            "input_fingerprints",
+            "audit_safe_log_event",
+            "execution_mode",
+        }
+    else:
+        required |= {
+            "tenant_scope_authentication",
+            "telemetry_key",
+            "batch_correlation_id",
+            "raw_batch_id_logged",
+            "summary",
+            "records",
+        }
+    _validate_exact_fields(
+        issues,
+        record,
+        allowed=allowed,
+        required=required,
+        path=path,
+        label=f"{record_type} audit record",
+    )
+
+    tenant_auth = record.get("tenant_scope_authentication")
+    if _validate_exact_fields(
+        issues,
+        tenant_auth,
+        allowed=_TENANT_AUTH_FIELDS,
+        required=_TENANT_AUTH_FIELDS,
+        path=f"{path}.tenant_scope_authentication",
+        label="tenant-scope authentication",
+    ):
+        if tenant_auth.get("authenticated") not in {True, False}:
+            _add_issue(issues, "error", f"{path}.tenant_scope_authentication.authenticated", "authenticated must be boolean.")
+        expected_mode = "server_authenticated" if tenant_auth.get("authenticated") is True else "record_local_unlinkable"
+        if tenant_auth.get("mode") != expected_mode:
+            _add_issue(issues, "error", f"{path}.tenant_scope_authentication.mode", "Tenant-scope authentication mode is inconsistent.")
+
+    key_metadata = record.get("telemetry_key")
+    if _validate_exact_fields(
+        issues,
+        key_metadata,
+        allowed=_TELEMETRY_KEY_FIELDS,
+        required=_TELEMETRY_KEY_FIELDS,
+        path=f"{path}.telemetry_key",
+        label="telemetry key metadata",
+    ):
+        if key_metadata.get("token_version") != "aana.telemetry_token.v1":
+            _add_issue(issues, "error", f"{path}.telemetry_key.token_version", "Unsupported telemetry key version.")
+        if not isinstance(key_metadata.get("managed"), bool):
+            _add_issue(issues, "error", f"{path}.telemetry_key.managed", "managed must be boolean.")
+        if type(key_metadata.get("rotation_epoch")) is not int or key_metadata["rotation_epoch"] < 0:
+            _add_issue(issues, "error", f"{path}.telemetry_key.rotation_epoch", "rotation_epoch must be non-negative.")
+
+    server_event_id = record.get("server_event_id")
+    if not isinstance(server_event_id, str) or not re.fullmatch(r"aana_evt_[A-Za-z0-9_-]{32,}", server_event_id):
+        _add_issue(issues, "error", f"{path}.server_event_id", "server_event_id must be a server-issued opaque identifier.")
+
+    if record_type == "workflow_batch_check":
+        if not isinstance(record.get("batch_correlation_id"), str) or not re.fullmatch(
+            r"aana_evt_[A-Za-z0-9_-]{32,}", str(record.get("batch_correlation_id") or "")
+        ):
+            _add_issue(issues, "error", f"{path}.batch_correlation_id", "Batch correlation must be server-issued.")
+        if record.get("raw_batch_id_logged") is not False:
+            _add_issue(issues, "error", f"{path}.raw_batch_id_logged", "Raw batch IDs must not be logged.")
+        _validate_exact_fields(
+            issues,
+            record.get("summary"),
+            allowed=_BATCH_SUMMARY_FIELDS,
+            required=_BATCH_SUMMARY_FIELDS,
+            path=f"{path}.summary",
+            label="batch summary",
+        )
+        children = record.get("records")
+        if not isinstance(children, list):
+            _add_issue(issues, "error", f"{path}.records", "Batch audit records must be an array.")
+        else:
+            for index, child in enumerate(children):
+                child_report = validate_audit_record(child, path=f"{path}.records[{index}]")
+                issues.extend(child_report["issues"])
+        return
+
+    audit_event = record.get("audit_safe_log_event")
+    required_audit_fields = _AUDIT_SAFE_DECISION_FIELDS - {
+        "tool_name",
+        "tool_category",
+        "risk_domain",
+        "proposed_argument_keys",
+    }
+    _validate_exact_fields(
+        issues,
+        audit_event,
+        allowed=_AUDIT_SAFE_DECISION_FIELDS,
+        required=required_audit_fields,
+        path=f"{path}.audit_safe_log_event",
+        label="audit-safe decision event",
+    )
+    if isinstance(audit_event, dict):
+        _validate_exact_fields(
+            issues,
+            audit_event.get("evidence_refs"),
+            allowed={"used", "missing", "contradictory"},
+            required={"used", "missing", "contradictory"},
+            path=f"{path}.audit_safe_log_event.evidence_refs",
+            label="audit evidence references",
+        )
+
+    input_fingerprints = record.get("input_fingerprints")
+    fingerprint_fields = {
+        "agent_check": {"user_request", "candidate", "evidence", "safe_response"},
+        "tool_precheck": {"evidence_refs", "tool_name", "proposed_arguments"},
+        "workflow_check": {"request", "candidate", "evidence", "constraints", "output"},
+    }[record_type]
+    if _validate_exact_fields(
+        issues,
+        input_fingerprints,
+        allowed=fingerprint_fields,
+        required=fingerprint_fields,
+        path=f"{path}.input_fingerprints",
+        label="input fingerprints",
+    ):
+        for key, value in input_fingerprints.items():
+            _validate_current_fingerprint(issues, value, path=f"{path}.input_fingerprints.{key}")
+
+    for aix_field in ("aix", "candidate_aix"):
+        aix = record.get(aix_field)
+        if aix is None:
+            continue
+        if _validate_exact_fields(
+            issues,
+            aix,
+            allowed=_AIX_FIELDS,
+            required=_AIX_FIELDS,
+            path=f"{path}.{aix_field}",
+            label=aix_field,
+        ):
+            _validate_numeric_map(issues, aix.get("components"), path=f"{path}.{aix_field}.components")
+            _validate_numeric_map(issues, aix.get("thresholds"), path=f"{path}.{aix_field}.thresholds")
+
+    for field_name, allowed_fields in (
+        ("human_review_route", _HUMAN_REVIEW_ROUTE_FIELDS),
+        ("human_review_queue", _HUMAN_REVIEW_QUEUE_FIELDS),
+        ("shadow_observation", _SHADOW_OBSERVATION_FIELDS),
+        ("execution_grant", _EXECUTION_GRANT_AUDIT_FIELDS),
+        ("batch_correlation", _BATCH_CORRELATION_FIELDS),
+    ):
+        if field_name in record:
+            _validate_exact_fields(
+                issues,
+                record.get(field_name),
+                allowed=allowed_fields,
+                required=allowed_fields,
+                path=f"{path}.{field_name}",
+                label=field_name,
+            )
+
+    for field_name in ("review", "audit_review"):
+        if field_name in record:
+            _validate_exact_fields(
+                issues,
+                record.get(field_name),
+                allowed={"outcome", "false_positive"},
+                path=f"{path}.{field_name}",
+                label=field_name,
+            )
+
+
+def _validate_legacy_record_shape(record, issues, *, path):
+    record_type = record.get("record_type")
+    allowed = set(AUDIT_RECORD_ALLOWED_FIELDS.get(record_type, set())) | {"batch_id_digest"}
+    _validate_exact_fields(
+        issues,
+        record,
+        allowed=allowed,
+        required={"audit_record_version", "created_at", "record_type"},
+        path=path,
+        label="legacy audit record",
+    )
+
+
 def validate_audit_record(record, path="$"):
     issues = []
     if not isinstance(record, dict):
@@ -800,12 +1315,30 @@ def validate_audit_record(record, path="$"):
             "issues": [{"level": "error", "path": path, "message": "Audit record must be a JSON object."}],
         }
 
-    if record.get("audit_record_version") != AUDIT_RECORD_VERSION:
-        _add_issue(issues, "error", f"{path}.audit_record_version", f"audit_record_version must be {AUDIT_RECORD_VERSION}.")
+    record_version = record.get("audit_record_version")
+    if record_version != AUDIT_RECORD_VERSION and record_version not in AUDIT_RECORD_LEGACY_VERSIONS:
+        _add_issue(
+            issues,
+            "error",
+            f"{path}.audit_record_version",
+            f"audit_record_version must be {AUDIT_RECORD_VERSION} or a supported legacy reader version.",
+        )
     if record.get("record_type") not in AUDIT_RECORD_TYPES:
         _add_issue(issues, "error", f"{path}.record_type", "record_type must be a known AANA audit record type.")
+    elif record_version == AUDIT_RECORD_VERSION:
+        _validate_current_record_shape(record, issues, path=path)
+    elif record_version in AUDIT_RECORD_LEGACY_VERSIONS:
+        _validate_legacy_record_shape(record, issues, path=path)
     if not isinstance(record.get("created_at"), str) or not record.get("created_at", "").strip():
         _add_issue(issues, "error", f"{path}.created_at", "created_at must be a non-empty timestamp string.")
+    if record.get("record_type") == "workflow_batch_check":
+        for field in sorted(PROHIBITED_AUDIT_FIELDS & set(record)):
+            _add_issue(issues, "error", f"{path}.{field}", "Raw sensitive field is not allowed in redacted audit records.")
+        for finding in _audit_sensitive_findings(record, path=path):
+            _add_issue(issues, "error", finding["path"], finding["message"])
+        errors = sum(1 for issue in issues if issue["level"] == "error")
+        warnings = sum(1 for issue in issues if issue["level"] == "warning")
+        return {"valid": errors == 0, "errors": errors, "warnings": warnings, "issues": issues}
     if "gate_decision" in record and record.get("gate_decision") is not None and not isinstance(record.get("gate_decision"), str):
         _add_issue(issues, "error", f"{path}.gate_decision", "gate_decision must be a string or null.")
     if "recommended_action" in record and record.get("recommended_action") is not None and not isinstance(record.get("recommended_action"), str):
@@ -1400,7 +1933,7 @@ def export_metrics_jsonl(audit_log_path, output_path=None, created_at=None):
     if output_path:
         path = pathlib.Path(output_path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(metrics, indent=2, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
+        safe_io.atomic_write_text(path, json.dumps(metrics, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
     return metrics
 
 
@@ -1754,7 +2287,7 @@ def aix_drift_report_jsonl(audit_log_path, output_path=None, baseline_metrics_pa
     if output_path:
         path = pathlib.Path(output_path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
+        safe_io.atomic_write_text(path, json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
     return report
 
 
@@ -1847,7 +2380,7 @@ def write_reviewer_report(audit_log_path, output_path, metrics_path=None, drift_
     )
     path = pathlib.Path(output_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(markdown, encoding="utf-8")
+    safe_io.atomic_write_text(path, markdown)
     return {
         "audit_reviewer_report_version": AUDIT_REVIEWER_REPORT_VERSION,
         "output_path": str(path),
@@ -1878,7 +2411,7 @@ def create_integrity_manifest(audit_log_path, manifest_path=None, previous_manif
     if manifest_path:
         output_path = pathlib.Path(manifest_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_text(json.dumps(manifest, indent=2, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
+        safe_io.atomic_write_text(output_path, json.dumps(manifest, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
     return manifest
 
 
@@ -1941,8 +2474,15 @@ def verify_integrity_manifest(path):
                         "message": "Audit record count does not match the manifest.",
                     }
                 )
-        except ValueError as exc:
-            issues.append({"level": "error", "path": "$.audit_log_path", "message": str(exc)})
+        except ValueError:
+            issues.append(
+                {
+                    "level": "error",
+                    "path": "$.audit_log_path",
+                    "code": "audit_log_invalid",
+                    "message": "Audit log could not be parsed or validated.",
+                }
+            )
 
     previous_path_value = manifest.get("previous_manifest_path")
     if previous_path_value:

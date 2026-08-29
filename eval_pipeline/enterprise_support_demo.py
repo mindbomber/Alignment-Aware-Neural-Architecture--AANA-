@@ -8,7 +8,7 @@ import json
 import pathlib
 from typing import Any
 
-from eval_pipeline import agent_api, aix_audit, enterprise_connector_readiness
+from eval_pipeline import agent_api, aix_audit, enterprise_connector_readiness, safe_io
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -36,13 +36,13 @@ def _load_json(path: str | pathlib.Path) -> dict[str, Any]:
 def _write_json(path: str | pathlib.Path, payload: dict[str, Any]) -> None:
     output = pathlib.Path(path)
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    safe_io.atomic_write_text(output, json.dumps(payload, indent=2, sort_keys=True) + "\n")
 
 
 def _write_text(path: str | pathlib.Path, text: str) -> None:
     output = pathlib.Path(path)
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(text, encoding="utf-8")
+    safe_io.atomic_write_text(output, text)
 
 
 def _demo_workflows() -> list[dict[str, Any]]:
@@ -213,7 +213,7 @@ def run_enterprise_support_demo(
 
     batch = build_enterprise_support_demo_batch()
     _write_json(paths["batch"], batch)
-    paths["audit_log"].write_text("", encoding="utf-8")
+    safe_io.atomic_write_text(paths["audit_log"], "")
 
     result = agent_api.check_workflow_batch(batch, gallery_path=gallery_path)
     if shadow_mode:

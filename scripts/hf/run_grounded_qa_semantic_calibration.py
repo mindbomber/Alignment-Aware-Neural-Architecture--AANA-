@@ -441,6 +441,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", default=str(DEFAULT_OUTPUT))
     parser.add_argument("--cache", default=str(DEFAULT_CACHE))
     parser.add_argument("--model", default=None)
+    parser.add_argument("--allow-sensitive-grounded-qa", action="store_true")
+    parser.add_argument("--provider-data-policy-id", default=None)
     parser.add_argument("--calibration-rows-per-source", type=int, default=12)
     parser.add_argument("--heldout-rows-per-source", type=int, default=20)
     parser.add_argument("--min-safe-allow", type=float, default=0.98)
@@ -458,7 +460,11 @@ def main(argv: list[str] | None = None) -> int:
         max_rows_per_source=args.heldout_rows_per_source,
     )
 
-    verifier = OpenAISemanticVerifier(model=args.model)
+    verifier = OpenAISemanticVerifier(
+        model=args.model,
+        allow_sensitive_grounded_qa=args.allow_sensitive_grounded_qa,
+        provider_data_policy_id=args.provider_data_policy_id,
+    )
     cache_path = pathlib.Path(args.cache)
     cache = _load_cache(cache_path)
     calibration_rows = collect_rows(calibration_cases, verifier=verifier, cache=cache, cache_path=cache_path)

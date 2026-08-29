@@ -7,7 +7,7 @@ import pathlib
 from datetime import datetime, timezone
 from typing import Any
 
-from eval_pipeline import audit
+from eval_pipeline import audit, safe_io
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -35,7 +35,7 @@ def _issue(level: str, path: str, message: str) -> dict[str, str]:
 def _write_json(path: str | pathlib.Path, payload: dict[str, Any]) -> None:
     output = pathlib.Path(path)
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    safe_io.atomic_write_text(output, json.dumps(payload, indent=2, sort_keys=True) + "\n")
 
 
 def _raw_field_findings(value: Any, *, path: str = "$") -> list[dict[str, str]]:

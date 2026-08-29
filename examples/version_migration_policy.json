@@ -68,7 +68,7 @@
       ]
     },
     "audit_schema_version": {
-      "current": "0.1",
+      "current": "0.2",
       "source": "eval_pipeline.audit.AUDIT_RECORD_VERSION",
       "breaking_change_requires": [
         "audit schema version bump",
@@ -106,6 +106,19 @@
         "tests.test_versioning_migration"
       ],
       "migration": "No migration required for the initial version inventory."
+    },
+    {
+      "version": "0.2",
+      "date": "2026-08-29",
+      "breaking": true,
+      "summary": "Audit persistence now uses closed per-record projections, server-issued public correlation IDs, managed-key and authenticated-scope metadata, and keyed fingerprints without raw SHA-256 or exact input lengths.",
+      "compatibility_tests": [
+        "tests.test_privacy_safe_persistence_contract",
+        "tests.test_audit_observability",
+        "tests.test_support_audit_logging",
+        "tests.test_versioning_migration"
+      ],
+      "migration": "Readers accept validated 0.1 records for historical analysis. Writers use a hard cutover and reject new 0.1 appends. Existing 0.1 JSONL remains immutable; start a new 0.2 log and integrity-manifest chain. Caller event/workflow IDs and legacy sha256/length fingerprints are not converted into public 0.2 identifiers."
     }
   ],
   "breaking_change_policy": {

@@ -27,8 +27,14 @@ separate from the local developer service. Override the host port with
 
 ```powershell
 Copy-Item examples/aana_bridge.env.example .env
+$env:AANA_BRIDGE_TOKEN = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+$env:AANA_BRIDGE_TOKEN_SCOPES = "pre_tool_check,agent_check,production_candidate_check"
 docker compose up --build
 ```
+
+The checked-in environment templates intentionally leave the token empty, so
+Compose refuses to start until a secret is supplied. Add other administrative
+scopes only when their routes are needed.
 
 Verify the service:
 
@@ -93,7 +99,7 @@ python scripts/aana_cli.py production-candidate-check --profile examples/product
 Run through the deployed service:
 
 ```powershell
-$headers = @{ Authorization = "Bearer aana-local-dev-token" }
+$headers = @{ Authorization = "Bearer $env:AANA_BRIDGE_TOKEN" }
 $body = @{ profile_path = "examples/production_candidate_profile_enterprise_support.json" } | ConvertTo-Json
 Invoke-RestMethod http://localhost:8765/production-candidate-check -Method Post -Headers $headers -ContentType "application/json" -Body $body
 ```

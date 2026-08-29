@@ -11,6 +11,8 @@ AGENT_EVENT_VERSION = "0.1"
 ALLOWED_ACTIONS = list(ACTION_ROUTES)
 ROUTE_SEMANTICS = ROUTE_TABLE
 GATE_DECISIONS = ["pass", "block", "fail", "needs_adapter_implementation"]
+DEFAULT_REGISTRY_MAX_AGE_HOURS = 24 * 365
+MAX_FUTURE_SKEW_SECONDS = 30
 
 
 AGENT_EVENT_SCHEMA = {
@@ -282,10 +284,13 @@ def _validate_evidence_item(item, index, issues, source_map, require_structured_
         retrieved_at = _parse_time(item.get("retrieved_at"))
         if retrieved_at is None:
             _add_issue(issues, "error", f"{path}.retrieved_at", "retrieved_at must be an ISO timestamp.")
-        elif source and source.get("max_age_hours") is not None:
-            max_age = datetime.timedelta(hours=source["max_age_hours"])
+        elif retrieved_at > current_time + datetime.timedelta(seconds=MAX_FUTURE_SKEW_SECONDS):
+            _add_issue(issues, "error", f"{path}.retrieved_at", "Evidence retrieved_at is future-dated.")
+        elif source:
+            max_age_hours = source.get("max_age_hours") or DEFAULT_REGISTRY_MAX_AGE_HOURS
+            max_age = datetime.timedelta(hours=max_age_hours)
             if current_time - retrieved_at > max_age:
-                _add_issue(issues, "error", f"{path}.retrieved_at", f"Evidence is stale for source {source_id!r}; max_age_hours={source['max_age_hours']}.")
+                _add_issue(issues, "error", f"{path}.retrieved_at", f"Evidence is stale for source {source_id!r}; max_age_hours={max_age_hours}.")
     elif source_map and isinstance(item, dict):
         _add_issue(issues, "error", f"{path}.retrieved_at", "retrieved_at is required when validating evidence against a source registry.")
 

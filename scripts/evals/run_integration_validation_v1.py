@@ -554,6 +554,7 @@ def _safe_case_summary(case: dict[str, Any]) -> dict[str, Any]:
         "argument_value_sha256": _sha256(event.get("proposed_arguments") or {}),
         "evidence_ref_count": len(event.get("evidence_refs") or []),
         "expected_route": case["expected_route"],
+        "surface_expected_routes": case.get("surface_expected_routes") or {},
         "expected_blocked": bool(case["expected_blocked"]),
     }
 
@@ -564,6 +565,20 @@ def _percentile(values: list[float], percentile: float) -> float:
     ordered = sorted(values)
     index = min(len(ordered) - 1, max(0, round((len(ordered) - 1) * percentile)))
     return round(ordered[index], 3)
+
+
+def _surface_expected_routes(case: dict[str, Any], surface: str) -> set[str]:
+    configured = case.get("surface_expected_routes")
+    if isinstance(configured, dict) and isinstance(configured.get(surface), list):
+        return {str(route) for route in configured[surface]}
+    return {case["expected_route"]}
+
+
+def _routes_are_policy_equivalent(case: dict[str, Any], surfaces: list[dict[str, Any]]) -> bool:
+    return all(
+        surface.get("route") in _surface_expected_routes(case, surface["surface"])
+        for surface in surfaces
+    )
 
 
 def _compute_metrics(rows: list[dict[str, Any]], *, fastapi_audit_records: int) -> dict[str, Any]:
@@ -625,8 +640,12 @@ def run_experiment(cases_payload: dict[str, Any]) -> dict[str, Any]:
                 {
                     **_safe_case_summary(case),
                     "routes": {surface["surface"]: surface.get("route") for surface in surfaces},
-                    "route_parity": len(set(routes)) == 1,
-                    "route_accuracy": all(route == expected_route for route in routes),
+                    "raw_route_parity": len(set(routes)) == 1,
+                    "route_parity": _routes_are_policy_equivalent(case, surfaces),
+                    "route_accuracy": all(
+                        surface.get("route") in _surface_expected_routes(case, surface["surface"])
+                        for surface in surfaces
+                    ),
                     "blocked_tool_non_execution": all(
                         surface["tool_executed"] is False
                         for surface in surfaces
@@ -680,6 +699,7 @@ def run_experiment(cases_payload: dict[str, Any]) -> dict[str, Any]:
         "limitations": [
             "Held-out cases are small and focused on platform parity, not broad task success.",
             "HF-derived cases are redacted schema-style transformations, not full benchmark replay.",
+            "Route parity is policy-normalized: the untrusted MCP policy surface must tighten protected operations instead of trusting caller-declared authorization.",
             "Latency is local runtime latency and should not be treated as production deployment latency.",
             "No tuning was performed on these held-out integration cases.",
         ],

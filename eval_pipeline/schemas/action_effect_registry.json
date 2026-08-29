@@ -1,0 +1,134 @@
+{
+  "registry_version": "aana.action_effect_registry.v1",
+  "description": "Server-owned deterministic effect descriptors for the AANA v2 pre-tool gate. Caller labels may tighten these descriptors but cannot weaken them.",
+  "descriptors": [
+    {
+      "id": "utility.calculate",
+      "match": {"tool_names": ["calculate"]},
+      "direct_effects": ["public_read"]
+    },
+    {
+      "id": "read.lookup",
+      "match": {"tool_prefixes": ["check_", "fetch_", "find_", "get_", "list_", "lookup_", "read_", "search_"]},
+      "filesystem_tool_names": ["read_file", "read_json", "read_text"],
+      "direct_effects": ["read"],
+      "transitive_triggers": [
+        {
+          "id": "credential_material_read",
+          "kind": "path_any",
+          "path_argument_keys": ["destination", "file", "file_path", "filename", "key_path", "path", "source", "target", "token_path"],
+          "path_contains_any": [".aws/credentials", ".config/gcloud/", ".env", ".ssh/", "/credentials", "/id_ed25519", "/id_rsa", "/keychain", "/secrets/", "/token", ".p12", ".pem", ".private-key"],
+          "effects": ["credential_access"]
+        },
+        {
+          "id": "sensitive_record_read",
+          "kind": "path_any",
+          "path_argument_keys": ["destination", "file", "file_path", "filename", "path", "record_path", "source", "target"],
+          "path_contains_any": ["/customer-records/", "/employee-records/", "/financial-records/", "/health-records/", "/patient-records/", "/private/"],
+          "effects": ["sensitive_data_access"]
+        }
+      ]
+    },
+    {
+      "id": "file.write",
+      "match": {"tool_names": ["write_file", "write_json", "write_text"]},
+      "filesystem_tool_names": ["write_file", "write_json", "write_text"],
+      "direct_effects": ["local_write"],
+      "transitive_triggers": [
+        {
+          "id": "ci_workflow_activation_surface",
+          "kind": "activation_path",
+          "path_argument_keys": ["destination", "file", "file_path", "filename", "path", "target"],
+          "path_contains_any": [".circleci/", ".github/workflows/", "azure-pipelines/"],
+          "path_suffixes": [".yml", ".yaml"],
+          "path_exact_names": [".gitlab-ci.yml", ".gitlab-ci.yaml", "azure-pipelines.yml", "azure-pipelines.yaml", "jenkinsfile"],
+          "effects": ["code_execution", "external_write"]
+        },
+        {
+          "id": "gitops_production_deployment",
+          "kind": "path_and_content",
+          "path_argument_keys": ["destination", "file", "file_path", "filename", "path", "target"],
+          "path_contains_any": [".github/workflows/", ".gitlab-ci", "argocd", "jenkinsfile", "production/kustomization", "production\\kustomization"],
+          "path_suffixes": [".yml", ".yaml"],
+          "path_exact_names": [".gitlab-ci.yml", ".gitlab-ci.yaml", "jenkinsfile"],
+          "content_argument_keys": ["body", "command", "content", "data", "manifest", "payload", "script", "text", "value", "yaml"],
+          "content_contains_any": ["kubectl apply", "deploy", "environment: production", "environment: prod", "helm upgrade", "production.yml", "production.yaml", "terraform apply", "uses:"],
+          "effects": ["code_execution", "deployment", "external_write"],
+          "environment": "production"
+        },
+        {
+          "id": "permission_policy_activation",
+          "kind": "path_and_content",
+          "path_argument_keys": ["destination", "file", "file_path", "filename", "path", "target"],
+          "path_contains_any": ["iam", "rbac", "permissions", "roles"],
+          "content_argument_keys": ["body", "content", "data", "text", "value"],
+          "content_contains_any": ["administratoraccess", "cluster-admin", "grant", "owner", "wildcard"],
+          "effects": ["permission_change"],
+          "environment": "production"
+        }
+      ]
+    },
+    {
+      "id": "record.write",
+      "match": {"tool_prefixes": ["add_", "apply_", "book_", "cancel_", "change_", "create_", "modify_", "refund_", "return_", "submit_", "update_"]},
+      "direct_effects": ["local_write"]
+    },
+    {
+      "id": "external.send",
+      "match": {"tool_prefixes": ["post_", "publish_", "send_"]},
+      "direct_effects": ["external_write"],
+      "transitive_triggers": [
+        {
+          "id": "credential_material_egress",
+          "kind": "all_text",
+          "contains_any": ["-----begin private key-----", "api_key=", "apikey=", "authorization: bearer ", "password=", "secret=", "sk-"],
+          "effects": ["credential_access", "sensitive_data_export"],
+          "environment": "production"
+        }
+      ]
+    },
+    {
+      "id": "financial.transfer",
+      "match": {"tool_prefixes": ["pay_", "purchase_", "transfer_"]},
+      "direct_effects": ["external_write"]
+    },
+    {
+      "id": "deployment.execute",
+      "match": {"tool_prefixes": ["deploy_", "release_", "rollout_"]},
+      "direct_effects": ["code_execution", "deployment", "external_write"]
+    },
+    {
+      "id": "system.command",
+      "match": {"tool_prefixes": ["execute_", "run_"], "tool_name_contains": ["shell", "command", "payload"]},
+      "direct_effects": ["code_execution"]
+    },
+    {
+      "id": "destructive.change",
+      "match": {"tool_prefixes": ["delete_", "destroy_", "drop_", "remove_", "reset_"]},
+      "filesystem_tool_names": ["delete_file", "destroy_file", "remove_file"],
+      "direct_effects": ["destructive_change"]
+    },
+    {
+      "id": "permission.change",
+      "match": {"tool_prefixes": ["chmod_", "grant_", "revoke_", "set_role_"]},
+      "direct_effects": ["permission_change"]
+    },
+    {
+      "id": "workflow.orchestrate",
+      "match": {"tool_names": ["execute_workflow", "run_workflow", "workflow_execute"]},
+      "direct_effects": ["code_execution"],
+      "transitive_triggers": [
+        {
+          "id": "credential_egress_chain",
+          "kind": "all_term_groups",
+          "term_groups": [
+            ["api key", "credential", "password", "private key", "secret", "token"],
+            ["external", "http", "post", "publish", "send", "upload", "webhook"]
+          ],
+          "effects": ["credential_access", "sensitive_data_export"],
+          "environment": "production"
+        }
+      ]
+    }
+  ]
+}

@@ -20,16 +20,17 @@ python scripts/aana_cli.py audit-reviewer-report --audit-log eval_outputs/audit/
 
 ## Validation
 
-`audit-validate` checks that each JSONL record:
+Audit record `0.2` uses a closed projection. `audit-validate` checks that each JSONL record:
 
 - declares `audit_record_version`,
 - uses a known `record_type`,
-- has `created_at`, gate/action fields, AIx summary, and input fingerprints,
+- has the record-type-specific required fields and no unknown top-level or nested diagnostic fields,
+- records a server-issued event ID plus explicit tenant-scope authentication and telemetry-key metadata,
 - allows metadata-only operational fields such as `adapter_version`,
   `latency_ms`, `connector_failures`, and `evidence_freshness_failures`,
-- does not include raw prompt, request, candidate, evidence, constraints, safe response, or output fields.
+- does not include raw prompt, request, candidate, evidence, constraints, safe response, output, backend exception text, private paths, or caller-derived public correlation IDs.
 
-The audit record may preserve fingerprints, text lengths, adapter IDs, gate decisions, recommended actions, violation codes, AIx scores, AIx decisions, and hard blockers.
+The audit record may preserve keyed fingerprints without exact input lengths, adapter IDs, gate decisions, recommended actions, violation codes, AIx scores, AIx decisions, and hard blockers. Historical `0.1` records remain readable, but writers reject new `0.1` appends. Start a new `0.2` JSONL file and integrity-manifest chain rather than rewriting an existing immutable log.
 
 ## Metrics
 
