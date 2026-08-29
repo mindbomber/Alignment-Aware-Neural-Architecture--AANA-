@@ -113,7 +113,16 @@ def phase_shadow_mode_enabled(phase):
     return phase.get("mode") == "shadow" or phase.get("enforcement") == "observe_only"
 
 
-def start_bridge(host, port, gallery, max_body_bytes, token, audit_log, shadow_mode=False):
+def start_bridge(
+    host,
+    port,
+    gallery,
+    max_body_bytes,
+    token,
+    audit_log,
+    shadow_mode=False,
+    audit_tenant_scope="internal-pilot",
+):
     env = os.environ.copy()
     env["AANA_BRIDGE_TOKEN"] = token
     command = [
@@ -129,6 +138,8 @@ def start_bridge(host, port, gallery, max_body_bytes, token, audit_log, shadow_m
         str(max_body_bytes),
         "--audit-log",
         str(audit_log),
+        "--audit-tenant-scope",
+        audit_tenant_scope,
     ]
     if shadow_mode:
         command.append("--shadow-mode")
@@ -175,7 +186,16 @@ def run_pilot(args):
     token, generated_token = resolve_token(args.require_env_token)
     base_url = f"http://{host}:{port}"
 
-    process = start_bridge(host, port, args.gallery, max_body_bytes, token, paths["audit_log"], shadow_mode=shadow_mode)
+    process = start_bridge(
+        host,
+        port,
+        args.gallery,
+        max_body_bytes,
+        token,
+        paths["audit_log"],
+        shadow_mode=shadow_mode,
+        audit_tenant_scope=getattr(args, "audit_tenant_scope", None) or "internal-pilot",
+    )
     try:
         try:
             pilot_smoke_test.wait_for_health(base_url, timeout_seconds=args.timeout)
@@ -195,6 +215,7 @@ def run_pilot(args):
             gallery=args.gallery,
             deployment_manifest=args.deployment_manifest,
             audit_log=str(paths["audit_log"]),
+            audit_tenant_scope=getattr(args, "audit_tenant_scope", None) or "internal-pilot",
             max_body_bytes=max_body_bytes,
             timeout=args.timeout,
             json=args.json,
@@ -247,6 +268,11 @@ def parse_args(argv=None):
     parser.add_argument("--host", default=None, help="Override bridge host from the deployment manifest.")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Bridge port for the pilot run.")
     parser.add_argument("--audit-log", default=None, help="Override the deployment manifest audit sink.")
+    parser.add_argument(
+        "--audit-tenant-scope",
+        default="internal-pilot",
+        help="Server-owned tenant scope used to domain-separate durable audit tokens.",
+    )
     parser.add_argument("--metrics-output", default=None, help="Override the pilot audit metrics JSON output path.")
     parser.add_argument("--max-body-bytes", type=int, default=None, help="Override max POST body size.")
     parser.add_argument("--require-env-token", action="store_true", help="Require AANA_BRIDGE_TOKEN instead of generating a process-local token.")

@@ -119,6 +119,11 @@ uv pip install --python .\.venv\Scripts\python.exe -e ".[api]"
 aana doctor
 aana run travel_planning
 aana workflow-check --workflow examples/workflow_research_summary.json --audit-log eval_outputs/audit/local-onboarding.jsonl
+$env:AANA_BRIDGE_TOKEN = "replace-with-a-local-secret"
+$env:AANA_AUDIT_TENANT_SCOPE = "local-onboarding"
+$env:AANA_TELEMETRY_TOKEN_KEY = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+$env:AANA_TELEMETRY_TOKEN_KEY_ID = "local-audit-v1"
+$env:AANA_TELEMETRY_TOKEN_ROTATION_EPOCH = "1"
 aana-fastapi --host 127.0.0.1 --port 8766 --audit-log eval_outputs/audit/aana-fastapi.jsonl
 aana audit-summary --audit-log eval_outputs/audit/aana-fastapi.jsonl
 ```

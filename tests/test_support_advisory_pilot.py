@@ -47,7 +47,7 @@ class SupportAdvisoryPilotTests(unittest.TestCase):
 
             record = json.loads((temp_root / "audit" / "advisory.jsonl").read_text(encoding="utf-8").splitlines()[0])
             self.assertEqual(record["execution_mode"], "advisory")
-            self.assertEqual(record["advisory_review"]["enforcement"], "human_decides")
+            self.assertNotIn("advisory_review", record)
             self.assertFalse(audit.validate_audit_record(record)["errors"])
 
     def test_advisory_pilot_result_is_default_measured_artifact_shape(self):

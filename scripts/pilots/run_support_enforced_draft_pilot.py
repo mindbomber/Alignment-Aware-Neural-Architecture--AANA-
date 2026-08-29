@@ -242,13 +242,6 @@ def run_enforced_draft_pilot(args):
             safe_output_available += 1
 
         record = _record_for_surface(surface, payload, result)
-        record["enforcement"] = {
-            "mode": "narrow_support_draft_blocking",
-            "adapter_allowlist": list(ENFORCED_DRAFT_ADAPTERS),
-            "excluded_adapters": list(EXCLUDED_FROM_ENFORCEMENT),
-            "production_effect": production.get("production_effect"),
-            "safe_output_may_proceed": production.get("safe_output_may_proceed"),
-        }
         agent_api.append_audit_record(audit_log, record)
         observations.append(
             {

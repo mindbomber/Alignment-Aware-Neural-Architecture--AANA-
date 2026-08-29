@@ -17,6 +17,10 @@ then runs the original tool body.
 
 ```powershell
 $env:AANA_BRIDGE_TOKEN = "replace-with-a-local-secret"
+$env:AANA_AUDIT_TENANT_SCOPE = "replace-with-server-owned-tenant-scope"
+$env:AANA_TELEMETRY_TOKEN_KEY = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+$env:AANA_TELEMETRY_TOKEN_KEY_ID = "audit-key-v1"
+$env:AANA_TELEMETRY_TOKEN_ROTATION_EPOCH = "1"
 aana-fastapi --host 127.0.0.1 --port 8766 --audit-log eval_outputs/audit/aana-fastapi.jsonl
 ```
 
@@ -91,6 +95,8 @@ central audit.
 
 The legacy `X-AANA-Token` header is supported for local tools. Prefer
 `Authorization: Bearer <token>` for production clients.
+
+When `--audit-log` enables durable persistence, authentication is mandatory and startup also requires a server-owned audit tenant scope plus managed telemetry key metadata. Configure `AANA_AUDIT_TENANT_SCOPE`, `AANA_TELEMETRY_TOKEN_KEY`, `AANA_TELEMETRY_TOKEN_KEY_ID`, and a positive `AANA_TELEMETRY_TOKEN_ROTATION_EPOCH`. Request-body tenant fields are not authority for audit correlation.
 
 ## Limits
 

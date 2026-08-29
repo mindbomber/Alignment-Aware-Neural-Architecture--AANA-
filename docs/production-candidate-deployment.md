@@ -29,6 +29,10 @@ separate from the local developer service. Override the host port with
 Copy-Item examples/aana_bridge.env.example .env
 $env:AANA_BRIDGE_TOKEN = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 $env:AANA_BRIDGE_TOKEN_SCOPES = "pre_tool_check,agent_check,production_candidate_check"
+$env:AANA_AUDIT_TENANT_SCOPE = "replace-with-authenticated-server-tenant-scope"
+$env:AANA_TELEMETRY_TOKEN_KEY = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+$env:AANA_TELEMETRY_TOKEN_KEY_ID = "audit-key-v1"
+$env:AANA_TELEMETRY_TOKEN_ROTATION_EPOCH = "1"
 docker compose up --build
 ```
 
@@ -54,6 +58,10 @@ http://localhost:8765/docs
 - `AANA_BRIDGE_TOKEN`: bearer token for POST routes.
 - `AANA_BRIDGE_TOKEN_SCOPES`: comma-separated route scopes.
 - `AANA_AUDIT_LOG`: redacted JSONL audit path.
+- `AANA_AUDIT_TENANT_SCOPE`: authenticated server-owned scope for audit token domain separation.
+- `AANA_TELEMETRY_TOKEN_KEY`: managed secret used for public audit tokens.
+- `AANA_TELEMETRY_TOKEN_KEY_ID`: operator-managed identifier for the active token key.
+- `AANA_TELEMETRY_TOKEN_ROTATION_EPOCH`: positive rotation generation for the active token key.
 - `AANA_MAX_REQUEST_BYTES`: request-size guard.
 - `AANA_RATE_LIMIT_PER_MINUTE`: in-process per-client rate limit.
 - `AANA_PRODUCTION_CANDIDATE_PROFILE`: profile used by the candidate check.

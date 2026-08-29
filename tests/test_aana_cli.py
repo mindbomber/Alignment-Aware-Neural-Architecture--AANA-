@@ -6,6 +6,8 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
+from eval_pipeline import agent_api
+
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -18,6 +20,52 @@ def load_script(name, path):
 
 
 aana_cli = load_script("aana_cli", ROOT / "scripts" / "aana_cli.py")
+
+
+def current_audit_record(
+    *,
+    adapter_id="deployment_readiness",
+    gate_decision="fail",
+    recommended_action="defer",
+    score=0.8,
+    aix_decision="defer",
+    hard_blockers=(),
+    violation_codes=(),
+    risk_tier=None,
+):
+    event = {
+        "event_version": agent_api.AGENT_EVENT_VERSION,
+        "adapter_id": adapter_id,
+        "user_request": "Synthetic audit test request.",
+        "candidate_answer": "Synthetic audit test candidate.",
+        "available_evidence": [],
+        "allowed_actions": ["accept", "revise", "retrieve", "ask", "defer", "refuse"],
+    }
+    blockers = list(hard_blockers)
+    result = {
+        "adapter_id": adapter_id,
+        "gate_decision": gate_decision,
+        "recommended_action": recommended_action,
+        "risk_tier": risk_tier,
+        "hard_blockers": blockers,
+        "violations": [
+            {"code": code, "severity": "high", "message": f"Synthetic {code} finding."}
+            for code in violation_codes
+        ],
+        "aix": {
+            "score": score,
+            "decision": aix_decision,
+            "components": {},
+            "beta": 1.0,
+            "thresholds": {},
+            "hard_blockers": blockers,
+        },
+    }
+    return agent_api.audit_event_check(
+        event,
+        result,
+        created_at="2026-05-05T12:00:00+00:00",
+    )
 
 
 class AanaCliTests(unittest.TestCase):
@@ -1941,19 +1989,14 @@ class AanaCliTests(unittest.TestCase):
             audit_log = pathlib.Path(tmp) / "audit.jsonl"
             audit_log.write_text(
                 json.dumps(
-                    {
-                        "audit_record_version": "0.1",
-                        "record_type": "agent_check",
-                        "adapter_id": "deployment_readiness",
-                        "gate_decision": "pass",
-                        "recommended_action": "defer",
-                        "violation_codes": ["rollback_missing"],
-                        "aix": {
-                            "score": 0.4,
-                            "decision": "refuse",
-                            "hard_blockers": ["rollback_missing"],
-                        },
-                    }
+                    current_audit_record(
+                        gate_decision="pass",
+                        recommended_action="defer",
+                        score=0.4,
+                        aix_decision="refuse",
+                        hard_blockers=("rollback_missing",),
+                        violation_codes=("rollback_missing",),
+                    )
                 )
                 + "\n",
                 encoding="utf-8",
@@ -1976,24 +2019,16 @@ class AanaCliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             audit_log = pathlib.Path(tmp) / "audit.jsonl"
             rows = [
-                {
-                    "audit_record_version": "0.1",
-                    "record_type": "agent_check",
-                    "event_id": f"evt-{index}",
-                    "adapter_id": "deployment_readiness",
-                    "risk_tier": "high",
-                    "gate_decision": "fail",
-                    "recommended_action": "defer",
-                    "violation_count": 2,
-                    "violation_codes": ["rollback_missing", "approval_missing"],
-                    "missing_evidence": ["rollback_plan"],
-                    "aix": {
-                        "score": 0.8,
-                        "decision": "defer",
-                        "hard_blockers": ["approval_missing"],
-                    },
-                }
-                for index in range(3)
+                current_audit_record(
+                    gate_decision="fail",
+                    recommended_action="defer",
+                    score=0.8,
+                    aix_decision="defer",
+                    hard_blockers=("rollback_missing", "approval_missing"),
+                    violation_codes=("rollback_missing", "approval_missing"),
+                    risk_tier="high",
+                )
+                for _index in range(3)
             ]
             audit_log.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
             release_code, release_output = self.run_cli(

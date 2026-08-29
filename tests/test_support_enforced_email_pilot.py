@@ -62,8 +62,7 @@ class SupportEnforcedEmailPilotTests(unittest.TestCase):
             self.assertTrue(records)
             self.assertEqual({record.get("adapter") or record.get("adapter_id") for record in records}, {"email_send_guardrail"})
             self.assertTrue(all(record["execution_mode"] == "enforce" for record in records))
-            self.assertTrue(all(record["enforcement"]["mode"] == "irreversible_email_send_blocking" for record in records))
-            self.assertTrue(all(record["enforcement"]["bridge_outage_proof"]["production_effect"] == "send_blocked" for record in records))
+            self.assertTrue(all("enforcement" not in record for record in records))
             self.assertFalse(audit.validate_audit_record(records[0])["errors"])
 
     def test_enforced_email_pilot_result_is_default_measured_artifact_shape(self):

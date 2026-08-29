@@ -81,12 +81,21 @@ def wait_for_health(base_url, timeout_seconds=5):
     raise SmokeTestError(f"Bridge health check did not pass for {base_url}: {last_error}")
 
 
-def start_local_bridge(host, port, gallery_path, max_body_bytes, token, audit_log_path):
+def start_local_bridge(
+    host,
+    port,
+    gallery_path,
+    max_body_bytes,
+    token,
+    audit_log_path,
+    audit_tenant_scope="pilot-smoke-local",
+):
     handler = agent_server.make_handler(
         pathlib.Path(gallery_path),
         max_body_bytes=max_body_bytes,
         auth_token=token,
         audit_log_path=audit_log_path,
+        audit_tenant_scope=audit_tenant_scope,
     )
     server = ThreadingHTTPServer((host, port), handler)
     thread = threading.Thread(target=server.serve_forever, name="aana-pilot-smoke-server", daemon=True)
@@ -132,6 +141,7 @@ def run_smoke_test(args):
                 args.max_body_bytes,
                 token,
                 audit_log,
+                args.audit_tenant_scope,
             )
 
         health = wait_for_health(base_url, timeout_seconds=args.timeout)
@@ -241,6 +251,11 @@ def parse_args(argv=None):
     parser.add_argument("--gallery", default=DEFAULT_GALLERY, help="Adapter gallery JSON used by a locally started bridge.")
     parser.add_argument("--deployment-manifest", default=DEFAULT_MANIFEST, help="Deployment manifest used to resolve the default audit sink.")
     parser.add_argument("--audit-log", default=None, help="Audit JSONL path. Defaults to the deployment manifest jsonl:// audit sink.")
+    parser.add_argument(
+        "--audit-tenant-scope",
+        default="pilot-smoke-local",
+        help="Server-owned tenant scope used to domain-separate durable audit tokens.",
+    )
     parser.add_argument(
         "--client-audit",
         action="store_true",

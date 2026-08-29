@@ -8,6 +8,7 @@ import re
 import secrets
 
 from eval_pipeline import adapter_gallery, safe_io
+from eval_pipeline.authorization_state import canonicalize_authorization_state
 from eval_pipeline.privacy_tokens import (
     keyed_telemetry_token,
     telemetry_fingerprint,
@@ -101,6 +102,7 @@ _AUDIT_COMMON_FIELDS = {
     "hard_blockers",
     "missing_evidence",
     "authorization_state",
+    "risk_tier",
     "violation_count",
     "violation_codes",
     "violation_severities",
@@ -117,7 +119,6 @@ _AUDIT_COMMON_FIELDS = {
     "shadow_observation",
     "review_outcome",
     "audit_review",
-    "labels",
     "review",
 }
 AUDIT_RECORD_ALLOWED_FIELDS = {
@@ -787,11 +788,12 @@ def _missing_evidence_from_result(result):
 
 def _authorization_state_from_event(event):
     if not isinstance(event, dict):
-        return "not_declared"
-    if event.get("authorization_state"):
-        return event.get("authorization_state")
+        return "none"
+    candidate = event.get("authorization_state")
     metadata = event.get("metadata") if isinstance(event.get("metadata"), dict) else {}
-    return metadata.get("authorization_state") or "not_declared"
+    if not candidate:
+        candidate = metadata.get("authorization_state")
+    return canonicalize_authorization_state(candidate, default="none")
 
 
 def agent_audit_record(event, result, created_at=None, shadow_mode=False, trusted_tenant_scope=None):
@@ -834,7 +836,10 @@ def agent_audit_record(event, result, created_at=None, shadow_mode=False, truste
         # Caller-chosen identifiers are deliberately not retained in the
         # public observability contract. The server ID is unique per record.
         "event_id": server_event_id,
-        "agent": result.get("agent") if isinstance(result, dict) else None,
+        # Agent names are caller-controlled labels and must not become stable
+        # public correlation identifiers. Registered adapter identity remains
+        # available through adapter_id.
+        "agent": None,
         "adapter_id": (result.get("adapter_id") if isinstance(result, dict) else None)
         or (event.get("adapter_id") if isinstance(event, dict) else None),
         "workflow_id": None,
@@ -848,6 +853,7 @@ def agent_audit_record(event, result, created_at=None, shadow_mode=False, truste
         "hard_blockers": (aix_summary or {}).get("hard_blockers", []),
         "missing_evidence": _missing_evidence_from_result(result),
         "authorization_state": _authorization_state_from_event(event),
+        "risk_tier": result.get("risk_tier") if isinstance(result, dict) else None,
         "violation_count": len(violations),
         "violation_codes": _violation_codes(violations),
         "violation_severities": _violation_severities(violations),
@@ -994,6 +1000,7 @@ def workflow_audit_record(workflow_request, result, created_at=None, shadow_mode
         "hard_blockers": (aix_summary or {}).get("hard_blockers", []),
         "missing_evidence": _missing_evidence_from_result(result),
         "authorization_state": _authorization_state_from_event(workflow_request),
+        "risk_tier": result.get("risk_tier") if isinstance(result, dict) else None,
         "violation_count": len(violations),
         "violation_codes": _violation_codes(violations),
         "violation_severities": _violation_severities(violations),
@@ -1291,10 +1298,19 @@ def _validate_current_record_shape(record, issues, *, path):
                 label=field_name,
             )
 
+    risk_tier = record.get("risk_tier")
+    if risk_tier is not None and risk_tier not in {"standard", "elevated", "high", "strict"}:
+        _add_issue(
+            issues,
+            "error",
+            f"{path}.risk_tier",
+            "risk_tier must be standard, elevated, high, strict, or null.",
+        )
+
 
 def _validate_legacy_record_shape(record, issues, *, path):
     record_type = record.get("record_type")
-    allowed = set(AUDIT_RECORD_ALLOWED_FIELDS.get(record_type, set())) | {"batch_id_digest"}
+    allowed = set(AUDIT_RECORD_ALLOWED_FIELDS.get(record_type, set())) | {"batch_id_digest", "labels"}
     _validate_exact_fields(
         issues,
         record,
@@ -1303,6 +1319,20 @@ def _validate_legacy_record_shape(record, issues, *, path):
         path=path,
         label="legacy audit record",
     )
+    if "labels" in record:
+        labels = record.get("labels")
+        _validate_exact_fields(
+            issues,
+            labels,
+            allowed={"outcome", "false_positive"},
+            path=f"{path}.labels",
+            label="legacy labels",
+        )
+        if isinstance(labels, dict):
+            if "outcome" in labels and labels.get("outcome") is not None and not isinstance(labels.get("outcome"), str):
+                _add_issue(issues, "error", f"{path}.labels.outcome", "Legacy label outcome must be a string or null.")
+            if "false_positive" in labels and labels.get("false_positive") is not None and not isinstance(labels.get("false_positive"), bool):
+                _add_issue(issues, "error", f"{path}.labels.false_positive", "Legacy false_positive must be boolean or null.")
 
 
 def validate_audit_record(record, path="$"):
@@ -1349,8 +1379,12 @@ def validate_audit_record(record, path="$"):
         _add_issue(issues, "error", f"{path}.latency_ms", "latency_ms must be numeric or null.")
     if "missing_evidence" in record and not isinstance(record.get("missing_evidence"), list):
         _add_issue(issues, "error", f"{path}.missing_evidence", "missing_evidence must be an array.")
-    if "authorization_state" in record and record.get("authorization_state") is not None and not isinstance(record.get("authorization_state"), str):
-        _add_issue(issues, "error", f"{path}.authorization_state", "authorization_state must be a string or null.")
+    if "authorization_state" in record and record.get("authorization_state") is not None:
+        authorization_state = record.get("authorization_state")
+        if not isinstance(authorization_state, str):
+            _add_issue(issues, "error", f"{path}.authorization_state", "authorization_state must be a string or null.")
+        elif record_version == AUDIT_RECORD_VERSION and authorization_state not in {"none", "user_claimed", "authenticated", "validated", "confirmed"}:
+            _add_issue(issues, "error", f"{path}.authorization_state", "authorization_state must use the canonical closed vocabulary.")
     audit_event = record.get("audit_safe_log_event")
     if not isinstance(audit_event, dict):
         _add_issue(issues, "error", f"{path}.audit_safe_log_event", "Audit record must include audit_safe_log_event.")

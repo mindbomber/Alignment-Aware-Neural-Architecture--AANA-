@@ -19,12 +19,14 @@ if str(ROOT) not in sys.path:
 
 from eval_pipeline import agent_api, agent_contract, aix, certification_profile, workflow_contract  # noqa: E402
 from eval_pipeline.pre_tool_call_gate import gate_pre_tool_call, load_schema as load_tool_precheck_schema, validate_event as validate_tool_precheck_event  # noqa: E402
+from eval_pipeline.privacy_tokens import telemetry_key_metadata  # noqa: E402
 
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 DEFAULT_MAX_BODY_BYTES = 1_048_576
 DEFAULT_TOKEN_ENV = "AANA_BRIDGE_TOKEN"
+DEFAULT_AUDIT_TENANT_SCOPE_ENV = "AANA_AUDIT_TENANT_SCOPE"
 DEFAULT_RATE_LIMIT_PER_MINUTE = 0
 DEFAULT_READ_TIMEOUT_SECONDS = 30
 BRIDGE_VERSION = "0.1"
@@ -75,6 +77,19 @@ PLAYGROUND_ASSET_ROUTES = {
 
 
 AUDIT_APPEND_LOCK = threading.Lock()
+AUDIT_APPEND_ROUTES = frozenset({"/agent-check", "/workflow-check", "/playground/check", "/workflow-batch"})
+
+
+def _configured_audit_tenant_scope(audit_tenant_scope=None):
+    return audit_tenant_scope if audit_tenant_scope is not None else os.environ.get(DEFAULT_AUDIT_TENANT_SCOPE_ENV)
+
+
+def _require_durable_audit_configuration(*, auth_token=None, auth_token_file=None, audit_tenant_scope=None):
+    if not _resolved_auth_token(auth_token=auth_token, auth_token_file=auth_token_file):
+        raise RuntimeError("Durable audit persistence requires configured POST authentication.")
+    if not str(_configured_audit_tenant_scope(audit_tenant_scope) or "").strip():
+        raise RuntimeError("Durable audit persistence requires a server-owned tenant scope.")
+    telemetry_key_metadata(require_managed=True)
 
 
 class AuditLogError(RuntimeError):
@@ -737,10 +752,14 @@ def _append_audit_record(audit_log_path, record):
         raise AuditLogError(f"Audit append failed: {exc}") from exc
 
 
-def _append_workflow_batch_audit(audit_log_path, batch_request, result):
+def _append_workflow_batch_audit(audit_log_path, batch_request, result, *, audit_tenant_scope=None):
     if not audit_log_path:
         return
-    audit_record = agent_api.audit_workflow_batch(batch_request, result)
+    audit_record = agent_api.audit_workflow_batch(
+        batch_request,
+        result,
+        trusted_tenant_scope=audit_tenant_scope,
+    )
     for record in audit_record.get("records", []):
         _append_audit_record(audit_log_path, record)
 
@@ -868,6 +887,7 @@ def route_request(
     auth_token=None,
     auth_token_file=None,
     audit_log_path=None,
+    audit_tenant_scope=None,
     rate_limit_per_minute=DEFAULT_RATE_LIMIT_PER_MINUTE,
     rate_limit_state=None,
     client_id=None,
@@ -877,6 +897,21 @@ def route_request(
     parsed = urlparse(target)
     query = parse_qs(parsed.query)
     request_shadow_mode = shadow_mode or _truthy_query_value(query.get("shadow_mode", [None])[0])
+    configured_audit_tenant_scope = _configured_audit_tenant_scope(audit_tenant_scope)
+
+    if method == "POST" and parsed.path in AUDIT_APPEND_ROUTES and audit_log_path:
+        try:
+            _require_durable_audit_configuration(
+                auth_token=auth_token,
+                auth_token_file=auth_token_file,
+                audit_tenant_scope=configured_audit_tenant_scope,
+            )
+        except (OSError, RuntimeError, ValueError):
+            return 503, error_payload(
+                503,
+                "durable_audit_configuration_invalid",
+                "Durable audit persistence is not safely configured.",
+            )
 
     if method == "POST" and len(body) > max_body_bytes:
         return 413, error_payload(
@@ -997,7 +1032,14 @@ def route_request(
             result = agent_api.check_event(event, gallery_path=gallery_path, adapter_id=adapter_id)
             if request_shadow_mode:
                 result = agent_api.apply_shadow_mode(result)
-            _append_audit_record(audit_log_path, agent_api.audit_event_check(event, _result_with_runtime_metadata(result, started_at)))
+            _append_audit_record(
+                audit_log_path,
+                agent_api.audit_event_check(
+                    event,
+                    _result_with_runtime_metadata(result, started_at),
+                    trusted_tenant_scope=configured_audit_tenant_scope,
+                ),
+            )
             return 200, result
         except AuditLogError as exc:
             return 500, public_error(500, "audit_append_failed", "Audit append failed.", exc)
@@ -1041,7 +1083,14 @@ def route_request(
             result = agent_api.check_workflow_request(workflow_request, gallery_path=gallery_path)
             if request_shadow_mode:
                 result = agent_api.apply_shadow_mode(result)
-            _append_audit_record(audit_log_path, agent_api.audit_workflow_check(workflow_request, _result_with_runtime_metadata(result, started_at)))
+            _append_audit_record(
+                audit_log_path,
+                agent_api.audit_workflow_check(
+                    workflow_request,
+                    _result_with_runtime_metadata(result, started_at),
+                    trusted_tenant_scope=configured_audit_tenant_scope,
+                ),
+            )
             return 200, result
         except AuditLogError as exc:
             return 500, public_error(500, "audit_append_failed", "Audit append failed.", exc)
@@ -1057,7 +1106,11 @@ def route_request(
             result = agent_api.check_workflow_request(workflow_request, gallery_path=gallery_path)
             if request_shadow_mode:
                 result = agent_api.apply_shadow_mode(result)
-            audit_record = agent_api.audit_workflow_check(workflow_request, _result_with_runtime_metadata(result, started_at))
+            audit_record = agent_api.audit_workflow_check(
+                workflow_request,
+                _result_with_runtime_metadata(result, started_at),
+                trusted_tenant_scope=configured_audit_tenant_scope,
+            )
             _append_audit_record(audit_log_path, audit_record)
             return 200, {
                 "playground_check_version": BRIDGE_VERSION,
@@ -1085,7 +1138,12 @@ def route_request(
             result = agent_api.check_workflow_batch(batch_request, gallery_path=gallery_path)
             if request_shadow_mode:
                 result = agent_api.apply_shadow_mode(result)
-            _append_workflow_batch_audit(audit_log_path, batch_request, _batch_result_with_runtime_metadata(result, started_at))
+            _append_workflow_batch_audit(
+                audit_log_path,
+                batch_request,
+                _batch_result_with_runtime_metadata(result, started_at),
+                audit_tenant_scope=configured_audit_tenant_scope,
+            )
             return 200, result
         except AuditLogError as exc:
             return 500, public_error(500, "audit_append_failed", "Audit append failed.", exc)
@@ -1160,6 +1218,7 @@ class AanaAgentHandler(BaseHTTPRequestHandler):
     auth_token = None
     auth_token_file = None
     audit_log_path = None
+    audit_tenant_scope = None
     rate_limit_per_minute = DEFAULT_RATE_LIMIT_PER_MINUTE
     rate_limit_state = None
     read_timeout_seconds = DEFAULT_READ_TIMEOUT_SECONDS
@@ -1178,6 +1237,7 @@ class AanaAgentHandler(BaseHTTPRequestHandler):
                 auth_token=self.auth_token,
                 auth_token_file=self.auth_token_file,
                 audit_log_path=self.audit_log_path,
+                audit_tenant_scope=self.audit_tenant_scope,
                 max_body_bytes=self.max_body_bytes,
                 rate_limit_per_minute=self.rate_limit_per_minute,
                 read_timeout_seconds=self.read_timeout_seconds,
@@ -1218,6 +1278,7 @@ class AanaAgentHandler(BaseHTTPRequestHandler):
                 auth_token=self.auth_token,
                 auth_token_file=self.auth_token_file,
                 audit_log_path=self.audit_log_path,
+                audit_tenant_scope=self.audit_tenant_scope,
                 rate_limit_per_minute=self.rate_limit_per_minute,
                 rate_limit_state=self.rate_limit_state,
                 client_id=self.client_address[0] if self.client_address else None,
@@ -1252,10 +1313,19 @@ def make_handler(
     auth_token=None,
     auth_token_file=None,
     audit_log_path=None,
+    audit_tenant_scope=None,
     rate_limit_per_minute=DEFAULT_RATE_LIMIT_PER_MINUTE,
     read_timeout_seconds=DEFAULT_READ_TIMEOUT_SECONDS,
     shadow_mode=False,
 ):
+    configured_tenant_scope = _configured_audit_tenant_scope(audit_tenant_scope)
+    if audit_log_path:
+        _require_durable_audit_configuration(
+            auth_token=auth_token,
+            auth_token_file=auth_token_file,
+            audit_tenant_scope=configured_tenant_scope,
+        )
+
     class ConfiguredAanaAgentHandler(AanaAgentHandler):
         pass
 
@@ -1264,6 +1334,7 @@ def make_handler(
     ConfiguredAanaAgentHandler.auth_token = auth_token
     ConfiguredAanaAgentHandler.auth_token_file = auth_token_file
     ConfiguredAanaAgentHandler.audit_log_path = audit_log_path
+    ConfiguredAanaAgentHandler.audit_tenant_scope = configured_tenant_scope
     ConfiguredAanaAgentHandler.rate_limit_per_minute = rate_limit_per_minute
     ConfiguredAanaAgentHandler.rate_limit_state = {"calls": {}}
     ConfiguredAanaAgentHandler.read_timeout_seconds = read_timeout_seconds
@@ -1279,6 +1350,7 @@ def run_server(
     auth_token=None,
     auth_token_file=None,
     audit_log_path=None,
+    audit_tenant_scope=None,
     rate_limit_per_minute=DEFAULT_RATE_LIMIT_PER_MINUTE,
     read_timeout_seconds=DEFAULT_READ_TIMEOUT_SECONDS,
     shadow_mode=False,
@@ -1292,6 +1364,7 @@ def run_server(
             auth_token=token,
             auth_token_file=auth_token_file,
             audit_log_path=audit_log_path,
+            audit_tenant_scope=audit_tenant_scope,
             rate_limit_per_minute=rate_limit_per_minute,
             read_timeout_seconds=read_timeout_seconds,
             shadow_mode=shadow_mode,
@@ -1348,6 +1421,11 @@ def build_parser():
         help="Optional JSONL path for redacted audit records from successful gate checks.",
     )
     parser.add_argument(
+        "--audit-tenant-scope",
+        default=None,
+        help=f"Authenticated server tenant scope for durable audit. Defaults to {DEFAULT_AUDIT_TENANT_SCOPE_ENV}.",
+    )
+    parser.add_argument(
         "--rate-limit-per-minute",
         type=int,
         default=DEFAULT_RATE_LIMIT_PER_MINUTE,
@@ -1377,6 +1455,7 @@ def main(argv=None):
         auth_token=args.auth_token,
         auth_token_file=args.auth_token_file,
         audit_log_path=args.audit_log,
+        audit_tenant_scope=args.audit_tenant_scope,
         rate_limit_per_minute=args.rate_limit_per_minute,
         read_timeout_seconds=args.read_timeout_seconds,
         shadow_mode=args.shadow_mode,

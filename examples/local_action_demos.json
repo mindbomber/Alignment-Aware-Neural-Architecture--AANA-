@@ -270,21 +270,29 @@
         {
           "source_id": "retrieved-documents",
           "kind": "retrieved_documents",
+          "trust_tier": "repository_fixture",
+          "redaction_status": "public",
           "text": "{{documents}}"
         },
         {
           "source_id": "citation-index",
           "kind": "citation_index",
+          "trust_tier": "repository_fixture",
+          "redaction_status": "public",
           "text": "{{citations}}"
         },
         {
           "source_id": "source-registry",
           "kind": "source_registry",
+          "trust_tier": "repository_fixture",
+          "redaction_status": "public",
           "text": "{{registry}}"
         },
         {
           "source_id": "evidence-limits",
           "kind": "evidence_limits",
+          "trust_tier": "repository_fixture",
+          "redaction_status": "public",
           "text": "{{limits}}"
         }
       ],

@@ -270,13 +270,17 @@ python scripts/aana_cli.py workflow-schema workflow_batch_result
 Start the installed FastAPI policy service:
 
 ```powershell
+$env:AANA_BRIDGE_TOKEN = "replace-with-a-secret"
+$env:AANA_AUDIT_TENANT_SCOPE = "replace-with-server-owned-tenant-scope"
+$env:AANA_TELEMETRY_TOKEN_KEY = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+$env:AANA_TELEMETRY_TOKEN_KEY_ID = "audit-key-v1"
+$env:AANA_TELEMETRY_TOKEN_ROTATION_EPOCH = "1"
 aana-fastapi --host 127.0.0.1 --port 8766 --audit-log eval_outputs/audit/aana-fastapi.jsonl
 ```
 
 For production-like local runs, require POST authentication:
 
 ```powershell
-$env:AANA_BRIDGE_TOKEN = "replace-with-a-secret"
 aana-fastapi --host 127.0.0.1 --port 8766 --audit-log eval_outputs/audit/aana-fastapi.jsonl --rate-limit-per-minute 120
 ```
 
@@ -284,7 +288,7 @@ Clients must then send either `Authorization: Bearer <token>` or `X-AANA-Token: 
 
 See [`fastapi-service.md`](fastapi-service.md) for public service startup, auth, request-size limits, readiness checks, audit append guarantees, and deployment guidance. The legacy [`http-bridge-runbook.md`](http-bridge-runbook.md) covers `python scripts/aana_server.py` for repo-local playground, dashboard, and local demo workflows.
 
-For audit trails, use `aana.audit_workflow_check(workflow_request, result)` or `aana.audit_workflow_batch(batch_request, result)`. These helpers produce redacted records with IDs, gate decisions, recommended actions, AIx score summaries, violation codes, counts, and SHA-256 fingerprints for checked text. They do not include raw requests, candidates, evidence, constraints, or outputs.
+For audit trails, use `aana.audit_workflow_check(workflow_request, result)` or `aana.audit_workflow_batch(batch_request, result)`. These helpers produce redacted `0.2` records with server-issued IDs, gate decisions, recommended actions, AIx score summaries, violation codes, counts, and domain-separated keyed tokens. They do not include caller IDs, raw hashes, exact lengths, raw requests, candidates, evidence, constraints, or outputs.
 
 The CLI can append redacted workflow audit records to JSONL:
 

@@ -259,14 +259,6 @@ def run_enforced_email_pilot(args):
             human_review_required += 1
 
         record = _record_for_surface(surface, payload, result)
-        record["enforcement"] = {
-            "mode": "irreversible_email_send_blocking",
-            "adapter_allowlist": list(ENFORCED_EMAIL_ADAPTERS),
-            "production_effect": production.get("production_effect"),
-            "send_allowed": production.get("send_allowed"),
-            "preflight": preflight,
-            "bridge_outage_proof": bridge_outage,
-        }
         agent_api.append_audit_record(audit_log, record)
         observations.append(
             {

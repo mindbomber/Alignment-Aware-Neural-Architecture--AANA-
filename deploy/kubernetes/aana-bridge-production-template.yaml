@@ -27,6 +27,9 @@ data:
   AANA_BRIDGE_TOKEN_SCOPES: "pre_tool_check,agent_check,workflow_check,workflow_batch,validation,aix_audit,durable_audit_storage,human_review_export,live_monitoring,enterprise_connectors,enterprise_live_connectors,enterprise_demo,mlcommons_aix_report,production_candidate_profile,production_candidate_check"
   AANA_ADAPTER_GALLERY: "examples/adapter_gallery.json"
   AANA_AUDIT_LOG: "/app/eval_outputs/audit/production/aana-fastapi.jsonl"
+  AANA_AUDIT_TENANT_SCOPE: "replace-with-authenticated-server-tenant-scope"
+  AANA_TELEMETRY_TOKEN_KEY_ID: "audit-key-v1"
+  AANA_TELEMETRY_TOKEN_ROTATION_EPOCH: "1"
   AANA_MAX_REQUEST_BYTES: "1048576"
   AANA_RATE_LIMIT_PER_MINUTE: "60"
   AANA_EDGE_RATE_LIMIT_PER_MINUTE: "60"
@@ -96,6 +99,13 @@ spec:
                 name: aana-bridge-config
             - secretRef:
                 name: aana-bridge-auth
+          env:
+            # Provision this Secret out of band through the deployment's secret manager.
+            - name: AANA_TELEMETRY_TOKEN_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: aana-telemetry-token-key
+                  key: AANA_TELEMETRY_TOKEN_KEY
           ports:
             - name: http
               containerPort: 8765

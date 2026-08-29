@@ -48,6 +48,12 @@ For example, generate and store a token using your normal secret-management
 workflow, then load it into `AANA_BRIDGE_TOKEN` for both startup and the request
 examples below.
 
+Durable audit startup also requires `AANA_AUDIT_TENANT_SCOPE`,
+`AANA_TELEMETRY_TOKEN_KEY`, `AANA_TELEMETRY_TOKEN_KEY_ID`, and a positive
+`AANA_TELEMETRY_TOKEN_ROTATION_EPOCH`. Compose treats the tenant scope and
+telemetry key metadata as required configuration and refuses to start without
+the scope, key, and key ID.
+
 ## Bundled Profiles
 
 The Docker runtime uses these repo-local pilot assets:

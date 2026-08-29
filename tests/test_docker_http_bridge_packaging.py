@@ -52,6 +52,10 @@ class DockerHttpBridgePackagingTests(unittest.TestCase):
             "aana-fastapi",
             "AANA_MAX_REQUEST_BYTES",
             "AANA_BRIDGE_TOKEN_SCOPES",
+            "AANA_AUDIT_TENANT_SCOPE",
+            "AANA_TELEMETRY_TOKEN_KEY",
+            "AANA_TELEMETRY_TOKEN_KEY_ID",
+            "AANA_TELEMETRY_TOKEN_ROTATION_EPOCH",
             "production_candidate_check",
             "resources:",
             "requests:",
@@ -61,6 +65,9 @@ class DockerHttpBridgePackagingTests(unittest.TestCase):
             "kubectl rollout undo deployment/aana-bridge -n aana-runtime",
         ]:
             self.assertIn(expected, manifest)
+        self.assertNotIn("replace-with-secret-manager-injected-telemetry-key", manifest)
+        self.assertIn("name: aana-telemetry-token-key", manifest)
+        self.assertIn("secretKeyRef:", manifest)
 
     def test_compose_wires_runtime_profiles_and_post_auth(self):
         compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
@@ -78,6 +85,9 @@ class DockerHttpBridgePackagingTests(unittest.TestCase):
             "examples/adapter_gallery.json",
             "AANA_AUDIT_LOG",
             "eval_outputs/audit/docker/aana-fastapi.jsonl",
+            "AANA_AUDIT_TENANT_SCOPE",
+            "AANA_TELEMETRY_TOKEN_KEY",
+            "AANA_TELEMETRY_TOKEN_KEY_ID",
             "AANA_MAX_REQUEST_BYTES",
             "data.get('status') == 'ok'",
             "./eval_outputs:/app/eval_outputs",
@@ -101,6 +111,10 @@ class DockerHttpBridgePackagingTests(unittest.TestCase):
             "AANA_BRIDGE_BIND_ADDRESS=127.0.0.1",
             "AANA_BRIDGE_TOKEN=",
             "AANA_BRIDGE_TOKEN_SCOPES=pre_tool_check,agent_check",
+            "AANA_AUDIT_TENANT_SCOPE=",
+            "AANA_TELEMETRY_TOKEN_KEY=",
+            "AANA_TELEMETRY_TOKEN_KEY_ID=",
+            "AANA_TELEMETRY_TOKEN_ROTATION_EPOCH=1",
         ]:
             self.assertIn(expected, env_example)
         self.assertNotIn("aana-local-dev-token", env_example)

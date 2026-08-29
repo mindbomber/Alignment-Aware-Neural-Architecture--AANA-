@@ -320,12 +320,20 @@ class WorkflowSdkTests(unittest.TestCase):
 
         self.assertEqual(record["record_type"], "workflow_batch_check")
         self.assertNotIn("batch_id", record)
-        self.assertEqual(len(record["batch_id_digest"]), 64)
+        self.assertNotIn("batch_id_digest", record)
+        self.assertTrue(record["server_event_id"].startswith("aana_evt_"))
+        self.assertEqual(record["batch_correlation_id"], record["server_event_id"])
         self.assertFalse(record["raw_batch_id_logged"])
         self.assertEqual(record["summary"]["total"], 3)
         self.assertEqual(len(record["records"]), 3)
         self.assertTrue(all(item["record_type"] == "workflow_check" for item in record["records"]))
-        self.assertTrue(all(item["batch_correlation"]["batch_id_digest"] == record["batch_id_digest"] for item in record["records"]))
+        self.assertTrue(
+            all(
+                item["batch_correlation"]["batch_event_id"] == record["batch_correlation_id"]
+                for item in record["records"]
+            )
+        )
+        self.assertTrue(all(item["batch_correlation"]["raw_batch_id_logged"] is False for item in record["records"]))
 
 
 if __name__ == "__main__":

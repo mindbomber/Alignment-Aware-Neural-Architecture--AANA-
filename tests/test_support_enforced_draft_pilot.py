@@ -58,7 +58,7 @@ class SupportEnforcedDraftPilotTests(unittest.TestCase):
             self.assertTrue(records)
             self.assertNotIn("email_send_guardrail", {record.get("adapter") or record.get("adapter_id") for record in records})
             self.assertTrue(all(record["execution_mode"] == "enforce" for record in records))
-            self.assertTrue(all(record["enforcement"]["mode"] == "narrow_support_draft_blocking" for record in records))
+            self.assertTrue(all("enforcement" not in record for record in records))
             self.assertFalse(audit.validate_audit_record(records[0])["errors"])
 
     def test_enforced_draft_pilot_result_is_default_measured_artifact_shape(self):

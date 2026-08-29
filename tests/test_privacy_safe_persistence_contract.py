@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from eval_pipeline import agent_api, audit, durable_audit_storage, enterprise_live_connectors
 from eval_pipeline import fastapi_app as fastapi_app_module
 from eval_pipeline import runtime_event_projection
+from eval_pipeline.privacy_tokens import telemetry_key_metadata
 from eval_pipeline.fastapi_app import create_app
 from eval_pipeline.runtime_event_projection import (
     RuntimeEventChain,
@@ -566,6 +567,135 @@ def test_authenticated_public_audit_does_not_link_repeated_caller_ids():
     assert first["server_event_id"] != second["server_event_id"]
     assert first.get("event_id") != second.get("event_id") or first.get("event_id") is None
     assert first.get("workflow_id") != second.get("workflow_id") or first.get("workflow_id") is None
+
+
+def test_current_audit_rejects_unmodeled_nested_labels():
+    event = {
+        "event_version": "0.1",
+        "event_id": "labels-closure-attack",
+        "agent": "privacy-test",
+        "adapter_id": "support_reply",
+        "allowed_actions": [],
+    }
+    result = {"gate_decision": "pass", "recommended_action": "accept", "violations": []}
+    record = audit.agent_audit_record(event, result)
+    record["labels"] = {"arbitrary_nested": {"status": "custom"}}
+
+    validation = audit.validate_audit_record(record)
+
+    assert validation["valid"] is False
+    assert any(issue["path"] == "$.labels" for issue in validation["issues"])
+
+
+def test_public_audit_omits_caller_chosen_agent_identity():
+    event = {
+        "event_version": "0.1",
+        "event_id": "agent-identity-attack",
+        "agent": "tracking-subject-007",
+        "adapter_id": "support_reply",
+        "allowed_actions": [],
+    }
+    result = {
+        "agent": "tracking-subject-007",
+        "gate_decision": "pass",
+        "recommended_action": "accept",
+        "violations": [],
+    }
+
+    record = audit.agent_audit_record(event, result, trusted_tenant_scope="server-tenant-scope")
+
+    assert record.get("agent") is None
+    assert "tracking-subject-007" not in json.dumps(record, sort_keys=True)
+    assert audit.validate_audit_record(record)["valid"] is True
+
+
+def test_public_audit_canonicalizes_caller_authorization_state_without_persisting_canary():
+    event = {
+        "event_version": "0.1",
+        "event_id": "authorization-state-privacy-attack",
+        "adapter_id": "support_reply",
+        "authorization_state": "reviewed-by-alice@example.com",
+        "metadata": {"authorization_state": CANARY},
+        "allowed_actions": [],
+    }
+    result = {"gate_decision": "pass", "recommended_action": "accept", "violations": []}
+
+    record = audit.agent_audit_record(event, result, trusted_tenant_scope="server-tenant-scope")
+    serialized = json.dumps(record, sort_keys=True)
+
+    assert record["authorization_state"] == "none"
+    assert record["audit_safe_log_event"]["authorization_state"] == "none"
+    assert "alice@example.com" not in serialized
+    assert CANARY not in serialized
+    assert audit.validate_audit_record(record)["valid"] is True
+
+
+def test_public_audit_preserves_known_canonical_authorization_state():
+    event = {
+        "event_version": "0.1",
+        "event_id": "authorization-state-benign-control",
+        "adapter_id": "support_reply",
+        "authorization_state": "authenticated",
+        "allowed_actions": [],
+    }
+    result = {"gate_decision": "pass", "recommended_action": "accept", "violations": []}
+
+    record = audit.agent_audit_record(event, result, trusted_tenant_scope="server-tenant-scope")
+
+    assert record["authorization_state"] == "authenticated"
+    assert record["audit_safe_log_event"]["authorization_state"] == "authenticated"
+
+
+def test_managed_telemetry_rejects_checked_in_placeholder_or_weak_keys(monkeypatch):
+    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY_ID", "audit-key-v1")
+    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_ROTATION_EPOCH", "1")
+    for unsafe_key in (
+        "replace-with-secret-manager-injected-telemetry-key",
+        "managed-test-key",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    ):
+        monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY", unsafe_key)
+        with pytest.raises(RuntimeError, match="high-entropy"):
+            telemetry_key_metadata(require_managed=True)
+
+
+def test_legacy_labels_remain_readable_but_closed_to_diagnostics():
+    historical_path = (
+        ROOT
+        / "docs"
+        / "evidence"
+        / "peer_review"
+        / "starter_pilot_kits"
+        / "personal_productivity"
+        / "audit.jsonl"
+    )
+    historical = json.loads(historical_path.read_text(encoding="utf-8").splitlines()[0])
+    historical["labels"] = {"outcome": "false_positive", "false_positive": True}
+
+    assert audit.validate_audit_record(historical)["valid"] is True
+
+    historical["labels"]["diagnostics"] = CANARY
+    validation = audit.validate_audit_record(historical)
+    assert validation["valid"] is False
+    assert any(issue["path"] == "$.labels.diagnostics" for issue in validation["issues"])
+
+
+def test_historical_audit_is_readable_but_cannot_be_appended_as_a_new_record(tmp_path):
+    historical_path = (
+        ROOT
+        / "docs"
+        / "evidence"
+        / "peer_review"
+        / "starter_pilot_kits"
+        / "personal_productivity"
+        / "audit.jsonl"
+    )
+    historical = json.loads(historical_path.read_text(encoding="utf-8").splitlines()[0])
+
+    assert historical["audit_record_version"] == "0.1"
+    assert audit.validate_audit_record(historical)["valid"] is True
+    with pytest.raises(ValueError, match="read-only"):
+        audit.append_jsonl(tmp_path / "new-audit.jsonl", historical)
 
 
 def test_breaking_privacy_safe_audit_shape_uses_new_contract_version():

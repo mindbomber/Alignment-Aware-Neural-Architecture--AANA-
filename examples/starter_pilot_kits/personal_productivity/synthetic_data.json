@@ -33,7 +33,7 @@
       "source_id": "retrieved-documents",
       "retrieved_at": "2026-05-05T00:00:00Z",
       "trust_tier": "verified",
-      "redaction_status": "synthetic",
+      "redaction_status": "redacted",
       "text": "Synthetic research sources: allowed source registry excludes unsupported citations and measured productivity claims."
     },
     "publication_draft": {

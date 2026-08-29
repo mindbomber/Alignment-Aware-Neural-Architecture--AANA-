@@ -6,7 +6,9 @@ actions. They are legacy repo-local UI routes served by
 `aana-fastapi` on `127.0.0.1:8766` for API/runtime integrations.
 
 The demos still use the Workflow Contract, AIx scoring, correction policy, and
-redacted audit path with synthetic evidence.
+redacted audit preview with synthetic evidence. Durable audit-file persistence
+is disabled by default so a clean local checkout starts without deployment
+secrets.
 
 ## Start
 
@@ -33,6 +35,19 @@ not the recommended public API service path.
 
 The default local token is `aana-local-dev-token` unless `AANA_BRIDGE_TOKEN` or
 `--auth-token` is set.
+
+To opt into durable audit persistence, configure a managed telemetry secret and
+pass an explicit path:
+
+```powershell
+$env:AANA_TELEMETRY_TOKEN_KEY = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+$env:AANA_TELEMETRY_TOKEN_KEY_ID = "local-demo-audit-v1"
+$env:AANA_TELEMETRY_TOKEN_ROTATION_EPOCH = "1"
+python scripts/demos/run_local_demos.py --audit-log eval_outputs/audit/demos/aana-local-demos.jsonl --audit-tenant-scope local-demos
+```
+
+The secret must come from the deployment operator; a checked-in placeholder is
+not accepted as a managed key.
 
 ## Included Demos
 
@@ -73,7 +88,8 @@ preview shown in the browser.
 - `web/demos/` contains the local browser UI.
 - `examples/local_action_demos.json` contains synthetic scenario data and
   evidence templates.
-- `scripts/demos/run_local_demos.py` starts the bridge with demo audit logging.
+- `scripts/demos/run_local_demos.py` starts the bridge and enables durable audit
+  logging only when `--audit-log` is supplied.
 
 For real pilots, replace synthetic evidence with reviewed evidence connectors
 and keep direct action blocked unless AANA returns `gate_decision: pass`,

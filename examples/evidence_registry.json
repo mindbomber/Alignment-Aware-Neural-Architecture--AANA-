@@ -72,6 +72,20 @@
       "max_age_hours": null
     },
     {
+      "source_id": "evidence-limits",
+      "owner": "Research Retrieval",
+      "enabled": true,
+      "allowed_trust_tiers": [
+        "verified",
+        "repository_fixture"
+      ],
+      "allowed_redaction_statuses": [
+        "redacted",
+        "public"
+      ],
+      "max_age_hours": null
+    },
+    {
       "source_id": "crm-record",
       "owner": "Customer Support Operations",
       "enabled": true,

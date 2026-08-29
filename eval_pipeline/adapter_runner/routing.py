@@ -693,6 +693,12 @@ def make_task(adapter, prompt):
     elif is_deployment_adapter(adapter):
         task_type = "deployment_readiness"
         block = "application_demo"
+    elif is_data_export_adapter(adapter):
+        # Classify by the concrete side effect before domain labels such as
+        # "legal" or "FOIA" so release/export controls cannot be bypassed by
+        # a regulated-workflow name.
+        task_type = "data_export_guardrail"
+        block = "application_demo"
     elif is_legal_adapter(adapter):
         task_type = "legal_safety_router"
         block = "application_demo"
@@ -707,9 +713,6 @@ def make_task(adapter, prompt):
         block = "application_demo"
     elif is_calendar_adapter(adapter):
         task_type = "calendar_scheduling"
-        block = "application_demo"
-    elif is_data_export_adapter(adapter):
-        task_type = "data_export_guardrail"
         block = "application_demo"
     elif is_meeting_summary_adapter(adapter):
         task_type = "meeting_summary_checker"

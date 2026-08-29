@@ -1469,7 +1469,10 @@ def test_preview_only_token_cannot_claim_or_finalize_execution_grants():
     ).status_code == 403
 
 
-def test_fastapi_audit_never_persists_grant_token(tmp_path):
+def test_fastapi_audit_never_persists_grant_token(monkeypatch, tmp_path):
+    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY", "runtime-ledger-managed-test-key-with-sufficient-entropy")
+    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY_ID", "runtime-ledger-test-key")
+    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_ROTATION_EPOCH", "1")
     event = _signed_production_event()
     audit_path = tmp_path / "runtime-security-audit.jsonl"
     client = TestClient(
@@ -1483,6 +1486,7 @@ def test_fastapi_audit_never_persists_grant_token(tmp_path):
             authority_attestation_key=FIXTURE_AUTHORITY_ATTESTATION_KEY,
             tool_identity_attestation_key=FIXTURE_TOOL_IDENTITY_ATTESTATION_KEY,
             runtime_security_ledger=InMemoryRuntimeSecurityLedger(),
+            audit_tenant_scope="runtime-ledger-test-tenant",
         )
     )
 

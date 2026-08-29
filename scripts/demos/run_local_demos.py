@@ -22,16 +22,22 @@ def build_parser():
     parser.add_argument("--auth-token", default=None, help="POST auth token. Defaults to AANA_BRIDGE_TOKEN or a local demo token.")
     parser.add_argument(
         "--audit-log",
-        default=str(ROOT / "eval_outputs" / "audit" / "demos" / "aana-local-demos.jsonl"),
-        help="Path for redacted local demo audit JSONL records.",
+        default=None,
+        help="Optional path for redacted durable audit JSONL records. Requires managed telemetry configuration.",
+    )
+    parser.add_argument(
+        "--audit-tenant-scope",
+        default="local-demos",
+        help="Server-owned tenant scope used to domain-separate durable audit tokens.",
     )
     return parser
 
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
-    audit_log = pathlib.Path(args.audit_log)
-    audit_log.parent.mkdir(parents=True, exist_ok=True)
+    audit_log = pathlib.Path(args.audit_log) if args.audit_log else None
+    if audit_log:
+        audit_log.parent.mkdir(parents=True, exist_ok=True)
     token = args.auth_token or os.environ.get(agent_server.DEFAULT_TOKEN_ENV) or "aana-local-dev-token"
     print(f"AANA local action demos: http://{args.host}:{args.port}/demos")
     print(f"AANA adapter playground: http://{args.host}:{args.port}/playground")
@@ -41,6 +47,7 @@ def main(argv=None):
         gallery_path=args.gallery,
         auth_token=token,
         audit_log_path=audit_log,
+        audit_tenant_scope=args.audit_tenant_scope,
     )
     return 0
 

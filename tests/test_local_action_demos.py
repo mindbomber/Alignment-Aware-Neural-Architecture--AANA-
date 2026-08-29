@@ -25,7 +25,8 @@ def materialize_evidence(demo):
             text = text.replace("{{" + key + "}}", value)
         item = {key: value for key, value in template.items() if key != "text"}
         item.setdefault("trust_tier", "verified")
-        item.setdefault("redaction_status", "synthetic")
+        item.setdefault("redaction_status", "redacted")
+        item.setdefault("retrieved_at", "2026-08-29T12:00:00Z")
         item["text"] = text
         evidence.append(item)
     return evidence

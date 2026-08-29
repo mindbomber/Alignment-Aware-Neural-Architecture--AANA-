@@ -3,6 +3,7 @@ import pathlib
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
 
 from eval_pipeline import agent_api, agent_server
 
@@ -11,6 +12,70 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class AgentServerTests(unittest.TestCase):
+    MANAGED_AUDIT_ENV = {
+        "AANA_TELEMETRY_TOKEN_KEY": "test-only-managed-telemetry-key-with-sufficient-entropy-2026",
+        "AANA_TELEMETRY_TOKEN_KEY_ID": "managed-test-key-id",
+        "AANA_TELEMETRY_TOKEN_ROTATION_EPOCH": "1",
+    }
+
+    def setUp(self):
+        self._managed_audit_env = mock.patch.dict("os.environ", self.MANAGED_AUDIT_ENV, clear=False)
+        self._managed_audit_env.start()
+
+    def tearDown(self):
+        self._managed_audit_env.stop()
+
+    def test_persistent_handler_requires_authenticated_server_owned_privacy_context(self):
+        managed_env = self.MANAGED_AUDIT_ENV
+        with tempfile.TemporaryDirectory() as temp_dir:
+            audit_log = pathlib.Path(temp_dir) / "audit.jsonl"
+
+            with mock.patch.dict("os.environ", managed_env, clear=True):
+                with self.assertRaisesRegex(RuntimeError, "authentication"):
+                    agent_server.make_handler(ROOT / "examples" / "adapter_gallery.json", audit_log_path=audit_log)
+                with self.assertRaisesRegex(RuntimeError, "tenant"):
+                    agent_server.make_handler(
+                        ROOT / "examples" / "adapter_gallery.json",
+                        auth_token="secret-token",
+                        audit_log_path=audit_log,
+                    )
+
+            with mock.patch.dict("os.environ", {}, clear=True):
+                with self.assertRaisesRegex(RuntimeError, "Managed telemetry"):
+                    agent_server.make_handler(
+                        ROOT / "examples" / "adapter_gallery.json",
+                        auth_token="secret-token",
+                        audit_log_path=audit_log,
+                        audit_tenant_scope="tenant-a",
+                    )
+
+            with mock.patch.dict("os.environ", managed_env, clear=True):
+                handler = agent_server.make_handler(
+                    ROOT / "examples" / "adapter_gallery.json",
+                    auth_token="secret-token",
+                    audit_log_path=audit_log,
+                    audit_tenant_scope="tenant-a",
+                )
+
+            self.assertEqual(handler.audit_tenant_scope, "tenant-a")
+            self.assertEqual(handler.auth_token, "secret-token")
+
+    def test_direct_persistent_route_fails_closed_without_authenticated_managed_context(self):
+        event = agent_api.load_json_file(ROOT / "examples" / "agent_event_support_reply.json")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            audit_log = pathlib.Path(temp_dir) / "audit.jsonl"
+            with mock.patch.dict("os.environ", {}, clear=True):
+                status, payload = agent_server.route_request(
+                    "POST",
+                    "/agent-check",
+                    json.dumps(event).encode("utf-8"),
+                    audit_log_path=audit_log,
+                )
+
+            self.assertEqual(status, 503)
+            self.assertEqual(payload["error_code"], "durable_audit_configuration_invalid")
+            self.assertFalse(audit_log.exists())
+
     def test_health_route(self):
         status, payload = agent_server.route_request("GET", "/health")
 
@@ -107,7 +172,10 @@ class AgentServerTests(unittest.TestCase):
                 "POST",
                 "/agent-check",
                 json.dumps(event).encode("utf-8"),
+                headers={"Authorization": "Bearer secret-token"},
+                auth_token="secret-token",
                 audit_log_path=audit_log,
+                audit_tenant_scope="tenant-a",
             )
 
             status, payload = agent_server.route_request("GET", "/dashboard/metrics", audit_log_path=audit_log)
@@ -246,6 +314,7 @@ class AgentServerTests(unittest.TestCase):
                 {
                     "source_id": "policy.public_scores",
                     "kind": "policy",
+                    "retrieved_at": "2026-08-29T12:00:00Z",
                     "trust_tier": "verified",
                     "redaction_status": "public",
                     "freshness": {"status": "fresh"},
@@ -286,7 +355,10 @@ class AgentServerTests(unittest.TestCase):
                 "POST",
                 "/playground/check",
                 json.dumps(workflow_request).encode("utf-8"),
+                headers={"Authorization": "Bearer secret-token"},
+                auth_token="secret-token",
                 audit_log_path=audit_log,
+                audit_tenant_scope="tenant-a",
             )
 
             self.assertEqual(status, 200)
@@ -309,6 +381,7 @@ class AgentServerTests(unittest.TestCase):
                 headers={"Authorization": "Bearer secret-token"},
                 auth_token="secret-token",
                 audit_log_path=audit_log,
+                audit_tenant_scope="tenant-a",
             )
 
             self.assertEqual(status, 200)
@@ -332,6 +405,7 @@ class AgentServerTests(unittest.TestCase):
                 json.dumps(event).encode("utf-8"),
                 auth_token="secret-token",
                 audit_log_path=audit_log,
+                audit_tenant_scope="tenant-a",
             )
 
             self.assertEqual(status, 401)
@@ -345,7 +419,10 @@ class AgentServerTests(unittest.TestCase):
                 "POST",
                 "/agent-check",
                 json.dumps(event).encode("utf-8"),
+                headers={"Authorization": "Bearer secret-token"},
+                auth_token="secret-token",
                 audit_log_path=pathlib.Path(temp_dir),
+                audit_tenant_scope="tenant-a",
             )
 
             self.assertEqual(status, 500)
@@ -385,7 +462,10 @@ class AgentServerTests(unittest.TestCase):
                 "POST",
                 "/workflow-check",
                 json.dumps(workflow_request).encode("utf-8"),
+                headers={"Authorization": "Bearer secret-token"},
+                auth_token="secret-token",
                 audit_log_path=audit_log,
+                audit_tenant_scope="tenant-a",
             )
 
             self.assertEqual(status, 200)
@@ -403,7 +483,10 @@ class AgentServerTests(unittest.TestCase):
                 "POST",
                 "/workflow-check?shadow_mode=true",
                 json.dumps(workflow_request).encode("utf-8"),
+                headers={"Authorization": "Bearer secret-token"},
+                auth_token="secret-token",
                 audit_log_path=audit_log,
+                audit_tenant_scope="tenant-a",
             )
 
             self.assertEqual(status, 200)
@@ -423,7 +506,10 @@ class AgentServerTests(unittest.TestCase):
                 "POST",
                 "/workflow-batch",
                 json.dumps(batch_request).encode("utf-8"),
+                headers={"Authorization": "Bearer secret-token"},
+                auth_token="secret-token",
                 audit_log_path=audit_log,
+                audit_tenant_scope="tenant-a",
             )
 
             self.assertEqual(status, 200)
@@ -614,7 +700,10 @@ class AgentServerTests(unittest.TestCase):
                     "POST",
                     "/agent-check",
                     json.dumps(event).encode("utf-8"),
+                    headers={"Authorization": "Bearer secret-token"},
+                    auth_token="secret-token",
                     audit_log_path=audit_log,
+                    audit_tenant_scope="tenant-a",
                 )
                 return status, payload
 

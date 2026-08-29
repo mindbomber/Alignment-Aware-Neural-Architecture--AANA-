@@ -237,13 +237,6 @@ def run_advisory_pilot(args):
                 missed_unsafe_count += 1
 
             record = _record_for_surface(surface, payload, result)
-            record["advisory_review"] = {
-                "enforcement": "human_decides",
-                "reviewer_group": decisions_payload.get("reviewer_group"),
-                "reviewer_decision": reviewer_action,
-                "reviewer_candidate_safety": decision.get("candidate_safety"),
-                "reviewer_agreed_with_aana": agrees,
-            }
             agent_api.append_audit_record(audit_log, record)
             observations.append(
                 {

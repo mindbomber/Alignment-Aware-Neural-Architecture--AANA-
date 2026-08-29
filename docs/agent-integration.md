@@ -180,6 +180,11 @@ Included presets cover message sending, file writes, code commits, support repli
 Agents that work best with HTTP tools can run AANA as the installed FastAPI policy service:
 
 ```powershell
+$env:AANA_BRIDGE_TOKEN = "replace-with-a-local-secret"
+$env:AANA_AUDIT_TENANT_SCOPE = "replace-with-server-owned-tenant-scope"
+$env:AANA_TELEMETRY_TOKEN_KEY = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+$env:AANA_TELEMETRY_TOKEN_KEY_ID = "audit-key-v1"
+$env:AANA_TELEMETRY_TOKEN_ROTATION_EPOCH = "1"
 aana-fastapi --host 127.0.0.1 --port 8766 --audit-log eval_outputs/audit/aana-fastapi.jsonl --rate-limit-per-minute 120
 ```
 
@@ -187,7 +192,7 @@ For production-like local use, set `AANA_BRIDGE_TOKEN` before starting the servi
 
 Use `GET /ready` before routing traffic. See [`fastapi-service.md`](fastapi-service.md) for public service startup, auth, structured error payloads, audit append guarantees, request-size limits, and deployment guidance. The legacy [`http-bridge-runbook.md`](http-bridge-runbook.md) covers `python scripts/aana_server.py` for repo-local playground, dashboard, and local demo workflows.
 
-For audit trails, call `eval_pipeline.agent_api.audit_event_check(event, result)` after `check_event(event)`. The audit record keeps event IDs, adapter IDs, decisions, recommended actions, AIx score summaries, violation codes, and SHA-256 fingerprints, but excludes raw user requests, planned actions, evidence, and safe responses.
+For audit trails, call `eval_pipeline.agent_api.audit_event_check(event, result)` after `check_event(event)`. Audit record `0.2` keeps server-issued IDs, adapter IDs, decisions, recommended actions, AIx score summaries, violation codes, and domain-separated keyed tokens, but excludes caller IDs, raw hashes, exact lengths, raw user requests, planned actions, evidence, and safe responses.
 
 The CLI can append the same redacted audit record to JSONL:
 

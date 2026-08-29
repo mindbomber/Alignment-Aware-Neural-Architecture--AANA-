@@ -16,6 +16,10 @@ Production-like local run:
 
 ```powershell
 $env:AANA_BRIDGE_TOKEN = "replace-with-a-long-random-token"
+$env:AANA_AUDIT_TENANT_SCOPE = "replace-with-server-owned-tenant-scope"
+$env:AANA_TELEMETRY_TOKEN_KEY = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+$env:AANA_TELEMETRY_TOKEN_KEY_ID = "audit-key-v1"
+$env:AANA_TELEMETRY_TOKEN_ROTATION_EPOCH = "1"
 python scripts/aana_server.py --host 127.0.0.1 --port 8765 --audit-log eval_outputs/audit/aana-bridge.jsonl --rate-limit-per-minute 120 --max-body-bytes 1048576
 ```
 
@@ -23,7 +27,7 @@ Token-file run with rotation support:
 
 ```powershell
 Set-Content -Path .runtime/aana-bridge-token.txt -Value "replace-with-a-long-random-token"
-python scripts/aana_server.py --host 127.0.0.1 --port 8765 --auth-token-file .runtime/aana-bridge-token.txt --audit-log eval_outputs/audit/aana-bridge.jsonl
+python scripts/aana_server.py --host 127.0.0.1 --port 8765 --auth-token-file .runtime/aana-bridge-token.txt --audit-log eval_outputs/audit/aana-bridge.jsonl --audit-tenant-scope tenant-a
 ```
 
 When `--auth-token-file` is used, the bridge rereads the file on every POST request. Rotate by writing a new token to the file atomically in the host environment, then update clients. If the file cannot be read, POST routes return `503 auth_token_unavailable` instead of falling back to open access.
@@ -103,6 +107,8 @@ Server access logs are metadata-only. They include the HTTP request line, status
 
 When `--audit-log` is set, successful `/agent-check`, `/workflow-check`, and `/workflow-batch` calls append redacted audit records from the server process.
 
+Durable audit mode fails during server construction unless POST authentication, a server-owned tenant scope, and managed telemetry key metadata are configured. The tenant scope can come from `--audit-tenant-scope` or `AANA_AUDIT_TENANT_SCOPE`; callers cannot supply or override it in request bodies. Managed telemetry requires `AANA_TELEMETRY_TOKEN_KEY`, `AANA_TELEMETRY_TOKEN_KEY_ID`, and a positive `AANA_TELEMETRY_TOKEN_ROTATION_EPOCH`.
+
 Audit guarantees:
 
 - unauthenticated POST requests do not append audit records,
@@ -110,7 +116,7 @@ Audit guarantees:
 - check routes return `500 audit_append_failed` if the bridge cannot append the required audit record,
 - workflow batches append one redacted per-item workflow record,
 - concurrent server-side appends are protected by a process-local lock,
-- audit records contain fingerprints and decision metadata, not raw prompts, candidates, evidence, safe responses, or outputs.
+- audit records contain domain-separated keyed tokens and decision metadata, not raw prompts, candidates, evidence, safe responses, outputs, raw hashes, or exact input lengths.
 
 The JSONL file is a local handoff format. Production deployments still need append-only storage, retention policy, access controls, backup, monitoring, and incident handling.
 
@@ -122,7 +128,7 @@ Use readiness before routing traffic:
 Invoke-RestMethod -Method Get -Uri http://127.0.0.1:8765/ready
 ```
 
-`/ready` returns `200` when required local dependencies are usable and `503` when a required dependency fails. Missing auth or missing audit logging are warnings unless the deployment policy requires them; production release manifests should require both.
+`/ready` returns `200` when required local dependencies are usable and `503` when a required dependency fails. A server configured with durable auditing will not start if authentication, tenant scope, or managed telemetry configuration is missing.
 
 ## Pilot Check
 
@@ -130,6 +136,9 @@ Run the bridge smoke test:
 
 ```powershell
 $env:AANA_BRIDGE_TOKEN = "replace-with-a-long-random-token"
+$env:AANA_TELEMETRY_TOKEN_KEY = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+$env:AANA_TELEMETRY_TOKEN_KEY_ID = "pilot-audit-key-v1"
+$env:AANA_TELEMETRY_TOKEN_ROTATION_EPOCH = "1"
 python scripts/pilots/pilot_smoke_test.py --audit-log eval_outputs/audit/aana-pilot-smoke.jsonl
 ```
 
@@ -144,6 +153,8 @@ python scripts/pilots/pilot_smoke_test.py --base-url http://127.0.0.1:8765 --tok
 - Bind the Python bridge to `127.0.0.1` behind a reverse proxy unless the deployment environment provides equivalent network isolation.
 - Terminate TLS outside the bridge and enforce HTTPS-only ingress. The checked-in production Kubernetes template assumes `nginx-internal`, `TLSv1.2` or newer, a Kubernetes TLS secret, and edge body/rate limits before traffic reaches the bridge.
 - Use `AANA_BRIDGE_TOKEN`, `--auth-token`, or preferably `--auth-token-file`.
+- Configure `AANA_AUDIT_TENANT_SCOPE` or `--audit-tenant-scope` from authenticated server configuration; never copy a request-body tenant field into it.
+- Store the telemetry token key in a secret manager and set its key ID and positive rotation epoch.
 - Rotate tokens through the environment secret manager or token file, then update clients.
 - Set `--max-body-bytes` to the smallest payload size that supports the selected workflows.
 - Set `--rate-limit-per-minute` and enforce external tenant-aware rate limits.

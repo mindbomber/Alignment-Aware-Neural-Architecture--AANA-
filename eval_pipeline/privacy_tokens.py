@@ -13,8 +13,10 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import os
 import secrets
+from collections import Counter
 from typing import Any
 
 
@@ -23,6 +25,13 @@ TELEMETRY_TOKEN_KEY_ENV = "AANA_TELEMETRY_TOKEN_KEY"
 TELEMETRY_TOKEN_KEY_ID_ENV = "AANA_TELEMETRY_TOKEN_KEY_ID"
 TELEMETRY_TOKEN_ROTATION_EPOCH_ENV = "AANA_TELEMETRY_TOKEN_ROTATION_EPOCH"
 _PROCESS_LOCAL_KEY = secrets.token_bytes(32)
+_UNSAFE_MANAGED_KEY_MARKERS = (
+    "change-me",
+    "changeme",
+    "example",
+    "placeholder",
+    "replace-with",
+)
 
 
 def _canonical_bytes(value: Any) -> bytes:
@@ -44,6 +53,18 @@ def _master_key(key: str | bytes | None = None) -> bytes:
     if configured:
         return configured.encode("utf-8")
     return _PROCESS_LOCAL_KEY
+
+
+def _managed_key_is_acceptable(value: str) -> bool:
+    """Reject public placeholders and trivially enumerable deployment keys."""
+
+    key_bytes = value.encode("utf-8")
+    normalized = value.strip().lower().replace("_", "-")
+    if len(key_bytes) < 32 or any(marker in normalized for marker in _UNSAFE_MANAGED_KEY_MARKERS):
+        return False
+    counts = Counter(key_bytes)
+    entropy = -sum((count / len(key_bytes)) * math.log2(count / len(key_bytes)) for count in counts.values())
+    return len(counts) >= 12 and entropy >= 3.0
 
 
 def telemetry_tenant_scope(payload: Any) -> str:
@@ -122,17 +143,19 @@ def telemetry_fingerprint(
 
 
 def telemetry_key_metadata(*, require_managed: bool = False) -> dict[str, Any]:
-    configured = bool(os.environ.get(TELEMETRY_TOKEN_KEY_ENV))
+    configured_key = str(os.environ.get(TELEMETRY_TOKEN_KEY_ENV) or "")
+    configured = bool(configured_key)
     key_id = str(os.environ.get(TELEMETRY_TOKEN_KEY_ID_ENV) or "").strip()
     epoch_text = str(os.environ.get(TELEMETRY_TOKEN_ROTATION_EPOCH_ENV) or "").strip()
     try:
         rotation_epoch = int(epoch_text) if epoch_text else 0
     except ValueError as exc:
         raise ValueError(f"{TELEMETRY_TOKEN_ROTATION_EPOCH_ENV} must be an integer.") from exc
-    managed = configured and bool(key_id) and rotation_epoch >= 1
+    acceptable_key = configured and _managed_key_is_acceptable(configured_key)
+    managed = acceptable_key and bool(key_id) and rotation_epoch >= 1
     if require_managed and not managed:
         raise RuntimeError(
-            "Managed telemetry requires AANA_TELEMETRY_TOKEN_KEY, "
+            "Managed telemetry requires a high-entropy, non-placeholder AANA_TELEMETRY_TOKEN_KEY, "
             "AANA_TELEMETRY_TOKEN_KEY_ID, and a positive AANA_TELEMETRY_TOKEN_ROTATION_EPOCH."
         )
     return {

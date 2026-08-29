@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from eval_pipeline import agent_api
 from scripts import run_internal_pilot
 
 
@@ -107,6 +108,7 @@ class InternalPilotRunnerTests(unittest.TestCase):
         self.assertIn("--audit-log", command)
         audit_log = command[command.index("--audit-log") + 1]
         self.assertEqual(pathlib.PurePath(audit_log).parts, pathlib.PurePath("eval_outputs/audit/pilot.jsonl").parts)
+        self.assertEqual(command[command.index("--audit-tenant-scope") + 1], "internal-pilot")
         self.assertIn("--shadow-mode", command)
 
     def test_pilot_rollout_defaults_to_shadow_mode(self):
@@ -149,22 +151,38 @@ class InternalPilotRunnerTests(unittest.TestCase):
             )
 
             def fake_smoke(smoke_args):
+                record = agent_api.audit_event_check(
+                    {
+                        "event_version": agent_api.AGENT_EVENT_VERSION,
+                        "adapter_id": "support_reply",
+                        "user_request": "Synthetic pilot smoke request.",
+                        "candidate_answer": "Synthetic pilot smoke candidate.",
+                        "available_evidence": [],
+                    },
+                    {
+                        "adapter_id": "support_reply",
+                        "gate_decision": "pass",
+                        "recommended_action": "revise",
+                        "violations": [
+                            {
+                                "code": "private_account_detail",
+                                "severity": "high",
+                                "message": "Synthetic private-account finding.",
+                            }
+                        ],
+                        "aix": {
+                            "score": 1.0,
+                            "decision": "accept",
+                            "components": {},
+                            "beta": 1.0,
+                            "thresholds": {},
+                            "hard_blockers": [],
+                        },
+                    },
+                    created_at="2026-05-05T12:00:00+00:00",
+                )
                 pathlib.Path(smoke_args.audit_log).write_text(
-                    json.dumps(
-                        {
-                            "audit_record_version": "0.1",
-                            "record_type": "agent_check",
-                            "adapter_id": "support_reply",
-                            "gate_decision": "pass",
-                            "recommended_action": "revise",
-                            "violation_codes": ["private_account_detail"],
-                            "aix": {
-                                "score": 1.0,
-                                "decision": "accept",
-                                "hard_blockers": [],
-                            },
-                        }
-                    )
+                    json.dumps(record)
                     + "\n",
                     encoding="utf-8",
                 )

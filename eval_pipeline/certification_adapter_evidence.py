@@ -501,7 +501,12 @@ def adapter_workflow_evidence(
         execution_mode = _event_execution_mode(event=event, event_source_mode=event_source_mode)
         if execution_mode == "stored_live_trace_replay":
             result = _result_from_redacted_live_storage_event(event)
-            audit_record = event.get("audit_metadata") if isinstance(event.get("audit_metadata"), dict) else {}
+            audit_result = dict(result)
+            # Replayed traces are local validation artifacts, not fresh
+            # execution. Rebuild the public audit projection from sanctioned
+            # fields rather than promoting embedded legacy metadata.
+            audit_result["execution_mode"] = "advisory"
+            audit_record = agent_api.audit_event_check(event, audit_result)
         else:
             result = agent_api.check_event(event, gallery_path=gallery_path)
             audit_record = agent_api.audit_event_check(event, result)

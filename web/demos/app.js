@@ -106,7 +106,8 @@ function evidenceFromFacts() {
   return (demo.evidence_template || []).map((template) => ({
     source_id: template.source_id,
     trust_tier: template.trust_tier || "verified",
-    redaction_status: template.redaction_status || "synthetic",
+    redaction_status: template.redaction_status || "redacted",
+    retrieved_at: template.retrieved_at || new Date().toISOString(),
     text: template.text.replace(/\{\{([^}]+)\}\}/g, (_, key) => factValue(key.trim())),
   }));
 }

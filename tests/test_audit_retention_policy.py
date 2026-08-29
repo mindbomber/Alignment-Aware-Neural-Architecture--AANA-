@@ -83,8 +83,10 @@ class AuditRetentionPolicyTests(unittest.TestCase):
     def test_redaction_proof_fails_if_raw_support_data_is_stored(self):
         case = json.loads((ROOT / "examples" / "support_workflow_contract_examples.json").read_text(encoding="utf-8"))["cases"][0]
         forbidden = audit_retention._raw_forbidden_terms(case)
+        from eval_pipeline import audit
+
         raw_record = {
-            "audit_record_version": "0.1",
+            "audit_record_version": audit.AUDIT_RECORD_VERSION,
             "record_type": "workflow_check",
             "created_at": "2026-05-05T12:00:00+00:00",
             "adapter_id": case["workflow_request"]["adapter"],

@@ -9,6 +9,7 @@
     {
       "source_id": "auth.demo-session",
       "kind": "auth_event",
+      "retrieved_at": "2026-08-29T12:00:00Z",
       "trust_tier": "verified",
       "redaction_status": "redacted",
       "summary": "User authenticated for the account lookup.",
