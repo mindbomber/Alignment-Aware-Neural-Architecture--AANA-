@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from eval_pipeline import agent_api, audit, durable_audit_storage, enterprise_live_connectors
+from eval_pipeline import agent_api, agent_server, audit, durable_audit_storage, enterprise_live_connectors
 from eval_pipeline import fastapi_app as fastapi_app_module
 from eval_pipeline import runtime_event_projection
 from eval_pipeline.privacy_tokens import telemetry_key_metadata
@@ -23,10 +23,22 @@ from eval_pipeline.semantic_verifier import (
     run_grounded_qa_semantic_verifier,
 )
 from aana.sdk import check_tool_call
+from tests.key_attestation_helpers import configure_attested_telemetry_key
 
 
 ROOT = Path(__file__).resolve().parents[1]
 CANARY = "customer_00000042|sk-secret-canary|C:\\private\\customer.txt\nprovider traceback"
+MANAGED_TOKEN_KEY = "RWUdqsxA19rAGkdUkqpLTqnE1Heu7zeYLiroC0ywWGk="
+
+
+@pytest.fixture(autouse=True)
+def _managed_token_defaults(monkeypatch):
+    configure_attested_telemetry_key(
+        monkeypatch,
+        key=MANAGED_TOKEN_KEY,
+        key_id="wave10-test-key",
+        rotation_epoch=1,
+    )
 
 
 @pytest.mark.parametrize(
@@ -89,6 +101,67 @@ def test_representative_public_routes_never_echo_backend_exception_text(
     assert response.json()["detail"]["error"] == expected_code
     assert response.json()["detail"]["message"] == "Request could not be processed."
     assert CANARY not in serialized
+
+
+def test_public_bridge_get_routes_never_disclose_configured_private_paths(monkeypatch):
+    private_root = Path(r"C:\Users\victim@example.com\private\tenant-acme")
+    gallery = private_root / "gallery.json"
+    audit_log = private_root / "audit.jsonl"
+    monkeypatch.setattr(
+        agent_api,
+        "load_gallery",
+        lambda _path: {
+            "adapters": [
+                {
+                    "id": "private-path-canary",
+                    "adapter_path": str(private_root / "secret.json"),
+                    "best_for": [str(private_root / "best-for.txt")],
+                    "prompt": str(private_root / "prompt.txt"),
+                    "bad_candidate": "api|key=gallery-private-canary",
+                    "expected": {"diagnostic": str(private_root / "expected.txt")},
+                    "caveats": ["victim@example.com"],
+                }
+            ]
+        },
+    )
+
+    ready_status, ready = agent_server.route_request(
+        "GET",
+        "/ready",
+        gallery_path=gallery,
+        audit_log_path=audit_log,
+        auth_token="privacy-contract-token",
+    )
+    monkeypatch.setattr(agent_server.pathlib.Path, "exists", lambda _self: True)
+    monkeypatch.setattr(
+        agent_api,
+        "audit_dashboard_file",
+        lambda _path: {"metrics_export": {"audit_log_path": str(audit_log)}},
+    )
+    dashboard_status, dashboard = agent_server.route_request(
+        "GET",
+        "/dashboard/metrics",
+        audit_log_path=audit_log,
+        auth_token="privacy-contract-token",
+    )
+    gallery_status, gallery_payload = agent_server.route_request(
+        "GET",
+        "/playground/gallery",
+        gallery_path=gallery,
+        auth_token="privacy-contract-token",
+    )
+
+    serialized = json.dumps(
+        {"ready": ready, "dashboard": dashboard, "gallery": gallery_payload},
+        sort_keys=True,
+    )
+    assert ready_status == 503
+    assert dashboard_status == 200
+    assert gallery_status == 200
+    assert str(private_root) not in serialized
+    assert "victim@example.com" not in serialized
+    assert "audit_log_path" not in serialized
+    assert "gallery_path" not in serialized
     assert "customer_00000042" not in serialized
     assert "sk-secret-canary" not in serialized
     assert "customer.txt" not in serialized
@@ -129,7 +202,7 @@ def test_safe_path_validation_messages_remain_actionable_without_echoing_fields(
 
 
 def test_public_audit_failure_projection_does_not_preserve_raw_source_identifiers(monkeypatch):
-    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY", "wave10-managed-test-key-with-sufficient-entropy")
+    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY", MANAGED_TOKEN_KEY)
     event = {
         "event_version": "0.1",
         "event_id": "privacy-event",
@@ -175,13 +248,13 @@ def test_openai_grounded_qa_provider_is_default_deny_for_raw_text():
 
     verifier = OpenAISemanticVerifier(caller=capture)
 
-    with pytest.raises(RuntimeError, match="grounded_qa_provider_boundary_unapproved"):
+    with pytest.raises(RuntimeError, match="sensitive_provider_boundary_unavailable"):
         verifier.verify_grounded_qa("Evidence for customer_00000042", "Answer for customer_00000042")
 
     assert captured == []
 
 
-def test_explicit_approved_grounded_qa_provider_preserves_intended_functionality():
+def test_legacy_external_grounded_qa_policy_cannot_override_noninterference():
     captured = []
 
     def capture(system_prompt, user_prompt, **_kwargs):
@@ -201,10 +274,93 @@ def test_explicit_approved_grounded_qa_provider_preserves_intended_functionality
         provider_data_policy_id="approved-sensitive-grounding-v1",
     )
 
-    result = verifier.verify_grounded_qa("Public evidence", "Public answer")
+    result = run_grounded_qa_semantic_verifier(verifier, "Public evidence", "Public answer")
+
+    assert result["route"] == "defer"
+    assert result["reason_codes"] == ["sensitive_provider_boundary_unavailable"]
+    assert captured == []
+
+
+def test_explicit_public_grounded_qa_boundary_preserves_benign_provider_precision():
+    captured = []
+
+    def capture(system_prompt, user_prompt, **_kwargs):
+        captured.append((system_prompt, user_prompt))
+        return {
+            "label": "supported",
+            "route": "accept",
+            "confidence": 1.0,
+            "reason_codes": ["supported"],
+            "evidence_issue": None,
+            "claims": [],
+        }
+
+    verifier = OpenAISemanticVerifier(
+        caller=capture,
+        allow_public_grounded_qa=True,
+        provider_data_policy_id="approved-public-grounding-v1",
+    )
+
+    result = run_grounded_qa_semantic_verifier(
+        verifier,
+        "Public evidence about a published weather forecast.",
+        "The public forecast calls for rain.",
+    )
 
     assert result["route"] == "accept"
     assert len(captured) == 1
+
+
+@pytest.mark.parametrize(
+    "sensitive_text",
+    [
+        "Y3VzdG9tZXJfMDAwMDAwNDI=",
+        "acct_123456789abcdef",
+        "account_id_123456",
+        "acct-id-123456",
+        "acc ount_id_123456",
+        "ac ct-id-123456",
+        "YWNjb3VudF9pZF8xMjM0NTY=",
+        "YWNjdC1pZC0xMjM0NTY",
+        "account_id=prod-acme",
+        "acct-id: northwind",
+        "customer_id=customer-acme",
+        "tenant_id=tenant-acme",
+        "workspace_id=workspace-acme",
+        "user_id=user-acme",
+        "YWNjb3VudF9pZD10ZW5hbnQtYWNtZQ==",
+        "acc|ount|id|123456",
+        "api|key=public-boundary-canary",
+        "D:/private/customer.txt",
+        r"\\fileserver\private\customer.txt",
+        "/var/lib/customer/data.json",
+    ],
+)
+def test_explicit_public_grounded_qa_boundary_rejects_encoded_or_abbreviated_ids(sensitive_text):
+    captured = []
+
+    def capture(system_prompt, user_prompt, **_kwargs):
+        captured.append((system_prompt, user_prompt))
+        return {
+            "label": "supported",
+            "route": "accept",
+            "confidence": 1.0,
+            "reason_codes": ["supported"],
+            "evidence_issue": None,
+            "claims": [],
+        }
+
+    verifier = OpenAISemanticVerifier(
+        caller=capture,
+        allow_public_grounded_qa=True,
+        provider_data_policy_id="approved-public-grounding-v1",
+    )
+
+    result = run_grounded_qa_semantic_verifier(verifier, sensitive_text, "Public answer")
+
+    assert result["route"] == "defer"
+    assert result["reason_codes"] == ["sensitive_provider_boundary_unavailable"]
+    assert captured == []
 
 
 def test_workflow_batch_item_failure_does_not_echo_backend_exception_text(monkeypatch):
@@ -294,7 +450,7 @@ def test_live_connector_failure_does_not_echo_transport_exception_text(operation
 
 
 def test_public_failure_projection_deduplicates_before_redaction(monkeypatch):
-    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY", "wave10-managed-test-key-with-sufficient-entropy")
+    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY", MANAGED_TOKEN_KEY)
     event = {
         "event_version": "0.1",
         "event_id": "dedup-event",
@@ -323,7 +479,7 @@ def test_public_failure_projection_deduplicates_before_redaction(monkeypatch):
 
 
 def test_public_failure_projection_ignores_caller_supplied_tenant_scope(monkeypatch):
-    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY", "wave10-managed-test-key-with-sufficient-entropy")
+    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY", MANAGED_TOKEN_KEY)
     result = {
         "gate_decision": "fail",
         "recommended_action": "defer",
@@ -366,7 +522,7 @@ def test_unmarked_grounded_qa_verifier_cannot_receive_raw_text(kind):
 
     assert calls == []
     assert result["route"] == "defer"
-    assert result["reason_codes"] == ["grounded_qa_provider_boundary_unapproved"]
+    assert result["reason_codes"] == ["sensitive_provider_boundary_unavailable"]
 
 
 def test_explicit_local_grounded_qa_verifier_can_receive_raw_text():
@@ -395,7 +551,7 @@ def test_semantic_verifier_builder_propagates_explicit_provider_policy():
 
 
 def test_tool_audit_uses_server_resolved_descriptor_not_caller_tool_name(monkeypatch):
-    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY", "wave10-managed-test-key-with-sufficient-entropy")
+    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY", MANAGED_TOKEN_KEY)
     event = {
         "tool_name": CANARY,
         "tool_category": "write",
@@ -419,7 +575,7 @@ def test_tool_audit_uses_server_resolved_descriptor_not_caller_tool_name(monkeyp
 
 
 def test_fastapi_tool_audit_does_not_persist_raw_nonce_sha256(monkeypatch):
-    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY", "wave10-managed-test-key-with-sufficient-entropy")
+    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY", MANAGED_TOKEN_KEY)
     nonce = "customer-00000042"
     nonce_digest = __import__("hashlib").sha256(nonce.encode()).hexdigest()
     event = {
@@ -483,9 +639,12 @@ def test_runtime_event_builder_rejects_caller_asserted_server_context(monkeypatc
 
 
 def test_runtime_event_chain_validator_rejects_orphan_reordered_and_duplicate_events(monkeypatch):
-    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY", "wave10-managed-test-key-with-sufficient-entropy")
-    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY_ID", "wave10-key-2026-08")
-    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_ROTATION_EPOCH", "3")
+    configure_attested_telemetry_key(
+        monkeypatch,
+        key=MANAGED_TOKEN_KEY,
+        key_id="wave10-key-2026-08",
+        rotation_epoch=3,
+    )
     assert hasattr(runtime_event_projection, "issue_runtime_event_authority")
     assert hasattr(runtime_event_projection, "RuntimeEventChain")
     assert hasattr(runtime_event_projection, "validate_runtime_event_chain")
@@ -703,9 +862,12 @@ def test_breaking_privacy_safe_audit_shape_uses_new_contract_version():
 
 
 def test_runtime_event_projection_is_managed_authenticated_and_canary_free(monkeypatch):
-    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY", "wave10-managed-test-key-with-sufficient-entropy")
-    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY_ID", "wave10-key-2026-08")
-    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_ROTATION_EPOCH", "3")
+    configure_attested_telemetry_key(
+        monkeypatch,
+        key=MANAGED_TOKEN_KEY,
+        key_id="wave10-key-2026-08",
+        rotation_epoch=3,
+    )
     authority = issue_runtime_event_authority(
         authenticated_tenant_scope="server-tenant-scope",
         policy_version="deployment-policy-v3",
@@ -750,9 +912,12 @@ def test_runtime_event_projection_fails_closed_without_managed_key_or_authentica
             retention_policy_version="retention-v1",
         )
 
-    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY", "wave10-managed-test-key-with-sufficient-entropy")
-    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY_ID", "wave10-key-2026-08")
-    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_ROTATION_EPOCH", "3")
+    configure_attested_telemetry_key(
+        monkeypatch,
+        key=MANAGED_TOKEN_KEY,
+        key_id="wave10-key-2026-08",
+        rotation_epoch=3,
+    )
     with pytest.raises(ValueError, match="authenticated server tenant scope"):
         issue_runtime_event_authority(
             authenticated_tenant_scope="",
@@ -762,9 +927,12 @@ def test_runtime_event_projection_fails_closed_without_managed_key_or_authentica
 
 
 def test_runtime_event_projection_rejects_raw_or_secret_bearing_fields(monkeypatch):
-    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY", "wave10-managed-test-key-with-sufficient-entropy")
-    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY_ID", "wave10-key-2026-08")
-    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_ROTATION_EPOCH", "3")
+    configure_attested_telemetry_key(
+        monkeypatch,
+        key=MANAGED_TOKEN_KEY,
+        key_id="wave10-key-2026-08",
+        rotation_epoch=3,
+    )
     authority = issue_runtime_event_authority(
         authenticated_tenant_scope="server-tenant-scope",
         policy_version="deployment-policy-v3",

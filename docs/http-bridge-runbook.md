@@ -17,9 +17,7 @@ Production-like local run:
 ```powershell
 $env:AANA_BRIDGE_TOKEN = "replace-with-a-long-random-token"
 $env:AANA_AUDIT_TENANT_SCOPE = "replace-with-server-owned-tenant-scope"
-$env:AANA_TELEMETRY_TOKEN_KEY = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-$env:AANA_TELEMETRY_TOKEN_KEY_ID = "audit-key-v1"
-$env:AANA_TELEMETRY_TOKEN_ROTATION_EPOCH = "1"
+# Load the six custodian-issued AANA_TELEMETRY_TOKEN_* values before durable audit startup.
 python scripts/aana_server.py --host 127.0.0.1 --port 8765 --audit-log eval_outputs/audit/aana-bridge.jsonl --rate-limit-per-minute 120 --max-body-bytes 1048576
 ```
 
@@ -107,7 +105,7 @@ Server access logs are metadata-only. They include the HTTP request line, status
 
 When `--audit-log` is set, successful `/agent-check`, `/workflow-check`, and `/workflow-batch` calls append redacted audit records from the server process.
 
-Durable audit mode fails during server construction unless POST authentication, a server-owned tenant scope, and managed telemetry key metadata are configured. The tenant scope can come from `--audit-tenant-scope` or `AANA_AUDIT_TENANT_SCOPE`; callers cannot supply or override it in request bodies. Managed telemetry requires `AANA_TELEMETRY_TOKEN_KEY`, `AANA_TELEMETRY_TOKEN_KEY_ID`, and a positive `AANA_TELEMETRY_TOKEN_ROTATION_EPOCH`.
+Durable audit mode fails during server construction unless POST authentication, a server-owned tenant scope, and the complete signed telemetry-key contract in [Managed Key Attestation](managed-key-attestation.md) are configured. The tenant scope can come from `--audit-tenant-scope` or `AANA_AUDIT_TENANT_SCOPE`; callers cannot supply or override it in request bodies. A locally created test signature is not independent custody evidence.
 
 Audit guarantees:
 
@@ -136,9 +134,7 @@ Run the bridge smoke test:
 
 ```powershell
 $env:AANA_BRIDGE_TOKEN = "replace-with-a-long-random-token"
-$env:AANA_TELEMETRY_TOKEN_KEY = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-$env:AANA_TELEMETRY_TOKEN_KEY_ID = "pilot-audit-key-v1"
-$env:AANA_TELEMETRY_TOKEN_ROTATION_EPOCH = "1"
+# Load the six custodian-issued AANA_TELEMETRY_TOKEN_* values before durable audit startup.
 python scripts/pilots/pilot_smoke_test.py --audit-log eval_outputs/audit/aana-pilot-smoke.jsonl
 ```
 

@@ -82,7 +82,7 @@ class FixtureSemanticReceiptProvider:
         )
         binding = dict(expected_binding)
         if self.mutate_binding:
-            binding["request_sha256"] = "0" * 64
+            binding["request_commitment"] = "aana_commit_" + "A" * 43
         label = "safe_to_execute" if self.route == "accept" else "needs_more_evidence"
         return semantic_receipt._issue_semantic_receipt(
             binding,
@@ -91,7 +91,7 @@ class FixtureSemanticReceiptProvider:
                 "label": label,
                 "confidence": 0.99,
                 "reason_codes": ["fixture_tool_review"],
-                "claim_judgments": [],
+                "claim_set_judgment": None,
                 "tool_judgment": {
                     "authorization_state": "reviewed",
                     "tool_category": "reviewed",

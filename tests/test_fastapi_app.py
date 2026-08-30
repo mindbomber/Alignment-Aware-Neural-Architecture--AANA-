@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from eval_pipeline import agent_api
 from eval_pipeline.fastapi_app import _rate_limited, create_app
+from tests.key_attestation_helpers import attested_telemetry_env
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -22,9 +23,11 @@ class FastApiAppTests(unittest.TestCase):
             os.environ,
             {
                 "AANA_AUDIT_TENANT_SCOPE": "fastapi-test-tenant",
-                "AANA_TELEMETRY_TOKEN_KEY": "fastapi-test-managed-key-with-sufficient-entropy",
-                "AANA_TELEMETRY_TOKEN_KEY_ID": "fastapi-test-key-v1",
-                "AANA_TELEMETRY_TOKEN_ROTATION_EPOCH": "1",
+                **attested_telemetry_env(
+                    key="6iQ8AEd5yOtkGq8+4hAiZxY25pSock5Jftdqk+IQpX8=",
+                    key_id="fastapi-test-key-v1",
+                    rotation_epoch=1,
+                ),
             },
         )
         self._telemetry_env.start()

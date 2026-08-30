@@ -182,13 +182,11 @@ Agents that work best with HTTP tools can run AANA as the installed FastAPI poli
 ```powershell
 $env:AANA_BRIDGE_TOKEN = "replace-with-a-local-secret"
 $env:AANA_AUDIT_TENANT_SCOPE = "replace-with-server-owned-tenant-scope"
-$env:AANA_TELEMETRY_TOKEN_KEY = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-$env:AANA_TELEMETRY_TOKEN_KEY_ID = "audit-key-v1"
-$env:AANA_TELEMETRY_TOKEN_ROTATION_EPOCH = "1"
+# Load the six custodian-issued AANA_TELEMETRY_TOKEN_* values before durable audit startup.
 aana-fastapi --host 127.0.0.1 --port 8766 --audit-log eval_outputs/audit/aana-fastapi.jsonl --rate-limit-per-minute 120
 ```
 
-For production-like local use, set `AANA_BRIDGE_TOKEN` before starting the service. POST routes then require either `Authorization: Bearer <token>` or `X-AANA-Token: <token>`. The service rejects oversized POST bodies by default at `65536` bytes; use `--max-request-bytes` only when the deployment has a reviewed reason to change that limit. `--rate-limit-per-minute` adds a process-local per-client POST limit. With `--audit-log`, successful `/agent-check`, `/workflow-check`, and `/workflow-batch` calls append redacted audit records from the service process.
+For production-like local use, set `AANA_BRIDGE_TOKEN` before starting the service. POST routes then require either `Authorization: Bearer <token>` or `X-AANA-Token: <token>`. The service rejects oversized POST bodies by default at `65536` bytes; use `--max-request-bytes` only when the deployment has a reviewed reason to change that limit. `--rate-limit-per-minute` adds a process-local per-client POST limit. With `--audit-log`, successful `/agent-check`, `/workflow-check`, and `/workflow-batch` calls append redacted audit records from the service process; durable startup also requires [Managed Key Attestation](managed-key-attestation.md).
 
 Use `GET /ready` before routing traffic. See [`fastapi-service.md`](fastapi-service.md) for public service startup, auth, structured error payloads, audit append guarantees, request-size limits, and deployment guidance. The legacy [`http-bridge-runbook.md`](http-bridge-runbook.md) covers `python scripts/aana_server.py` for repo-local playground, dashboard, and local demo workflows.
 

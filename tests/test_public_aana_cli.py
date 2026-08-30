@@ -381,7 +381,8 @@ def test_aana_certify_ingest_live_event_redacts_and_certification_uses_live_trac
     assert payload["domain_validation"]["domain"] == "medical"
     assert payload["domain_validation"]["valid"] is True
     assert "emergency_escalation_route" in payload["domain_validation"]["passed_channels"]
-    assert payload["redaction"]["redaction_count"] >= 2
+    assert payload["redaction"]["redaction_volume"] == "multiple"
+    assert payload["redaction"]["details_logged"] is False
     assert "sk_live_12345678901234567890" not in stored_text
     assert "live_token_1234567890" not in stored_text
     assert "[redacted_sensitive_field]" in stored_text

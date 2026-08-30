@@ -37,6 +37,7 @@ from eval_pipeline.execution_targets import (
 )
 from eval_pipeline.execution_outcomes import attest_execution_outcome_receipt, validate_execution_outcome_receipt
 from aana.middleware import execute_tool_if_allowed
+from tests.key_attestation_helpers import configure_attested_telemetry_key
 
 
 NO_MODEL = "__missing_runtime_security_model__.joblib"
@@ -1902,9 +1903,12 @@ def test_preview_only_token_cannot_claim_or_finalize_execution_grants():
 
 
 def test_fastapi_audit_never_persists_grant_token(monkeypatch, tmp_path):
-    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY", "runtime-ledger-managed-test-key-with-sufficient-entropy")
-    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY_ID", "runtime-ledger-test-key")
-    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_ROTATION_EPOCH", "1")
+    configure_attested_telemetry_key(
+        monkeypatch,
+        key="o7ZegAsNoM0Yr3UpiA17mHT/TmdsTmVUqc+iCN/tCKs=",
+        key_id="runtime-ledger-test-key",
+        rotation_epoch=1,
+    )
     event = _signed_production_event()
     audit_path = tmp_path / "runtime-security-audit.jsonl"
     client = TestClient(

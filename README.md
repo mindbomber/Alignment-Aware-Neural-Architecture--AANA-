@@ -121,12 +121,14 @@ aana run travel_planning
 aana workflow-check --workflow examples/workflow_research_summary.json --audit-log eval_outputs/audit/local-onboarding.jsonl
 $env:AANA_BRIDGE_TOKEN = "replace-with-a-local-secret"
 $env:AANA_AUDIT_TENANT_SCOPE = "local-onboarding"
-$env:AANA_TELEMETRY_TOKEN_KEY = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-$env:AANA_TELEMETRY_TOKEN_KEY_ID = "local-audit-v1"
-$env:AANA_TELEMETRY_TOKEN_ROTATION_EPOCH = "1"
+# Load the six custodian-issued AANA_TELEMETRY_TOKEN_* values described below.
 aana-fastapi --host 127.0.0.1 --port 8766 --audit-log eval_outputs/audit/aana-fastapi.jsonl
 aana audit-summary --audit-log eval_outputs/audit/aana-fastapi.jsonl
 ```
+
+Durable audit mode requires the complete signed managed-key contract in
+[Managed Key Attestation](docs/managed-key-attestation.md). Local fixture
+signatures are test inputs, not external custody evidence.
 
 If you are not using a local Windows `.venv`, use the Python interpreter for your active environment:
 

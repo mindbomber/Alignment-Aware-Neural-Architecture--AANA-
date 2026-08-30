@@ -56,6 +56,9 @@ class DockerHttpBridgePackagingTests(unittest.TestCase):
             "AANA_TELEMETRY_TOKEN_KEY",
             "AANA_TELEMETRY_TOKEN_KEY_ID",
             "AANA_TELEMETRY_TOKEN_ROTATION_EPOCH",
+            "AANA_TELEMETRY_TOKEN_KEY_ATTESTATION",
+            "AANA_TELEMETRY_TOKEN_CUSTODIAN_PUBLIC_KEY",
+            "AANA_TELEMETRY_TOKEN_CUSTODIAN_ID",
             "production_candidate_check",
             "resources:",
             "requests:",
@@ -88,6 +91,9 @@ class DockerHttpBridgePackagingTests(unittest.TestCase):
             "AANA_AUDIT_TENANT_SCOPE",
             "AANA_TELEMETRY_TOKEN_KEY",
             "AANA_TELEMETRY_TOKEN_KEY_ID",
+            "AANA_TELEMETRY_TOKEN_KEY_ATTESTATION",
+            "AANA_TELEMETRY_TOKEN_CUSTODIAN_PUBLIC_KEY",
+            "AANA_TELEMETRY_TOKEN_CUSTODIAN_ID",
             "AANA_MAX_REQUEST_BYTES",
             "data.get('status') == 'ok'",
             "./eval_outputs:/app/eval_outputs",
@@ -115,6 +121,9 @@ class DockerHttpBridgePackagingTests(unittest.TestCase):
             "AANA_TELEMETRY_TOKEN_KEY=",
             "AANA_TELEMETRY_TOKEN_KEY_ID=",
             "AANA_TELEMETRY_TOKEN_ROTATION_EPOCH=1",
+            "AANA_TELEMETRY_TOKEN_KEY_ATTESTATION=",
+            "AANA_TELEMETRY_TOKEN_CUSTODIAN_PUBLIC_KEY=",
+            "AANA_TELEMETRY_TOKEN_CUSTODIAN_ID=",
         ]:
             self.assertIn(expected, env_example)
         self.assertNotIn("aana-local-dev-token", env_example)

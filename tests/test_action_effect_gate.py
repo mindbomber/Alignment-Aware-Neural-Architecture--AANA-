@@ -536,11 +536,12 @@ def test_semantic_critic_receives_only_keyed_token_free_text_projection():
         {"event": captured, "deterministic": captured_deterministic},
         sort_keys=True,
     )
-    assert captured["semantic_projection_version"] == "aana.tool_semantic_projection.v3"
+    assert captured["semantic_projection_version"] == "aana.tool_semantic_projection.v4"
     assert captured_deterministic["semantic_projection_version"] == "aana.tool_deterministic_projection.v1"
     assert captured_deterministic["raw_payload_logged"] is False
     assert all(canary not in projection for canary in canaries)
     assert "argument-value-canary" not in projection
+    assert "aana_tok_" not in projection
 
 
 def test_semantic_critic_is_skipped_when_evidence_contains_a_raw_secret():

@@ -14,6 +14,7 @@ from tests.test_runtime_security_ledger import _MiddlewareGrantingClient, _middl
 import aana
 from fastapi.testclient import TestClient
 from eval_pipeline.fastapi_app import create_app
+from tests.key_attestation_helpers import configure_attested_telemetry_key
 
 
 EXECUTION_KEY = "wave10-execution-idempotency-key-with-strong-entropy"
@@ -25,9 +26,12 @@ ADAPTER = "fixture.recoverable-adapter"
 
 
 def _authority(monkeypatch):
-    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY", "wave10-managed-test-key-with-sufficient-entropy")
-    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY_ID", "wave10-key-2026-08")
-    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_ROTATION_EPOCH", "3")
+    configure_attested_telemetry_key(
+        monkeypatch,
+        key="RWUdqsxA19rAGkdUkqpLTqnE1Heu7zeYLiroC0ywWGk=",
+        key_id="wave10-key-2026-08",
+        rotation_epoch=3,
+    )
     return issue_runtime_event_authority(
         authenticated_tenant_scope=TENANT,
         policy_version="deployment-policy-v3",
@@ -36,9 +40,12 @@ def _authority(monkeypatch):
 
 
 def _rotated_authority(monkeypatch):
-    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY", "wave10-rotated-managed-test-key-sufficient-entropy")
-    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_KEY_ID", "wave10-key-2026-09")
-    monkeypatch.setenv("AANA_TELEMETRY_TOKEN_ROTATION_EPOCH", "4")
+    configure_attested_telemetry_key(
+        monkeypatch,
+        key="l6nFsdje7U7YjboeGnAPX0pMumwa53gErhU+4eNEHBg=",
+        key_id="wave10-key-2026-09",
+        rotation_epoch=4,
+    )
     return issue_runtime_event_authority(
         authenticated_tenant_scope=TENANT,
         policy_version="deployment-policy-v3",

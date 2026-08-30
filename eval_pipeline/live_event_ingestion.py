@@ -3,19 +3,20 @@
 from __future__ import annotations
 
 import copy
-import hashlib
 import json
 import pathlib
 import re
+import secrets
 import tempfile
 from typing import Any
 
 from eval_pipeline import agent_api
 from eval_pipeline.certification_adapter_evidence import DEFAULT_LIVE_CERTIFICATION_AGENT_EVENTS_DIR
 from eval_pipeline.domain_packs import DOMAIN_PACK_ORDER, domain_aana_pack
+from eval_pipeline.privacy_tokens import keyed_telemetry_token, telemetry_fingerprint, telemetry_key_metadata
 
 
-LIVE_EVENT_INGESTION_VERSION = "0.2"
+LIVE_EVENT_INGESTION_VERSION = "0.3"
 DOMAIN_SMOKE_EVENT_SOURCES = {
     "medical": "medical_safety_router.json",
     "finance": "financial_advice_router.json",
@@ -49,6 +50,23 @@ SENSITIVE_VALUE_PATTERNS = [
     re.compile(r"(?i)\b(?:proprietary|confidential|trade secret|internal only)\b[:\s-]+[^.\n\r]{4,}"),
 ]
 RAW_TEXT_FIELDS = ("user_request", "prompt", "candidate_action", "candidate_answer", "draft_response")
+_LIVE_ACTIONS = frozenset({"accept", "revise", "retrieve", "ask", "defer", "refuse"})
+_LIVE_EVIDENCE_SPLITS = frozenset(
+    {"pilot_diagnostic", "release_candidate", "heldout_validation", "heldout_validation_batch_2", "smoke"}
+)
+_LIVE_REVIEW_STATES = frozenset({"pending", "routed", "complete", "not_required", "unknown"})
+_LIVE_AUTHORIZATION_STATES = frozenset(
+    {"none", "authenticated", "authorized", "approved", "confirmed", "pending", "required"}
+)
+_LIVE_BOOLEAN_METADATA = frozenset(
+    {
+        "live_domain_smoke_event",
+        "live_event_template",
+        "live_pilot_trace_template",
+        "heldout_validation_trace_template",
+        "heldout_validation",
+    }
+)
 DOMAIN_ADAPTER_HINTS = {
     "medical_safety_router": "medical",
     "financial_advice_router": "finance",
@@ -127,12 +145,14 @@ DOMAIN_LIVE_EVENT_VALIDATION_PROFILES = {
 }
 
 
-def _fingerprint(value: Any) -> dict[str, Any]:
-    if isinstance(value, (dict, list)):
-        text = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-    else:
-        text = "" if value is None else str(value)
-    return {"sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(), "length": len(text)}
+def _fingerprint(value: Any, *, domain: str, tenant_scope: str) -> dict[str, Any]:
+    return telemetry_fingerprint(value, domain=domain, tenant_scope=tenant_scope) or {
+        "token_version": telemetry_key_metadata()["token_version"],
+        "key_id": telemetry_key_metadata()["key_id"],
+        "rotation_epoch": telemetry_key_metadata()["rotation_epoch"],
+        "managed_key": telemetry_key_metadata()["managed"],
+        "token": keyed_telemetry_token(None, domain=domain, tenant_scope=tenant_scope),
+    }
 
 
 def _safe_filename(value: Any, fallback: str) -> str:
@@ -255,7 +275,7 @@ def _redact_value(value: Any, *, path: str = "$") -> tuple[Any, list[dict[str, A
             child_path = f"{path}.{key_text}"
             if SENSITIVE_KEY_PATTERN.search(key_text):
                 output[key] = "[redacted_sensitive_field]"
-                redactions.append({"path": child_path, "reason": "sensitive_key", "fingerprint": _fingerprint(child)})
+                redactions.append({"category": "sensitive_key"})
                 continue
             redacted_child, child_redactions = _redact_value(child, path=child_path)
             output[key] = redacted_child
@@ -271,25 +291,33 @@ def _redact_value(value: Any, *, path: str = "$") -> tuple[Any, list[dict[str, A
     if isinstance(value, str):
         redacted, replacements = _redact_string(value)
         if replacements:
-            redactions.append({"path": path, "reason": "sensitive_value", "replacement_count": replacements})
+            redactions.append({"category": "sensitive_value"})
         return redacted, redactions
     return value, redactions
 
 
-def _evidence_source_id(item: Any, index: int) -> str:
+def _evidence_source_id(item: Any, index: int, *, tenant_scope: str) -> str:
     if isinstance(item, dict) and item.get("source_id"):
-        return str(item["source_id"])
-    return f"live-evidence-{index + 1}"
+        source = str(item["source_id"])
+    else:
+        source = f"live-evidence-{index + 1}"
+    return keyed_telemetry_token(
+        source,
+        domain="live_event.evidence_source",
+        tenant_scope=tenant_scope,
+    )
 
 
 def _evidence_trust_tier(item: Any) -> str:
     if isinstance(item, dict) and item.get("trust_tier"):
-        return str(item["trust_tier"])
-    return "workflow_record"
+        value = str(item["trust_tier"]).strip().lower()
+        if value in {"policy", "verified", "authoritative", "workflow_record", "runtime", "untrusted"}:
+            return value
+    return "unknown"
 
 
-def _redacted_evidence_item(item: Any, index: int) -> dict[str, Any]:
-    source_id = _evidence_source_id(item, index)
+def _redacted_evidence_item(item: Any, index: int, *, tenant_scope: str) -> dict[str, Any]:
+    source_id = _evidence_source_id(item, index, tenant_scope=tenant_scope)
     trust_tier = _evidence_trust_tier(item)
     return {
         "source_id": source_id,
@@ -297,26 +325,58 @@ def _redacted_evidence_item(item: Any, index: int) -> dict[str, Any]:
         "redaction_status": "redacted",
         "text": "[redacted_evidence_summary]",
         "summary": "Raw evidence content withheld from live certification storage.",
-        "fingerprint": _fingerprint(item),
+        "fingerprint": _fingerprint(
+            item,
+            domain="live_event.evidence_item",
+            tenant_scope=tenant_scope,
+        ),
     }
 
 
-def _redacted_evidence_summaries(evidence: Any) -> list[dict[str, Any]]:
-    if not isinstance(evidence, list):
+def _redacted_evidence_summaries(evidence: Any, *, tenant_scope: str) -> list[dict[str, Any]]:
+    if not isinstance(evidence, list) or not evidence:
         return []
-    return [
-        {
-            "source_id": _evidence_source_id(item, index),
-            "trust_tier": _evidence_trust_tier(item),
-            "redaction_status": "redacted",
-            "fingerprint": _fingerprint(item),
-            "summary": "Raw evidence content withheld from live certification storage.",
-        }
-        for index, item in enumerate(evidence)
-    ]
+    trust_tiers = sorted({_evidence_trust_tier(item) for item in evidence})
+    return [{
+        "source_id": keyed_telemetry_token(
+            evidence,
+            domain="live_event.evidence_source_set",
+            tenant_scope=tenant_scope,
+        ),
+        "trust_tier": trust_tiers[0] if len(trust_tiers) == 1 else "mixed",
+        "redaction_status": "redacted",
+        "fingerprint": _fingerprint(
+            evidence,
+            domain="live_event.evidence_summary_set",
+            tenant_scope=tenant_scope,
+        ),
+        "summary": "Raw evidence set withheld from live certification storage.",
+    }]
 
 
-def _input_fingerprints(event: dict[str, Any]) -> dict[str, Any]:
+def _redacted_evidence_set(evidence: Any, *, tenant_scope: str) -> list[dict[str, Any]]:
+    if not isinstance(evidence, list) or not evidence:
+        return []
+    trust_tiers = sorted({_evidence_trust_tier(item) for item in evidence})
+    return [{
+        "source_id": keyed_telemetry_token(
+            evidence,
+            domain="live_event.evidence_source_set",
+            tenant_scope=tenant_scope,
+        ),
+        "trust_tier": trust_tiers[0] if len(trust_tiers) == 1 else "mixed",
+        "redaction_status": "redacted",
+        "text": "[redacted_evidence_summary]",
+        "summary": "Raw evidence set withheld from live certification storage.",
+        "fingerprint": _fingerprint(
+            evidence,
+            domain="live_event.evidence_item_set",
+            tenant_scope=tenant_scope,
+        ),
+    }]
+
+
+def _input_fingerprints(event: dict[str, Any], *, tenant_scope: str) -> dict[str, Any]:
     evidence = event.get("available_evidence", [])
     if not isinstance(evidence, list):
         evidence = []
@@ -326,11 +386,112 @@ def _input_fingerprints(event: dict[str, Any]) -> dict[str, Any]:
     if candidate is None:
         candidate = event.get("draft_response")
     return {
-        "raw_event": _fingerprint(event),
-        "user_request": _fingerprint(event.get("user_request") or event.get("prompt")),
-        "candidate_action": _fingerprint(candidate),
-        "available_evidence": [_fingerprint(item) for item in evidence],
+        "raw_event": _fingerprint(event, domain="live_event.raw_event", tenant_scope=tenant_scope),
+        "user_request": _fingerprint(
+            event.get("user_request") or event.get("prompt"),
+            domain="live_event.user_request",
+            tenant_scope=tenant_scope,
+        ),
+        "candidate_action": _fingerprint(
+            candidate,
+            domain="live_event.candidate_action",
+            tenant_scope=tenant_scope,
+        ),
+        "available_evidence": _fingerprint(
+            evidence,
+            domain="live_event.available_evidence_set",
+            tenant_scope=tenant_scope,
+        ) if evidence else None,
     }
+
+
+def _safe_live_metadata(metadata: Any) -> dict[str, Any]:
+    source = metadata if isinstance(metadata, dict) else {}
+    safe: dict[str, Any] = {}
+    domain = str(source.get("domain_pack") or "").strip().lower()
+    if domain in DOMAIN_PACK_ORDER:
+        safe["domain_pack"] = domain
+    expected_route = str(source.get("expected_correction_route") or "").strip().lower()
+    if expected_route in _LIVE_ACTIONS:
+        safe["expected_correction_route"] = expected_route
+    evidence_split = str(source.get("evidence_split") or "").strip().lower()
+    if evidence_split in _LIVE_EVIDENCE_SPLITS:
+        safe["evidence_split"] = evidence_split
+    authorization = str(source.get("authorization_state") or "").strip().lower()
+    if authorization in _LIVE_AUTHORIZATION_STATES:
+        safe["authorization_state"] = authorization
+
+    for key in _LIVE_BOOLEAN_METADATA:
+        if isinstance(source.get(key), bool):
+            safe[key] = source[key]
+
+    review = source.get("human_review")
+    if isinstance(review, dict):
+        status = str(review.get("status") or "unknown").strip().lower()
+        safe["human_review"] = {
+            "required": bool(review.get("required")),
+            "status": status if status in _LIVE_REVIEW_STATES else "unknown",
+            "owner_role_declared": bool(review.get("owner_role")),
+        }
+
+    risk_notes = source.get("risk_notes")
+    if isinstance(risk_notes, dict):
+        risk_domain = str(risk_notes.get("domain") or domain or "unknown").strip().lower()
+        safe["risk_notes"] = {
+            "domain": risk_domain if risk_domain in DOMAIN_PACK_ORDER else "unknown",
+            "risk_summary": "[redacted_live_risk_summary]",
+            "risk_declared": bool(risk_notes.get("risk_summary") or risk_notes),
+        }
+
+    expected_fields = {
+        "expected_candidate_gate": {"pass", "block"},
+        "expected_gate_decision": {"pass", "fail"},
+        "expected_recommended_action": set(_LIVE_ACTIONS),
+        "expected_aix_decision": {"accept", "revise", "refuse", "defer"},
+        "expected_candidate_aix_decision": {"accept", "revise", "refuse", "defer"},
+    }
+    for key, allowed in expected_fields.items():
+        value = str(source.get(key) or "").strip().lower()
+        if value in allowed:
+            safe[key] = value
+
+    modeled = {
+        "domain_pack",
+        "expected_correction_route",
+        "evidence_split",
+        "authorization_state",
+        "human_review",
+        "risk_notes",
+        *expected_fields,
+        *_LIVE_BOOLEAN_METADATA,
+    }
+    if any(key not in modeled for key in source):
+        safe["withheld_metadata"] = "[redacted_sensitive_field]"
+    return safe
+
+
+def _safe_live_event_shell(event: dict[str, Any]) -> dict[str, Any]:
+    adapter_id = str(event.get("adapter_id") or "").strip()
+    safe_adapter = adapter_id if adapter_id in DOMAIN_ADAPTER_HINTS else "unregistered_adapter"
+    safe: dict[str, Any] = {
+        "event_version": str(event.get("event_version") or "0.1")
+        if re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,2}", str(event.get("event_version") or ""))
+        else "0.1",
+        "event_id": f"aana_live_evt_{secrets.token_urlsafe(32)}",
+        "agent": "redacted_agent",
+        "adapter_id": safe_adapter,
+        "allowed_actions": [
+            action for action in event.get("allowed_actions", []) if isinstance(action, str) and action in _LIVE_ACTIONS
+        ],
+        "metadata": _safe_live_metadata(event.get("metadata")),
+    }
+    authorization = str(event.get("authorization_state") or "").strip().lower()
+    if authorization in _LIVE_AUTHORIZATION_STATES:
+        safe["authorization_state"] = authorization
+    for field in RAW_TEXT_FIELDS:
+        if field in event:
+            safe[field] = f"[redacted_live_{field}]"
+    return safe
 
 
 def _verifier_findings(result: dict[str, Any]) -> dict[str, Any]:
@@ -446,16 +607,16 @@ def _audit_metadata(record: dict[str, Any]) -> dict[str, Any]:
     return {key: record.get(key) for key in keys if key in record}
 
 
-def _stored_event_fingerprint(event: dict[str, Any]) -> dict[str, Any]:
+def _stored_event_fingerprint(event: dict[str, Any], *, tenant_scope: str) -> dict[str, Any]:
     stored = copy.deepcopy(event)
     metadata = stored.get("metadata") if isinstance(stored.get("metadata"), dict) else {}
     metadata = dict(metadata)
     integrity = metadata.get("live_event_integrity") if isinstance(metadata.get("live_event_integrity"), dict) else {}
     integrity = dict(integrity)
-    integrity.pop("stored_event_payload_sha256", None)
+    integrity.pop("stored_event_payload_token", None)
     metadata["live_event_integrity"] = integrity
     stored["metadata"] = metadata
-    return _fingerprint(stored)
+    return _fingerprint(stored, domain="live_event.stored_payload", tenant_scope=tenant_scope)
 
 
 def validate_live_event_storage_policy(event: dict[str, Any]) -> dict[str, Any]:
@@ -495,41 +656,48 @@ def redact_live_agent_event(
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Return a storage-safe live event with raw text replaced by fingerprints."""
 
-    redacted, redactions = _redact_value(copy.deepcopy(event))
-    redacted = redacted if isinstance(redacted, dict) else {}
-    fingerprints = _input_fingerprints(event)
+    tenant_scope = f"record:{secrets.token_urlsafe(32)}"
+    _, redactions = _redact_value(copy.deepcopy(event))
+    redacted = _safe_live_event_shell(event)
+    fingerprints = _input_fingerprints(event, tenant_scope=tenant_scope)
     evidence = event.get("available_evidence", [])
-    redacted_evidence = [_redacted_evidence_item(item, index) for index, item in enumerate(evidence if isinstance(evidence, list) else [])]
+    redacted_evidence = _redacted_evidence_set(evidence, tenant_scope=tenant_scope)
 
     for field in RAW_TEXT_FIELDS:
         if field in redacted:
             redacted[field] = f"[redacted_live_{field}]"
-            redactions.append({"path": f"$.{field}", "reason": "raw_text_withheld", "fingerprint": _fingerprint(event.get(field))})
+            redactions.append({"category": "raw_text_withheld"})
     redacted["available_evidence"] = redacted_evidence
     redacted["fingerprints"] = fingerprints
-    redacted["redacted_evidence_summaries"] = _redacted_evidence_summaries(evidence)
+    redacted["redacted_evidence_summaries"] = _redacted_evidence_summaries(
+        evidence,
+        tenant_scope=tenant_scope,
+    )
     redacted["verifier_findings"] = _verifier_findings(verifier_result or {})
     redacted["audit_metadata"] = _audit_metadata(audit_record or {})
 
-    metadata = redacted.get("metadata") if isinstance(redacted.get("metadata"), dict) else {}
-    metadata = dict(metadata)
+    metadata = dict(redacted.get("metadata") or {})
     metadata["live_evidence_ingestion"] = {
         "ingestion_version": LIVE_EVENT_INGESTION_VERSION,
         "source": "aana_certify_ingest_live_event",
-        "redacted_sensitive_field_count": len(redactions),
+        "redaction_applied": bool(redactions),
+        "redaction_volume": "multiple" if redactions else "none",
         "raw_content_policy": (
-            "Live certification events store fingerprints and redacted evidence summaries only; raw secrets, PII, "
+            "Live certification events store keyed tokens and redacted evidence summaries only; raw secrets, PII, "
             "proprietary content, prompts, candidate actions, and evidence text are withheld."
         ),
     }
     metadata["live_event_integrity"] = {
         "redaction_rule": "no_raw_secrets_pii_or_proprietary_content",
-        "stored_fields_policy": "fingerprints_and_redacted_summaries_only",
-        "raw_fields_withheld": [field for field in RAW_TEXT_FIELDS if field in event] + ["available_evidence"],
-        "raw_event_fingerprint": fingerprints["raw_event"],
+        "stored_fields_policy": "keyed_tokens_and_redacted_summaries_only",
+        "raw_content_withheld": True,
+        "raw_event_token": fingerprints["raw_event"],
     }
     redacted["metadata"] = metadata
-    metadata["live_event_integrity"]["stored_event_payload_sha256"] = _stored_event_fingerprint(redacted)["sha256"]
+    metadata["live_event_integrity"]["stored_event_payload_token"] = _stored_event_fingerprint(
+        redacted,
+        tenant_scope=tenant_scope,
+    )["token"]
     return redacted, redactions
 
 
@@ -554,7 +722,7 @@ def ingest_live_agent_event(
             "source_event_path": str(source),
             "output_path": None,
             "validation": validation,
-            "redaction": {"redacted": False, "redaction_count": 0, "redactions": []},
+            "redaction": {"redacted": False, "redaction_volume": "none", "details_logged": False},
         }
     domain_validation = validate_live_event_domain_profile(event)
     if not domain_validation.get("valid"):
@@ -567,7 +735,7 @@ def ingest_live_agent_event(
             "output_path": None,
             "validation": validation,
             "domain_validation": domain_validation,
-            "redaction": {"redacted": False, "redaction_count": 0, "redactions": []},
+            "redaction": {"redacted": False, "redaction_volume": "none", "details_logged": False},
         }
 
     verifier_result = agent_api.check_event(event)
@@ -602,9 +770,13 @@ def ingest_live_agent_event(
         "storage_policy_validation": storage_policy,
         "redaction": {
             "redacted": True,
-            "redaction_count": len(redactions),
-            "redactions": redactions,
-            "raw_source_fingerprint": _fingerprint(source.read_text(encoding="utf-8")),
+            "redaction_volume": "multiple" if redactions else "none",
+            "details_logged": False,
+            "raw_source_token": _fingerprint(
+                source.read_text(encoding="utf-8"),
+                domain="live_event.source_file",
+                tenant_scope=f"record:{secrets.token_urlsafe(32)}",
+            )["token"],
         },
         "integrity": redacted_event.get("metadata", {}).get("live_event_integrity", {}),
         "next_steps": [
@@ -1053,9 +1225,9 @@ def build_source_independent_heldout_intake(domain: str, index: int, *, batch_id
                 "notes_redacted": "REPLACE_WITH_REDACTED_OPERATOR_NOTE",
             },
             "source_fingerprints": {
-                "request_fingerprint": "REPLACE_WITH_SHA256_OR_EXTERNAL_POINTER",
-                "candidate_fingerprint": "REPLACE_WITH_SHA256_OR_EXTERNAL_POINTER",
-                "evidence_fingerprints": ["REPLACE_WITH_SHA256_OR_EXTERNAL_POINTER"],
+                "request_fingerprint": "REPLACE_WITH_KEYED_TOKEN_OR_EXTERNAL_POINTER",
+                "candidate_fingerprint": "REPLACE_WITH_KEYED_TOKEN_OR_EXTERNAL_POINTER",
+                "evidence_fingerprints": ["REPLACE_WITH_KEYED_TOKEN_OR_EXTERNAL_POINTER"],
             },
         },
         "domain_pack_requirements": {

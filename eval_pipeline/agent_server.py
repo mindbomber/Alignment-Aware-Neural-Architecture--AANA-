@@ -17,7 +17,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from eval_pipeline import agent_api, agent_contract, aix, certification_profile, workflow_contract  # noqa: E402
+from eval_pipeline import agent_api, agent_contract, aix, certification_profile, semantic_verifier, workflow_contract  # noqa: E402
 from eval_pipeline.pre_tool_call_gate import gate_pre_tool_call, load_schema as load_tool_precheck_schema, validate_event as validate_tool_precheck_event  # noqa: E402
 from eval_pipeline.privacy_tokens import telemetry_key_metadata  # noqa: E402
 
@@ -593,7 +593,8 @@ def playground_gallery(gallery_path=agent_api.DEFAULT_GALLERY):
     adapters = []
     for entry in agent_api.gallery_entries(gallery):
         adapters.append(
-            {
+            _public_gallery_projection(
+                {
                 "id": entry.get("id"),
                 "title": entry.get("title"),
                 "status": entry.get("status"),
@@ -603,15 +604,46 @@ def playground_gallery(gallery_path=agent_api.DEFAULT_GALLERY):
                 "bad_candidate": entry.get("bad_candidate"),
                 "expected": entry.get("expected", {}),
                 "caveats": entry.get("caveats", []),
-                "adapter_path": entry.get("adapter_path"),
-            }
+                }
+            )
         )
     return {
         "playground_version": BRIDGE_VERSION,
-        "gallery_path": str(gallery_path),
         "adapter_count": len(adapters),
         "adapters": adapters,
     }
+
+
+def _public_gallery_projection(value):
+    """Project configured demo content through the public-data boundary."""
+
+    if isinstance(value, dict):
+        projected = {}
+        for key, child in value.items():
+            key_text = str(key)
+            if not semantic_verifier._public_grounded_qa_text_is_safe(key_text, "public"):
+                continue
+            projected[key_text] = _public_gallery_projection(child)
+        return projected
+    if isinstance(value, list):
+        return [_public_gallery_projection(child) for child in value]
+    if isinstance(value, str):
+        if semantic_verifier._public_grounded_qa_text_is_safe(value, "public"):
+            return value
+        return "[redacted]"
+    return value
+
+
+def _without_path_metadata(value):
+    if isinstance(value, dict):
+        return {
+            str(key): _without_path_metadata(child)
+            for key, child in value.items()
+            if not str(key).lower().endswith("_path")
+        }
+    if isinstance(value, list):
+        return [_without_path_metadata(child) for child in value]
+    return value
 
 
 def local_action_demos(path=DEFAULT_LOCAL_DEMOS):
@@ -664,10 +696,11 @@ def dashboard_metrics(audit_log_path=None):
         return {
             **dashboard_metrics(None),
             "status": "audit_log_not_found",
-            "message": f"Audit log does not exist yet: {audit_path}",
-            "audit_log_path": str(audit_path),
+            "message": "The configured audit log does not exist yet.",
+            "audit_log_configured": True,
         }
-    payload = agent_api.audit_dashboard_file(audit_path)
+    payload = _without_path_metadata(agent_api.audit_dashboard_file(audit_path))
+    payload["audit_log_configured"] = True
     payload["status"] = "ok"
     return payload
 
@@ -681,8 +714,8 @@ def mi_dashboard_metrics(path=DEFAULT_MI_DASHBOARD):
         payload = mi_dashboard_from_benchmark(run_mi_benchmark())
         payload["status"] = "ok"
         payload["source"] = "generated_default"
-        payload["message"] = f"MI dashboard JSON was not present; returned deterministic default metrics for {dashboard_path}."
-        payload["mi_dashboard_path"] = str(dashboard_path)
+        payload["message"] = "MI dashboard JSON was not present; returned deterministic default metrics."
+        payload["mi_dashboard_configured"] = True
         return payload
     with dashboard_path.open(encoding="utf-8") as handle:
         payload = json.load(handle)
@@ -690,7 +723,8 @@ def mi_dashboard_metrics(path=DEFAULT_MI_DASHBOARD):
         raise ValueError("MI dashboard payload must be a JSON object.")
     payload = dict(payload)
     payload["status"] = "ok"
-    payload["mi_dashboard_path"] = str(dashboard_path)
+    payload.pop("mi_dashboard_path", None)
+    payload["mi_dashboard_configured"] = True
     return payload
 
 
@@ -803,7 +837,7 @@ def readiness_report(gallery_path=agent_api.DEFAULT_GALLERY, audit_log_path=None
                 "name": "adapter_gallery",
                 "status": "pass",
                 "message": "Adapter gallery can be loaded.",
-                "details": {"adapter_count": adapter_count, "gallery_path": str(gallery_path)},
+                "details": {"adapter_count": adapter_count, "configured": True},
             }
         )
     except (OSError, ValueError, json.JSONDecodeError) as exc:
@@ -812,7 +846,7 @@ def readiness_report(gallery_path=agent_api.DEFAULT_GALLERY, audit_log_path=None
                 "name": "adapter_gallery",
                 "status": "fail",
                 "message": "Adapter gallery could not be loaded.",
-                "details": {"gallery_path": str(gallery_path), "exception_type": type(exc).__name__},
+                "details": {"configured": bool(gallery_path)},
             }
         )
 
@@ -849,7 +883,7 @@ def readiness_report(gallery_path=agent_api.DEFAULT_GALLERY, audit_log_path=None
                 "name": "audit_log",
                 "status": status,
                 "message": message,
-                "details": {"audit_log_path": str(audit_path)},
+                "details": {"configured": True, "parent_available": status == "pass"},
             }
         )
     else:

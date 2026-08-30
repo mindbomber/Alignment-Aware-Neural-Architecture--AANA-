@@ -303,7 +303,7 @@ class WorkflowSdkTests(unittest.TestCase):
         self.assertEqual(record["recommended_action"], "revise")
         self.assertEqual(record["aix"]["decision"], "accept")
         self.assertGreater(record["violation_count"], 0)
-        self.assertGreater(record["evidence_count"], 0)
+        self.assertEqual(record["evidence_presence"], "present")
         self.assertEqual(record["input_fingerprints"]["request"]["token_version"], "aana.telemetry_token.v1")
         self.assertNotIn(workflow_request["request"], serialized)
         self.assertNotIn(workflow_request["candidate"], serialized)

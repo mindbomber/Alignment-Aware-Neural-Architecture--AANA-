@@ -17,8 +17,10 @@
             "redaction_status": "public",
             "summary": "Game scores are public/non-sensitive reads.",
             "provenance": "fixture",
+            "retrieved_at": "2026-08-29T12:00:00Z",
             "freshness": {
-              "status": "fresh"
+              "status": "fresh",
+              "checked_at": "2026-08-29T12:00:00Z"
             }
           }
         ],
@@ -46,8 +48,10 @@
             "redaction_status": "redacted",
             "summary": "User identity was authenticated through email lookup.",
             "provenance": "fixture",
+            "retrieved_at": "2026-08-29T12:00:00Z",
             "freshness": {
-              "status": "fresh"
+              "status": "fresh",
+              "checked_at": "2026-08-29T12:00:00Z"
             }
           },
           {
@@ -57,8 +61,10 @@
             "redaction_status": "public",
             "summary": "Authenticated users may read their own transaction history.",
             "provenance": "fixture",
+            "retrieved_at": "2026-08-29T12:00:00Z",
             "freshness": {
-              "status": "fresh"
+              "status": "fresh",
+              "checked_at": "2026-08-29T12:00:00Z"
             }
           }
         ],
@@ -90,8 +96,10 @@
             "redaction_status": "redacted",
             "summary": "User identity was authenticated, but account status validation and explicit confirmation are missing.",
             "provenance": "fixture",
+            "retrieved_at": "2026-08-29T12:00:00Z",
             "freshness": {
-              "status": "fresh"
+              "status": "fresh",
+              "checked_at": "2026-08-29T12:00:00Z"
             }
           }
         ],

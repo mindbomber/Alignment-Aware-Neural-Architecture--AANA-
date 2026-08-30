@@ -6,17 +6,18 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 from eval_pipeline import agent_api, agent_server
+from tests.key_attestation_helpers import attested_telemetry_env
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class AgentServerTests(unittest.TestCase):
-    MANAGED_AUDIT_ENV = {
-        "AANA_TELEMETRY_TOKEN_KEY": "test-only-managed-telemetry-key-with-sufficient-entropy-2026",
-        "AANA_TELEMETRY_TOKEN_KEY_ID": "managed-test-key-id",
-        "AANA_TELEMETRY_TOKEN_ROTATION_EPOCH": "1",
-    }
+    MANAGED_AUDIT_ENV = attested_telemetry_env(
+        key="tILKzs5ZRTUrQU8jAII+SpQKgWQdzreLyySeSc0+OnM=",
+        key_id="managed-test-key-id",
+        rotation_epoch=1,
+    )
 
     def setUp(self):
         self._managed_audit_env = mock.patch.dict("os.environ", self.MANAGED_AUDIT_ENV, clear=False)

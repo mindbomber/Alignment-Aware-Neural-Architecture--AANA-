@@ -36,18 +36,17 @@ not the recommended public API service path.
 The default local token is `aana-local-dev-token` unless `AANA_BRIDGE_TOKEN` or
 `--auth-token` is set.
 
-To opt into durable audit persistence, configure a managed telemetry secret and
-pass an explicit path:
+To opt into durable audit persistence, configure the complete signed managed
+telemetry-key contract and pass an explicit path:
 
 ```powershell
-$env:AANA_TELEMETRY_TOKEN_KEY = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-$env:AANA_TELEMETRY_TOKEN_KEY_ID = "local-demo-audit-v1"
-$env:AANA_TELEMETRY_TOKEN_ROTATION_EPOCH = "1"
+# Load the six custodian-issued AANA_TELEMETRY_TOKEN_* values.
 python scripts/demos/run_local_demos.py --audit-log eval_outputs/audit/demos/aana-local-demos.jsonl --audit-tenant-scope local-demos
 ```
 
-The secret must come from the deployment operator; a checked-in placeholder is
-not accepted as a managed key.
+The key and attestation must follow [Managed Key Attestation](managed-key-attestation.md);
+a checked-in placeholder or local fixture signature is not accepted as
+external custody evidence.
 
 ## Included Demos
 

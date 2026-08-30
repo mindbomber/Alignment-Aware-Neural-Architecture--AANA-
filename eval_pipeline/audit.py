@@ -151,8 +151,8 @@ AUDIT_RECORD_ALLOWED_FIELDS = {
         "adapter_id",
         "workflow",
         "allowed_actions",
-        "constraint_count",
-        "evidence_count",
+        "constraint_presence",
+        "evidence_presence",
         "batch_correlation",
     },
     "workflow_batch_check": {
@@ -345,8 +345,7 @@ def _audit_safe_identifier(value, fallback):
     if not text:
         return fallback
     if PROHIBITED_AUDIT_KEY_PATTERN.search(text) or any(pattern.search(text) for _, pattern in PROHIBITED_AUDIT_VALUE_PATTERNS):
-        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
-        return f"{fallback}:sha256:{digest}"
+        return f"{fallback}:redacted"
     return text
 
 
@@ -1009,8 +1008,8 @@ def workflow_audit_record(workflow_request, result, created_at=None, shadow_mode
         "connector_failures": operations["connector_failures"],
         "evidence_freshness_failures": operations["evidence_freshness_failures"],
         "allowed_actions": list(workflow_request.get("allowed_actions", [])) if isinstance(workflow_request, dict) else [],
-        "constraint_count": len(constraints),
-        "evidence_count": len(evidence),
+        "constraint_presence": "present" if constraints else "none",
+        "evidence_presence": "present" if evidence else "none",
         "human_review_route": {
             "required": human_review_queue["required"],
             "route": human_review_queue["route"],
@@ -1311,6 +1310,10 @@ def _validate_current_record_shape(record, issues, *, path):
 def _validate_legacy_record_shape(record, issues, *, path):
     record_type = record.get("record_type")
     allowed = set(AUDIT_RECORD_ALLOWED_FIELDS.get(record_type, set())) | {"batch_id_digest", "labels"}
+    if record_type == "workflow_check":
+        # Version 0.1 remains readable for historical evidence, but new writes
+        # use presence-only fields so secret-encoded cardinality is not public.
+        allowed |= {"constraint_count", "evidence_count"}
     _validate_exact_fields(
         issues,
         record,

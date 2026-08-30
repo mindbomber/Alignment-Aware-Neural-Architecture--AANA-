@@ -49,10 +49,11 @@ workflow, then load it into `AANA_BRIDGE_TOKEN` for both startup and the request
 examples below.
 
 Durable audit startup also requires `AANA_AUDIT_TENANT_SCOPE`,
-`AANA_TELEMETRY_TOKEN_KEY`, `AANA_TELEMETRY_TOKEN_KEY_ID`, and a positive
-`AANA_TELEMETRY_TOKEN_ROTATION_EPOCH`. Compose treats the tenant scope and
-telemetry key metadata as required configuration and refuses to start without
-the scope, key, and key ID.
+the six signed telemetry-key values in [Managed Key Attestation](managed-key-attestation.md).
+Compose treats the tenant scope, key binding, and custodian verification fields
+as required configuration and refuses to start when any is absent. The
+custodian public key must be pinned separately from write access to the key and
+signature.
 
 ## Bundled Profiles
 

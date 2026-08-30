@@ -30,6 +30,9 @@ data:
   AANA_AUDIT_TENANT_SCOPE: "replace-with-authenticated-server-tenant-scope"
   AANA_TELEMETRY_TOKEN_KEY_ID: "audit-key-v1"
   AANA_TELEMETRY_TOKEN_ROTATION_EPOCH: "1"
+  # Pin this reviewed trust root independently of the telemetry-key Secret.
+  AANA_TELEMETRY_TOKEN_CUSTODIAN_PUBLIC_KEY: "replace-with-reviewed-base64-ed25519-public-key"
+  AANA_TELEMETRY_TOKEN_CUSTODIAN_ID: "replace-with-approved-custodian-id"
   AANA_MAX_REQUEST_BYTES: "1048576"
   AANA_RATE_LIMIT_PER_MINUTE: "60"
   AANA_EDGE_RATE_LIMIT_PER_MINUTE: "60"
@@ -106,6 +109,12 @@ spec:
                 secretKeyRef:
                   name: aana-telemetry-token-key
                   key: AANA_TELEMETRY_TOKEN_KEY
+            # The custodian creates this detached signature outside the runtime.
+            - name: AANA_TELEMETRY_TOKEN_KEY_ATTESTATION
+              valueFrom:
+                secretKeyRef:
+                  name: aana-telemetry-token-key
+                  key: AANA_TELEMETRY_TOKEN_KEY_ATTESTATION
           ports:
             - name: http
               containerPort: 8765

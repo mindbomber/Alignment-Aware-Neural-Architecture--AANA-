@@ -272,11 +272,11 @@ Start the installed FastAPI policy service:
 ```powershell
 $env:AANA_BRIDGE_TOKEN = "replace-with-a-secret"
 $env:AANA_AUDIT_TENANT_SCOPE = "replace-with-server-owned-tenant-scope"
-$env:AANA_TELEMETRY_TOKEN_KEY = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-$env:AANA_TELEMETRY_TOKEN_KEY_ID = "audit-key-v1"
-$env:AANA_TELEMETRY_TOKEN_ROTATION_EPOCH = "1"
+# Load the six custodian-issued AANA_TELEMETRY_TOKEN_* values before durable audit startup.
 aana-fastapi --host 127.0.0.1 --port 8766 --audit-log eval_outputs/audit/aana-fastapi.jsonl
 ```
+
+The durable audit key must satisfy [Managed Key Attestation](managed-key-attestation.md).
 
 For production-like local runs, require POST authentication:
 

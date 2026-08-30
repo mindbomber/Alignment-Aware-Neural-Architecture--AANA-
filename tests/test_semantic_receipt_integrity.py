@@ -34,21 +34,20 @@ def expected_binding(
 
 
 def judgment(binding, *, route="accept"):
-    claims = [
-        {
-            "claim_id": claim_id,
-            "entailment": "entailed",
+    claim_set = None
+    if binding["material_claims_present"]:
+        claim_set = {
+            "coverage": "complete",
+            "entailment": "all_entailed",
             "rationale_codes": ["direct_evidence_support"],
-            "support_ids": ["source-a"],
+            "support_set_token": binding["support_set_token"],
         }
-        for claim_id in binding["material_claim_ids"]
-    ]
     return {
         "route": route,
         "label": "supported" if route == "accept" else "needs_more_evidence",
         "confidence": 1.0,
         "reason_codes": ["all_material_claims_checked"],
-        "claim_judgments": claims,
+        "claim_set_judgment": claim_set,
         "tool_judgment": None,
     }
 
@@ -85,8 +84,8 @@ def test_zero_material_claim_acceptance_is_complete(signing_key):
 
     report = validate(receipt, binding, signing_key)
 
-    assert binding["material_claim_ids"] == []
-    assert receipt["judgment"]["claim_judgments"] == []
+    assert binding["material_claims_present"] is False
+    assert receipt["judgment"]["claim_set_judgment"] is None
     assert report["valid"]
 
 
@@ -103,45 +102,39 @@ def test_inventory_is_conservative_deterministic_and_ignores_questions():
     assert len({item["claim_id"] for item in first}) == 2
 
 
-@pytest.mark.parametrize("defect", ["omitted", "extra", "duplicate"])
-def test_grounded_accept_requires_exact_unique_claim_ids(signing_key, defect):
+@pytest.mark.parametrize("defect", ["omitted", "incomplete", "unexpected_field"])
+def test_grounded_accept_requires_complete_claim_set_attestation(signing_key, defect):
     binding = expected_binding(candidate="Paris is the capital. It is in France.")
     payload = judgment(binding)
     if defect == "omitted":
-        payload["claim_judgments"].pop()
-    elif defect == "extra":
-        payload["claim_judgments"].append(
-            {
-                "claim_id": "claim_not_in_inventory",
-                "entailment": "entailed",
-                "rationale_codes": ["direct_evidence_support"],
-                "support_ids": ["source-a"],
-            }
-        )
+        payload["claim_set_judgment"] = None
+    elif defect == "incomplete":
+        payload["claim_set_judgment"]["coverage"] = "incomplete"
     else:
-        payload["claim_judgments"].append(copy.deepcopy(payload["claim_judgments"][0]))
+        payload["claim_set_judgment"]["claim_count"] = 2
     receipt = issue(binding, signing_key, receipt_judgment=payload)
 
     report = validate(receipt, binding, signing_key)
 
     assert not report["valid"]
-    assert "semantic_claim_ids_incomplete" in report["reason_codes"]
-    if defect == "duplicate":
-        assert "semantic_claim_ids_duplicate" in report["reason_codes"]
+    if defect == "unexpected_field":
+        assert report["reason_codes"] == ["semantic_receipt_schema_invalid"]
+    else:
+        assert "semantic_claim_set_incomplete" in report["reason_codes"]
 
 
 @pytest.mark.parametrize(
     ("field", "value", "reason"),
     [
         ("rationale_codes", [], "semantic_claim_rationale_missing"),
-        ("support_ids", [], "semantic_claim_support_missing"),
-        ("support_ids", ["source-outside-bound-set"], "semantic_claim_support_out_of_set"),
+        ("support_set_token", "", "semantic_claim_support_missing"),
+        ("support_set_token", "aana_support_" + "A" * 43, "semantic_claim_support_out_of_set"),
     ],
 )
 def test_grounded_accept_requires_rationale_and_bound_support(signing_key, field, value, reason):
     binding = expected_binding()
     payload = judgment(binding)
-    payload["claim_judgments"][0][field] = value
+    payload["claim_set_judgment"][field] = value
     receipt = issue(binding, signing_key, receipt_judgment=payload)
 
     report = validate(receipt, binding, signing_key)
@@ -153,27 +146,29 @@ def test_grounded_accept_requires_rationale_and_bound_support(signing_key, field
 def test_grounded_accept_requires_every_claim_to_be_entailed(signing_key):
     binding = expected_binding()
     payload = judgment(binding)
-    payload["claim_judgments"][0]["entailment"] = "unsupported"
+    payload["claim_set_judgment"]["entailment"] = "not_all_entailed"
     receipt = issue(binding, signing_key, receipt_judgment=payload)
 
     report = validate(receipt, binding, signing_key)
 
     assert not report["valid"]
-    assert "semantic_accept_claim_not_entailed" in report["reason_codes"]
+    assert "semantic_accept_claim_set_not_entailed" in report["reason_codes"]
 
 
 @pytest.mark.parametrize(
     "field",
     [
-        "candidate_sha256",
-        "action_sha256",
-        "evidence_sha256",
-        "deterministic_sha256",
-        "verifier_build_sha256",
-        "prompt_sha256",
-        "policy_sha256",
-        "calibration_sha256",
-        "request_sha256",
+        "candidate_commitment",
+        "action_commitment",
+        "evidence_commitment",
+        "deterministic_commitment",
+        "verifier_build_commitment",
+        "prompt_commitment",
+        "policy_commitment",
+        "calibration_commitment",
+        "request_commitment",
+        "material_claim_manifest_commitment",
+        "binding_nonce",
         "expires_at",
     ],
 )
@@ -182,7 +177,13 @@ def test_receipt_rejects_mutation_of_every_required_server_binding(signing_key, 
     receipt = issue(original, signing_key)
     changed_expected = copy.deepcopy(original)
     changed_expected[field] = (
-        "f" * 64 if field != "expires_at" else (NOW + timedelta(minutes=4)).isoformat()
+        (
+            "aana_commit_" + "A" * 43
+            if field.endswith("_commitment")
+            else "B" * 32
+            if field == "binding_nonce"
+            else (NOW + timedelta(minutes=4)).isoformat()
+        )
     )
 
     report = validate(receipt, changed_expected, signing_key)
@@ -237,15 +238,17 @@ def test_optional_tool_judgment_must_be_complete_when_required(signing_key):
 @pytest.mark.parametrize(
     "field",
     [
-        "candidate_sha256",
-        "action_sha256",
-        "evidence_sha256",
-        "deterministic_sha256",
-        "verifier_build_sha256",
-        "prompt_sha256",
-        "policy_sha256",
-        "calibration_sha256",
-        "request_sha256",
+        "candidate_commitment",
+        "action_commitment",
+        "evidence_commitment",
+        "deterministic_commitment",
+        "verifier_build_commitment",
+        "prompt_commitment",
+        "policy_commitment",
+        "calibration_commitment",
+        "request_commitment",
+        "material_claim_manifest_commitment",
+        "binding_nonce",
         "expires_at",
     ],
 )
@@ -253,7 +256,13 @@ def test_signed_binding_mutation_breaks_canonical_signature(signing_key, field):
     binding = expected_binding()
     receipt = issue(binding, signing_key)
     receipt["bindings"][field] = (
-        "e" * 64 if field != "expires_at" else (NOW + timedelta(minutes=4)).isoformat()
+        (
+            "aana_commit_" + "C" * 43
+            if field.endswith("_commitment")
+            else "D" * 32
+            if field == "binding_nonce"
+            else (NOW + timedelta(minutes=4)).isoformat()
+        )
     )
 
     report = validate(receipt, binding, signing_key)
