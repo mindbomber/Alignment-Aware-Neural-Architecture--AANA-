@@ -51,7 +51,8 @@ def _signed_payload(receipt: dict[str, Any]) -> dict[str, Any]:
 
 def attest_execution_outcome_receipt(
     *,
-    grant_token: str,
+    grant_token: str | None = None,
+    grant_digest: str | None = None,
     action_fingerprint: str,
     logical_operation_digest: str,
     adapter_id: str,
@@ -70,12 +71,16 @@ def attest_execution_outcome_receipt(
 ) -> dict[str, Any]:
     """Build a digest-only receipt signed by a trusted executor adapter."""
 
+    if (grant_token is None) == (grant_digest is None):
+        raise ValueError("Provide exactly one of grant_token or grant_digest.")
+    resolved_grant_digest = grant_token_digest(grant_token) if grant_token is not None else str(grant_digest)
+
     receipt = {
         "schema_version": EXECUTION_OUTCOME_RECEIPT_VERSION,
         "sequence": int(sequence),
         "phase": str(phase),
         "adapter_id": str(adapter_id),
-        "grant_digest": grant_token_digest(grant_token),
+        "grant_digest": resolved_grant_digest,
         "action_fingerprint": str(action_fingerprint),
         "logical_operation_digest": str(logical_operation_digest),
         "idempotency_key_digest": str(idempotency_key_digest),
@@ -150,18 +155,40 @@ def verify_execution_outcome_receipt(
     receipt: dict[str, Any],
     key: str | bytes,
     *,
-    grant_token: str,
+    grant_token: str | None = None,
+    grant_digest: str | None = None,
     action_fingerprint: str,
     logical_operation_digest: str,
+    expected_adapter_id: str | None = None,
+    expected_adapter_digest: str | None = None,
+    expected_key_id: str | None = None,
+    expected_idempotency_key_digest: str | None = None,
 ) -> bool:
     try:
         validate_execution_outcome_receipt(receipt)
     except (TypeError, ValueError):
         return False
+    if (grant_token is None) == (grant_digest is None):
+        return False
+    resolved_grant_digest = grant_token_digest(grant_token) if grant_token is not None else str(grant_digest)
     if (
-        receipt.get("grant_digest") != grant_token_digest(grant_token)
+        receipt.get("grant_digest") != resolved_grant_digest
         or receipt.get("action_fingerprint") != action_fingerprint
         or receipt.get("logical_operation_digest") != logical_operation_digest
+        or (expected_adapter_id is not None and receipt.get("adapter_id") != expected_adapter_id)
+        or (
+            expected_adapter_digest is not None
+            and hashlib.sha256(str(receipt.get("adapter_id") or "").encode("utf-8")).hexdigest()
+            != expected_adapter_digest
+        )
+        or (
+            expected_key_id is not None
+            and (receipt.get("adapter_attestation") or {}).get("key_id") != expected_key_id
+        )
+        or (
+            expected_idempotency_key_digest is not None
+            and receipt.get("idempotency_key_digest") != expected_idempotency_key_digest
+        )
     ):
         return False
     key_bytes = key.encode("utf-8") if isinstance(key, str) else key

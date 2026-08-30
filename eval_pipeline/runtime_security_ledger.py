@@ -7,6 +7,8 @@ arguments, evidence, and tool results never enter the ledger.
 from __future__ import annotations
 
 import hashlib
+import hmac
+import base64
 import json
 import pathlib
 import secrets
@@ -28,6 +30,13 @@ from eval_pipeline.runtime_lineage import (
     default_lineage_retention_policy,
     issue_workflow_chain as issue_server_workflow_chain,
     verify_workflow_chain,
+)
+from eval_pipeline.runtime_event_projection import (
+    RuntimeEventAuthority,
+    issue_runtime_event,
+    new_runtime_operation_id,
+    new_runtime_workflow_chain_id,
+    validate_runtime_event_chain,
 )
 
 RUNTIME_SECURITY_LEDGER_VERSION = "aana.runtime_security_ledger.v2"
@@ -61,6 +70,66 @@ def _digest(value: str) -> str:
 def _digest_json(value: Any) -> str:
     canonical = json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True, default=str)
     return _digest(canonical)
+
+
+def _execution_key_bytes(key: str | bytes | None) -> bytes:
+    if isinstance(key, bytes) and len(key) >= 32:
+        return key
+    if isinstance(key, str) and len(key.encode("utf-8")) >= 32:
+        return key.encode("utf-8")
+    raise ValueError("Recoverable execution requires a high-entropy execution idempotency key.")
+
+
+def _provider_idempotency_key(key: str | bytes, *, tenant_digest: str, logical_operation_digest: str) -> str:
+    digest = hmac.new(
+        _execution_key_bytes(key),
+        b"aana.execution.idempotency.v1\x00"
+        + str(tenant_digest).encode("ascii")
+        + b"\x00"
+        + str(logical_operation_digest).encode("ascii"),
+        hashlib.sha256,
+    ).digest()
+    return "aana_idem_" + base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+
+
+def _execution_keyring(
+    current_key: str | bytes | None,
+    current_key_id: str,
+    retained_keys: dict[str, str | bytes] | None,
+) -> dict[str, str | bytes]:
+    key_id = str(current_key_id or "").strip()
+    if not key_id:
+        raise ValueError("Recoverable execution requires a non-empty execution key ID.")
+    resolved: dict[str, str | bytes] = {}
+    for retained_id, retained_key in (retained_keys or {}).items():
+        normalized_id = str(retained_id or "").strip()
+        if not normalized_id:
+            raise ValueError("Execution keyring IDs must be non-empty.")
+        _execution_key_bytes(retained_key)
+        resolved[normalized_id] = retained_key
+    current_bytes = _execution_key_bytes(current_key)
+    if key_id in resolved and not hmac.compare_digest(_execution_key_bytes(resolved[key_id]), current_bytes):
+        raise ValueError("The current execution key conflicts with the retained keyring entry.")
+    resolved[key_id] = current_key
+    return resolved
+
+
+def _operation_provider_key(
+    keyring: dict[str, str | bytes],
+    operation: dict[str, Any],
+) -> str | None:
+    key = keyring.get(str(operation.get("execution_idempotency_key_id") or ""))
+    if key is None:
+        return None
+    provider_key = _provider_idempotency_key(
+        key,
+        tenant_digest=str(operation["tenant_digest"]),
+        logical_operation_digest=str(operation["logical_operation_digest"]),
+    )
+    expected = str(operation.get("provider_idempotency_key_digest") or "")
+    if not hmac.compare_digest(_digest(provider_key), expected):
+        return None
+    return provider_key
 
 
 def _utc(value: str | datetime) -> datetime:
@@ -104,6 +173,8 @@ def _claim_projection(
     outcome_receipt_required: bool = False,
     session_scope: dict[str, Any] | None = None,
     session_scope_authorized: bool = False,
+    expected_adapter_id: str | None = None,
+    expected_outcome_key_id: str | None = None,
     workflow_chain: VerifiedWorkflowChain | None = None,
     workflow_chain_verified: bool = False,
     authenticated_tenant_scope: str | None = None,
@@ -178,6 +249,8 @@ def _claim_projection(
         # failed before effect. Sensitivity-producing grants always require a
         # trusted executor receipt before their lineage can be cleared.
         "outcome_receipt_required": bool(outcome_receipt_required or normalized_source_labels),
+        "expected_adapter_digest": _digest(expected_adapter_id) if expected_adapter_id else None,
+        "expected_outcome_key_id": str(expected_outcome_key_id or "") or None,
         "outcome_receipt_digest": None,
         "outcome_sequence": None,
         "outcome_state": None,
@@ -351,20 +424,41 @@ class InMemoryRuntimeSecurityLedger:
         self,
         *,
         outcome_attestation_key: str | bytes | None = None,
+        outcome_attestation_key_id: str = "execution-adapter.default",
         authenticated_tenant_scope: str | None = None,
         retention_policy: LineageRetentionPolicy | None = None,
         workflow_chain_attestation_key: str | bytes | None = None,
         workflow_chain_key_id: str = "aana.workflow-chain.local",
+        runtime_event_authority: RuntimeEventAuthority | None = None,
+        execution_idempotency_key: str | bytes | None = None,
+        execution_idempotency_key_id: str = "aana.execution-idempotency.local",
+        execution_idempotency_keys: dict[str, str | bytes] | None = None,
     ) -> None:
         self._lock = threading.RLock()
         self.outcome_attestation_key = outcome_attestation_key
+        self.outcome_attestation_key_id = str(outcome_attestation_key_id)
         self.tenant_scope_authenticated = bool(str(authenticated_tenant_scope or "").strip())
         self.authenticated_tenant_scope = str(authenticated_tenant_scope or LOCAL_SINGLE_TENANT_SCOPE)
         self.retention_policy = retention_policy or default_lineage_retention_policy()
         self.workflow_chain_key_managed = workflow_chain_attestation_key is not None
         self.workflow_chain_attestation_key = workflow_chain_attestation_key or secrets.token_bytes(32)
         self.workflow_chain_key_id = str(workflow_chain_key_id)
+        self.runtime_event_authority = runtime_event_authority
+        self.execution_fsm_enabled = runtime_event_authority is not None
+        self.execution_idempotency_key = execution_idempotency_key
+        self.execution_idempotency_key_id = str(execution_idempotency_key_id)
+        self.execution_idempotency_keys: dict[str, str | bytes] = {}
+        if self.execution_fsm_enabled:
+            if runtime_event_authority.authenticated_tenant_scope != self.authenticated_tenant_scope:
+                raise ValueError("Runtime event authority tenant does not match the ledger tenant.")
+            self.execution_idempotency_keys = _execution_keyring(
+                execution_idempotency_key,
+                self.execution_idempotency_key_id,
+                execution_idempotency_keys,
+            )
         self._workflow_chain_registry: dict[tuple[str, str], dict[str, Any]] = {}
+        self._execution_operations: dict[str, dict[str, Any]] = {}
+        self._runtime_outbox: list[dict[str, Any]] = []
         self._claims: dict[tuple[str, str], dict[str, Any]] = {}
         self._fingerprints: set[tuple[str, str]] = set()
         self._logical_operations: set[tuple[str, str]] = set()
@@ -434,6 +528,38 @@ class InMemoryRuntimeSecurityLedger:
             return {"status": "expired", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
         if row["workflow_chain_present"] and not row["workflow_chain_verified"]:
             return {"status": "workflow_chain_invalid", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+        operation_id = None
+        grant_event = None
+        provider_key_digest = None
+        runtime_workflow_chain_id = None
+        if self.execution_fsm_enabled:
+            row["expected_outcome_key_id"] = self.outcome_attestation_key_id
+            if (
+                not row["logical_operation_digest"]
+                or not row["expected_adapter_digest"]
+                or not row["expected_outcome_key_id"]
+            ):
+                return {"status": "execution_contract_incomplete", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+            operation_id = new_runtime_operation_id()
+            runtime_workflow_chain_id = row["workflow_chain_id"] or new_runtime_workflow_chain_id()
+            provider_key = _provider_idempotency_key(
+                self.execution_idempotency_key,
+                tenant_digest=str(row["tenant_digest"]),
+                logical_operation_digest=str(row["logical_operation_digest"]),
+            )
+            provider_key_digest = _digest(provider_key)
+            grant_event = issue_runtime_event(
+                self.runtime_event_authority,
+                event_type="grant_claimed",
+                workflow_chain_id=runtime_workflow_chain_id,
+                operation_id=operation_id,
+                sequence=1,
+                previous_event=None,
+                action_effects=row["action_effects"],
+                beta=row["action_beta"],
+                target_environment=row["target_environment"],
+                created_at=now,
+            )
         nonce_key = (row["issuer_key_id"], row["nonce_digest"])
         fingerprint_key = (row["issuer_key_id"], row["action_fingerprint"])
         logical_operation_key = (
@@ -519,6 +645,44 @@ class InMemoryRuntimeSecurityLedger:
                             "expires_at": row["flow_expires_at"],
                         }
                     )
+            if self.execution_fsm_enabled:
+                operation = {
+                    "operation_id": operation_id,
+                    "grant_digest": row["grant_digest"],
+                    "workflow_chain_id": runtime_workflow_chain_id,
+                    "state": "grant_claimed",
+                    "state_version": 1,
+                    "event_sequence": 1,
+                    "last_event_digest": grant_event["event_digest"],
+                    "tenant_digest": row["tenant_digest"],
+                    "action_fingerprint": row["action_fingerprint"],
+                    "logical_operation_digest": row["logical_operation_digest"],
+                    "expected_adapter_digest": row["expected_adapter_digest"],
+                    "expected_outcome_key_id": row["expected_outcome_key_id"],
+                    "provider_idempotency_key_digest": provider_key_digest,
+                    "execution_idempotency_key_id": self.execution_idempotency_key_id,
+                    "action_effects": list(row["action_effects"]),
+                    "action_beta": row["action_beta"],
+                    "target_environment": row["target_environment"],
+                    "grant_expires_at": row["expires_at"],
+                    "execution_lease_digest": None,
+                    "lease_expires_at": None,
+                    "recovery_lease_digest": None,
+                    "next_reconcile_at": None,
+                    "created_at": _iso(now),
+                    "updated_at": _iso(now),
+                }
+                self._execution_operations[operation_id] = operation
+                self._runtime_outbox.append(
+                    {
+                        "event": grant_event,
+                        "delivery_status": "pending",
+                        "attempt_count": 0,
+                        "delivery_lease_digest": None,
+                        "lease_expires_at": None,
+                        "delivered_at": None,
+                    }
+                )
         return {
             "status": "claimed",
             "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION,
@@ -532,9 +696,374 @@ class InMemoryRuntimeSecurityLedger:
             "nonce_digest": row["nonce_digest"],
             "logical_operation_digest": row["logical_operation_digest"],
             "outcome_receipt_required": row["outcome_receipt_required"],
+            "operation_id": operation_id,
             "flow_state": flow_state,
             "session_state": session_state,
         }
+
+    def _append_operation_event(
+        self,
+        operation: dict[str, Any],
+        event_type: str,
+        *,
+        now: str | datetime,
+    ) -> dict[str, Any]:
+        previous_events = sorted(
+            (
+                item["event"]
+                for item in self._runtime_outbox
+                if item["event"]["operation_id"] == operation["operation_id"]
+            ),
+            key=lambda event: int(event["sequence"]),
+        )
+        if previous_events:
+            validate_runtime_event_chain(previous_events)
+        previous = previous_events[-1] if previous_events else None
+        if previous is None or not hmac.compare_digest(
+            str(previous["event_digest"]), str(operation["last_event_digest"])
+        ):
+            raise RuntimeError("Persisted execution event predecessor does not match operation state.")
+        event_instant = _utc(now)
+        if previous is not None:
+            event_instant = max(event_instant, _utc(previous["created_at"]))
+        event = issue_runtime_event(
+            self.runtime_event_authority,
+            event_type=event_type,
+            workflow_chain_id=operation["workflow_chain_id"],
+            operation_id=operation["operation_id"],
+            sequence=int(operation["event_sequence"]) + 1,
+            previous_event=previous,
+            action_effects=operation["action_effects"],
+            beta=float(operation["action_beta"]),
+            target_environment=operation["target_environment"],
+            created_at=event_instant,
+        )
+        operation.update(
+            {
+                "state": event_type,
+                "state_version": int(operation["state_version"]) + 1,
+                "event_sequence": event["sequence"],
+                "last_event_digest": event["event_digest"],
+                "updated_at": _iso(event_instant),
+            }
+        )
+        self._runtime_outbox.append(
+            {
+                "event": event,
+                "delivery_status": "pending",
+                "attempt_count": 0,
+                "delivery_lease_digest": None,
+                "lease_expires_at": None,
+                "delivered_at": None,
+            }
+        )
+        return event
+
+    def operation_events(self, operation_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            events = sorted(
+                (
+                    dict(item["event"])
+                    for item in self._runtime_outbox
+                    if item["event"]["operation_id"] == str(operation_id)
+                ),
+                key=lambda event: int(event["sequence"]),
+            )
+        if events:
+            validate_runtime_event_chain(events)
+        return events
+
+    def begin_execution(
+        self,
+        grant_token: str,
+        *,
+        adapter_id: str,
+        now: str | datetime | None = None,
+        lease_seconds: int = 300,
+    ) -> dict[str, Any]:
+        if not self.execution_fsm_enabled:
+            return {"status": "execution_fsm_unavailable", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+        if not 1 <= int(lease_seconds) <= 3600:
+            return {"status": "execution_lease_invalid", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+        instant = _utc(now or datetime.now(timezone.utc))
+        with self._lock:
+            operation = next(
+                (
+                    item
+                    for item in self._execution_operations.values()
+                    if item["grant_digest"] == _digest(grant_token)
+                ),
+                None,
+            )
+            if operation is None:
+                return {"status": "unknown_grant", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+            if operation["state"] != "grant_claimed":
+                status = "execution_in_progress" if operation["state"] == "execution_started" else "execution_already_finalized"
+                return {"status": status, "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+            if _utc(operation["grant_expires_at"]) <= instant:
+                return {"status": "grant_expired", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+            if _digest(adapter_id) != operation["expected_adapter_digest"]:
+                return {"status": "execution_adapter_mismatch", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+            provider_key = _operation_provider_key(self.execution_idempotency_keys, operation)
+            if provider_key is None:
+                return {"status": "execution_key_unavailable", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+            lease_token = secrets.token_urlsafe(32)
+            self._append_operation_event(operation, "execution_started", now=instant)
+            lease_expires_at = _iso(instant + timedelta(seconds=int(lease_seconds)))
+            operation["execution_lease_digest"] = _digest(lease_token)
+            operation["lease_expires_at"] = lease_expires_at
+            return {
+                "status": "execution_started",
+                "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION,
+                "operation_id": operation["operation_id"],
+                "execution_lease_token": lease_token,
+                "lease_expires_at": lease_expires_at,
+                "provider_idempotency_key": provider_key,
+                "provider_idempotency_key_digest": operation["provider_idempotency_key_digest"],
+                "execution_idempotency_key_id": operation["execution_idempotency_key_id"],
+            }
+
+    def renew_execution_lease(
+        self,
+        operation_id: str,
+        execution_lease_token: str,
+        *,
+        now: str | datetime | None = None,
+        lease_seconds: int = 300,
+    ) -> dict[str, Any]:
+        """Extend a live provider call while preserving recovery fencing."""
+
+        if not self.execution_fsm_enabled:
+            return {"status": "execution_fsm_unavailable", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+        if not 1 <= int(lease_seconds) <= 3600:
+            return {"status": "execution_lease_invalid", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+        instant = _utc(now or datetime.now(timezone.utc))
+        with self._lock:
+            operation = self._execution_operations.get(str(operation_id))
+            if operation is None:
+                return {"status": "unknown_operation", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+            if (
+                operation["state"] != "execution_started"
+                or not operation.get("lease_expires_at")
+                or _utc(operation["lease_expires_at"]) <= instant
+                or not hmac.compare_digest(
+                    str(operation.get("execution_lease_digest") or ""),
+                    _digest(execution_lease_token),
+                )
+            ):
+                return {"status": "execution_lease_invalid", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+            lease_expires_at = _iso(
+                max(_utc(operation["lease_expires_at"]), instant + timedelta(seconds=int(lease_seconds)))
+            )
+            operation["lease_expires_at"] = lease_expires_at
+            operation["state_version"] = int(operation["state_version"]) + 1
+            operation["updated_at"] = _iso(instant)
+            return {
+                "status": "execution_lease_renewed",
+                "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION,
+                "operation_id": operation["operation_id"],
+                "lease_expires_at": lease_expires_at,
+            }
+
+    def lease_outbox(
+        self,
+        *,
+        limit: int = 100,
+        now: str | datetime | None = None,
+        lease_seconds: int = 60,
+    ) -> list[dict[str, Any]]:
+        if not self.execution_fsm_enabled:
+            return []
+        instant = _utc(now or datetime.now(timezone.utc))
+        leased: list[dict[str, Any]] = []
+        with self._lock:
+            candidates = sorted(
+                (
+                    item
+                    for item in self._runtime_outbox
+                    if item["delivery_status"] == "pending"
+                    or (
+                        item["delivery_status"] == "delivering"
+                        and item["lease_expires_at"] is not None
+                        and _utc(item["lease_expires_at"]) <= instant
+                    )
+                ),
+                key=lambda item: (item["event"]["created_at"], item["event"]["operation_id"], item["event"]["sequence"]),
+            )[: max(1, min(int(limit), 1000))]
+            for item in candidates:
+                token = secrets.token_urlsafe(32)
+                attempt = int(item["attempt_count"]) + 1
+                lease_expires_at = _iso(instant + timedelta(seconds=max(1, int(lease_seconds))))
+                item.update(
+                    {
+                        "delivery_status": "delivering",
+                        "attempt_count": attempt,
+                        "delivery_lease_digest": _digest(token),
+                        "lease_expires_at": lease_expires_at,
+                    }
+                )
+                leased.append(
+                    {
+                        "event": dict(item["event"]),
+                        "attempt": attempt,
+                        "delivery_token": token,
+                        "lease_expires_at": lease_expires_at,
+                    }
+                )
+        return leased
+
+    def ack_outbox(
+        self,
+        event_id: str,
+        delivery_token: str,
+        *,
+        now: str | datetime | None = None,
+    ) -> dict[str, Any]:
+        delivered = False
+        instant = _utc(now or datetime.now(timezone.utc))
+        with self._lock:
+            for item in self._runtime_outbox:
+                if (
+                    item["event"]["event_id"] == str(event_id)
+                    and item["delivery_status"] == "delivering"
+                    and item["delivery_lease_digest"] == _digest(delivery_token)
+                    and item["lease_expires_at"] is not None
+                    and _utc(item["lease_expires_at"]) > instant
+                ):
+                    item.update(
+                        {
+                            "delivery_status": "delivered",
+                            "delivered_at": _iso(instant),
+                            "delivery_lease_digest": None,
+                            "lease_expires_at": None,
+                        }
+                    )
+                    delivered = True
+                    break
+        return {
+            "status": "delivered" if delivered else "delivery_lease_invalid",
+            "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION,
+        }
+
+    def _finalize_execution_fsm(
+        self,
+        authorization: dict[str, Any],
+        operation: dict[str, Any],
+        outcome: dict[str, Any] | None,
+        *,
+        grant_token: str | None,
+        execution_lease_token: str | None,
+        now: str | datetime,
+    ) -> dict[str, Any]:
+        if outcome is None:
+            return {"status": "outcome_receipt_required", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+        if grant_token is not None and operation["state"] == "execution_started":
+            if not execution_lease_token or not hmac.compare_digest(
+                str(operation.get("execution_lease_digest") or ""),
+                _digest(execution_lease_token),
+            ):
+                return {"status": "execution_lease_invalid", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+        verified = bool(
+            self.outcome_attestation_key
+            and verify_execution_outcome_receipt(
+                outcome,
+                self.outcome_attestation_key,
+                grant_token=grant_token,
+                grant_digest=None if grant_token is not None else operation["grant_digest"],
+                action_fingerprint=authorization["action_fingerprint"],
+                logical_operation_digest=str(authorization["logical_operation_digest"] or ""),
+                expected_adapter_digest=operation["expected_adapter_digest"],
+                expected_key_id=operation["expected_outcome_key_id"],
+                expected_idempotency_key_digest=operation["provider_idempotency_key_digest"],
+            )
+        )
+        if not verified:
+            return {"status": "outcome_receipt_invalid", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+        try:
+            outcome_digest = execution_outcome_receipt_digest(outcome)
+            outcome_state = execution_outcome_transition_state(outcome)
+        except (TypeError, ValueError):
+            return {"status": "outcome_receipt_invalid", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+        previous_state = _decode_outcome_state(authorization.get("outcome_state"))
+        if authorization.get("outcome_receipt_digest") == outcome_digest:
+            return {
+                "status": authorization["status"],
+                "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION,
+                "idempotent": True,
+            }
+        if operation["state"] == "execution_started":
+            if int(outcome_state["sequence"]) != 1:
+                return {"status": "outcome_transition_invalid", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+            if outcome_state["status"] not in {"succeeded", "failed_before_effect", "reconciliation_required"}:
+                return {"status": "outcome_transition_invalid", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+        elif operation["state"] == "reconciliation_required":
+            try:
+                outcome_state = validate_execution_outcome_transition(previous_state or {}, outcome)
+            except (TypeError, ValueError):
+                return {
+                    "status": _receipt_transition_error(previous_state, outcome_state),
+                    "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION,
+                }
+        else:
+            if operation["state"] == "integrity_conflict":
+                return {
+                    "status": "conflict",
+                    "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION,
+                    "idempotent": True,
+                }
+            if int(outcome_state["sequence"]) == int(authorization.get("outcome_sequence") or 0):
+                self._append_operation_event(operation, "integrity_conflict", now=now)
+                authorization.update(
+                    {
+                        "status": "conflict",
+                        "finalized_at": _iso(now),
+                        "integrity_conflict": True,
+                    }
+                )
+                for step in self._session_steps:
+                    if step["grant_digest"] == operation["grant_digest"]:
+                        step["status"] = "conflict"
+                operation["execution_lease_digest"] = None
+                operation["lease_expires_at"] = None
+                return {"status": "conflict", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+            return {"status": "execution_already_finalized", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+        status = str(outcome_state["status"])
+        if status == "conflict":
+            status = "integrity_conflict"
+        if status not in {
+            "succeeded",
+            "failed_before_effect",
+            "reconciliation_required",
+            "compensated",
+            "compensation_failed",
+            "integrity_conflict",
+        }:
+            return {"status": "outcome_transition_invalid", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+        if operation["state"] == "execution_started":
+            self._append_operation_event(operation, "outcome_received", now=now)
+        else:
+            self._append_operation_event(operation, "reconciliation_observed", now=now)
+        self._append_operation_event(operation, status, now=now)
+        persisted_status = "conflict" if status == "integrity_conflict" else status
+        authorization.update(
+            {
+                "status": persisted_status,
+                "finalized_at": _iso(now),
+                "outcome_receipt_digest": outcome_digest,
+                "outcome_sequence": int(outcome_state["sequence"]),
+                "outcome_state": outcome_state,
+                "integrity_conflict": status == "integrity_conflict",
+            }
+        )
+        for step in self._session_steps:
+            if step["grant_digest"] == operation["grant_digest"]:
+                step["status"] = persisted_status
+        self._update_flow_state(operation["grant_digest"], persisted_status)
+        operation["execution_lease_digest"] = None
+        operation["lease_expires_at"] = None
+        operation["recovery_lease_digest"] = None
+        operation["next_reconcile_at"] = _iso(now) if status == "reconciliation_required" else None
+        return {"status": persisted_status, "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
 
     def finalize_grant(
         self,
@@ -542,6 +1071,7 @@ class InMemoryRuntimeSecurityLedger:
         *,
         succeeded: bool | None = None,
         outcome: dict[str, Any] | None = None,
+        execution_lease_token: str | None = None,
         now: str | datetime | None = None,
     ) -> dict[str, Any]:
         grant_digest = _digest(grant_token)
@@ -549,6 +1079,25 @@ class InMemoryRuntimeSecurityLedger:
             row = self._grants.get(grant_digest)
             if not row:
                 return {"status": "unknown_grant", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+            if self.execution_fsm_enabled:
+                operation = next(
+                    (
+                        item
+                        for item in self._execution_operations.values()
+                        if item["grant_digest"] == grant_digest
+                    ),
+                    None,
+                )
+                if operation is None:
+                    return {"status": "execution_state_unavailable", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+                return self._finalize_execution_fsm(
+                    row,
+                    operation,
+                    outcome,
+                    grant_token=grant_token,
+                    execution_lease_token=execution_lease_token,
+                    now=now or datetime.now(timezone.utc),
+                )
             outcome_digest = None
             outcome_state = None
             if outcome is not None:
@@ -617,6 +1166,115 @@ class InMemoryRuntimeSecurityLedger:
             self._update_flow_state(grant_digest, status)
             return {"status": row["status"], "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
 
+    def finalize_operation(
+        self,
+        operation_id: str,
+        *,
+        outcome: dict[str, Any],
+        now: str | datetime | None = None,
+    ) -> dict[str, Any]:
+        """Finalize a recoverable operation without retaining its raw bearer grant."""
+
+        if not self.execution_fsm_enabled:
+            return {"status": "execution_fsm_unavailable", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+        with self._lock:
+            operation = self._execution_operations.get(str(operation_id))
+            if operation is None:
+                return {"status": "unknown_operation", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+            authorization = self._grants.get(operation["grant_digest"])
+            if authorization is None:
+                return {"status": "execution_state_unavailable", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+            return self._finalize_execution_fsm(
+                authorization,
+                operation,
+                outcome,
+                grant_token=None,
+                execution_lease_token=None,
+                now=now or datetime.now(timezone.utc),
+            )
+
+    def reconcile_due_operations(
+        self,
+        authoritative_readback: Any,
+        *,
+        now: str | datetime | None = None,
+        recovery_lease_seconds: int = 60,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """Recover expired local execution leases through authoritative readback."""
+
+        if not self.execution_fsm_enabled:
+            return []
+        instant = _utc(now or datetime.now(timezone.utc))
+        candidates: list[dict[str, Any]] = []
+        recovered: list[dict[str, Any]] = []
+        with self._lock:
+            due = sorted(
+                (
+                    operation
+                    for operation in self._execution_operations.values()
+                    if (
+                        operation["state"] == "execution_started"
+                        and operation["lease_expires_at"] is not None
+                        and _utc(operation["lease_expires_at"]) <= instant
+                    )
+                    or (
+                        operation["state"] == "reconciliation_required"
+                        and operation.get("next_reconcile_at") is not None
+                        and _utc(operation["next_reconcile_at"]) <= instant
+                    )
+                ),
+                key=lambda operation: operation["updated_at"],
+            )[: max(1, min(int(limit), 1000))]
+            recovery_until = _iso(instant + timedelta(seconds=max(1, int(recovery_lease_seconds))))
+            for operation in due:
+                provider_key = _operation_provider_key(self.execution_idempotency_keys, operation)
+                if provider_key is None:
+                    recovered.append(
+                        {"operation_id": operation["operation_id"], "status": "execution_key_unavailable"}
+                    )
+                    continue
+                authorization = self._grants.get(operation["grant_digest"])
+                if authorization is None:
+                    recovered.append(
+                        {"operation_id": operation["operation_id"], "status": "execution_state_unavailable"}
+                    )
+                    continue
+                recovery_token = secrets.token_urlsafe(32)
+                operation["recovery_lease_digest"] = _digest(recovery_token)
+                operation["state_version"] = int(operation["state_version"]) + 1
+                if operation["state"] == "execution_started":
+                    operation["execution_lease_digest"] = _digest(recovery_token)
+                    operation["lease_expires_at"] = recovery_until
+                else:
+                    operation["next_reconcile_at"] = recovery_until
+                operation["updated_at"] = _iso(instant)
+                candidates.append(
+                    {
+                        "operation_id": operation["operation_id"],
+                        "grant_digest": operation["grant_digest"],
+                        "action_fingerprint": operation["action_fingerprint"],
+                        "logical_operation_digest": operation["logical_operation_digest"],
+                        "expected_adapter_digest": operation["expected_adapter_digest"],
+                        "expected_outcome_key_id": operation["expected_outcome_key_id"],
+                        "provider_idempotency_key": provider_key,
+                        "provider_idempotency_key_digest": operation["provider_idempotency_key_digest"],
+                        "execution_idempotency_key_id": operation["execution_idempotency_key_id"],
+                        "outcome_sequence": int(authorization.get("outcome_sequence") or 0),
+                    }
+                )
+        for candidate in candidates:
+            try:
+                outcome = authoritative_readback(dict(candidate))
+                if outcome is None or (isinstance(outcome, dict) and outcome.get("status") == "in_progress"):
+                    result = {"status": "execution_in_progress"}
+                else:
+                    result = self.finalize_operation(candidate["operation_id"], outcome=outcome, now=instant)
+            except Exception:
+                result = {"status": "reconciliation_required"}
+            recovered.append({"operation_id": candidate["operation_id"], "status": result["status"]})
+        return recovered
+
     def _update_flow_state(self, grant_digest: str, status: str) -> None:
         if status == "succeeded":
             self._flows = [
@@ -665,24 +1323,170 @@ class InMemoryRuntimeSecurityLedger:
 class SQLiteRuntimeSecurityLedger:
     """Durable SQLite implementation with transactionally unique claims."""
 
+    def _finalize_execution_fsm(
+        self,
+        connection: sqlite3.Connection,
+        authorization: dict[str, Any],
+        operation: dict[str, Any],
+        outcome: dict[str, Any] | None,
+        *,
+        grant_token: str | None,
+        execution_lease_token: str | None,
+        now: str | datetime,
+    ) -> tuple[dict[str, Any], bool]:
+        if outcome is None:
+            return ({"status": "outcome_receipt_required", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}, False)
+        if grant_token is not None and operation["state"] == "execution_started":
+            if not execution_lease_token or not hmac.compare_digest(
+                str(operation.get("execution_lease_digest") or ""),
+                _digest(execution_lease_token),
+            ):
+                return ({"status": "execution_lease_invalid", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}, False)
+        verified = bool(
+            self.outcome_attestation_key
+            and verify_execution_outcome_receipt(
+                outcome,
+                self.outcome_attestation_key,
+                grant_token=grant_token,
+                grant_digest=None if grant_token is not None else operation["grant_digest"],
+                action_fingerprint=authorization["action_fingerprint"],
+                logical_operation_digest=str(authorization["logical_operation_digest"] or ""),
+                expected_adapter_digest=operation["expected_adapter_digest"],
+                expected_key_id=operation["expected_outcome_key_id"],
+                expected_idempotency_key_digest=operation["provider_idempotency_key_digest"],
+            )
+        )
+        if not verified:
+            return ({"status": "outcome_receipt_invalid", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}, False)
+        try:
+            outcome_digest = execution_outcome_receipt_digest(outcome)
+            outcome_state = execution_outcome_transition_state(outcome)
+        except (TypeError, ValueError):
+            return ({"status": "outcome_receipt_invalid", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}, False)
+        previous_state = _decode_outcome_state(authorization.get("outcome_state"))
+        if authorization.get("outcome_receipt_digest") == outcome_digest:
+            return (
+                {"status": authorization["status"], "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION, "idempotent": True},
+                False,
+            )
+        if operation["state"] == "execution_started":
+            if int(outcome_state["sequence"]) != 1:
+                return ({"status": "outcome_transition_invalid", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}, False)
+            if outcome_state["status"] not in {"succeeded", "failed_before_effect", "reconciliation_required"}:
+                return ({"status": "outcome_transition_invalid", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}, False)
+            operation, _received = self._append_operation_event(connection, operation, "outcome_received", now=now)
+        elif operation["state"] == "reconciliation_required":
+            try:
+                outcome_state = validate_execution_outcome_transition(previous_state or {}, outcome)
+            except (TypeError, ValueError):
+                return (
+                    {"status": _receipt_transition_error(previous_state, outcome_state), "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION},
+                    False,
+                )
+            operation, _observed = self._append_operation_event(
+                connection, operation, "reconciliation_observed", now=now
+            )
+        else:
+            if operation["state"] == "integrity_conflict":
+                return (
+                    {
+                        "status": "conflict",
+                        "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION,
+                        "idempotent": True,
+                    },
+                    False,
+                )
+            if int(outcome_state["sequence"]) == int(authorization.get("outcome_sequence") or 0):
+                operation, _conflict = self._append_operation_event(
+                    connection, operation, "integrity_conflict", now=now
+                )
+                connection.execute(
+                    """UPDATE authorization_claims
+                    SET status = 'conflict', finalized_at = ?, integrity_conflict = 1
+                    WHERE grant_digest = ?""",
+                    (_iso(now), operation["grant_digest"]),
+                )
+                connection.execute(
+                    "UPDATE session_steps SET status = 'conflict' WHERE grant_digest = ?",
+                    (operation["grant_digest"],),
+                )
+                connection.execute(
+                    """UPDATE execution_operations
+                    SET execution_lease_digest = NULL, lease_expires_at = NULL WHERE operation_id = ?""",
+                    (operation["operation_id"],),
+                )
+                return ({"status": "conflict", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}, True)
+            return ({"status": "execution_already_finalized", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}, False)
+        status = str(outcome_state["status"])
+        if status not in {
+            "succeeded", "failed_before_effect", "reconciliation_required",
+            "compensated", "compensation_failed", "integrity_conflict",
+        }:
+            return ({"status": "outcome_transition_invalid", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}, False)
+        operation, _terminal = self._append_operation_event(connection, operation, status, now=now)
+        persisted_status = "conflict" if status == "integrity_conflict" else status
+        connection.execute(
+            """UPDATE authorization_claims
+            SET status = ?, finalized_at = ?, outcome_receipt_digest = ?,
+                outcome_sequence = ?, outcome_state = ?, integrity_conflict = ?
+            WHERE grant_digest = ?""",
+            (
+                persisted_status, _iso(now), outcome_digest, int(outcome_state["sequence"]),
+                json.dumps(outcome_state, separators=(",", ":"), sort_keys=True),
+                int(status == "integrity_conflict"), operation["grant_digest"],
+            ),
+        )
+        connection.execute(
+            "UPDATE session_steps SET status = ? WHERE grant_digest = ?",
+            (persisted_status, operation["grant_digest"]),
+        )
+        self._update_sqlite_flow_state(connection, operation["grant_digest"], persisted_status)
+        connection.execute(
+            """UPDATE execution_operations
+            SET execution_lease_digest = NULL, lease_expires_at = NULL,
+                recovery_lease_digest = NULL, next_reconcile_at = ?
+            WHERE operation_id = ?""",
+            (_iso(now) if status == "reconciliation_required" else None, operation["operation_id"]),
+        )
+        return ({"status": persisted_status, "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}, True)
+
     def __init__(
         self,
         path: str | pathlib.Path,
         *,
         outcome_attestation_key: str | bytes | None = None,
+        outcome_attestation_key_id: str = "execution-adapter.default",
         authenticated_tenant_scope: str | None = None,
         retention_policy: LineageRetentionPolicy | None = None,
         workflow_chain_attestation_key: str | bytes | None = None,
         workflow_chain_key_id: str = "aana.workflow-chain.local",
+        runtime_event_authority: RuntimeEventAuthority | None = None,
+        execution_idempotency_key: str | bytes | None = None,
+        execution_idempotency_key_id: str = "aana.execution-idempotency.local",
+        execution_idempotency_keys: dict[str, str | bytes] | None = None,
     ) -> None:
         self.path = pathlib.Path(path)
         self.outcome_attestation_key = outcome_attestation_key
+        self.outcome_attestation_key_id = str(outcome_attestation_key_id)
         self.tenant_scope_authenticated = bool(str(authenticated_tenant_scope or "").strip())
         self.authenticated_tenant_scope = str(authenticated_tenant_scope or LOCAL_SINGLE_TENANT_SCOPE)
         self.retention_policy = retention_policy or default_lineage_retention_policy()
         self.workflow_chain_key_managed = workflow_chain_attestation_key is not None
         self.workflow_chain_attestation_key = workflow_chain_attestation_key or secrets.token_bytes(32)
         self.workflow_chain_key_id = str(workflow_chain_key_id)
+        self.runtime_event_authority = runtime_event_authority
+        self.execution_fsm_enabled = runtime_event_authority is not None
+        self.execution_idempotency_key = execution_idempotency_key
+        self.execution_idempotency_key_id = str(execution_idempotency_key_id)
+        self.execution_idempotency_keys: dict[str, str | bytes] = {}
+        if self.execution_fsm_enabled:
+            if runtime_event_authority.authenticated_tenant_scope != self.authenticated_tenant_scope:
+                raise ValueError("Runtime event authority tenant does not match the ledger tenant.")
+            self.execution_idempotency_keys = _execution_keyring(
+                execution_idempotency_key,
+                self.execution_idempotency_key_id,
+                execution_idempotency_keys,
+            )
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
 
@@ -871,6 +1675,52 @@ class SQLiteRuntimeSecurityLedger:
                     PRIMARY KEY (tenant_digest, principal_digest, workflow_ref_digest),
                     UNIQUE (tenant_digest, lineage_scope_digest)
                 );
+                CREATE TABLE IF NOT EXISTS execution_operations (
+                    operation_id TEXT PRIMARY KEY,
+                    grant_digest TEXT NOT NULL UNIQUE,
+                    workflow_chain_id TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    state_version INTEGER NOT NULL,
+                    event_sequence INTEGER NOT NULL,
+                    last_event_digest TEXT NOT NULL,
+                    tenant_digest TEXT NOT NULL,
+                    action_fingerprint TEXT NOT NULL,
+                    logical_operation_digest TEXT NOT NULL,
+                    expected_adapter_digest TEXT NOT NULL,
+                    expected_outcome_key_id TEXT NOT NULL,
+                    provider_idempotency_key_digest TEXT NOT NULL,
+                    execution_idempotency_key_id TEXT NOT NULL,
+                    action_effects TEXT NOT NULL,
+                    action_beta REAL NOT NULL,
+                    target_environment TEXT NOT NULL,
+                    grant_expires_at TEXT NOT NULL,
+                    execution_lease_digest TEXT,
+                    lease_expires_at TEXT,
+                    recovery_lease_digest TEXT,
+                    next_reconcile_at TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS execution_recovery_idx
+                    ON execution_operations (state, lease_expires_at, updated_at);
+                CREATE TABLE IF NOT EXISTS runtime_outbox (
+                    event_id TEXT PRIMARY KEY,
+                    operation_id TEXT NOT NULL,
+                    sequence INTEGER NOT NULL,
+                    event_type TEXT NOT NULL,
+                    event_digest TEXT NOT NULL,
+                    event_json TEXT NOT NULL,
+                    delivery_status TEXT NOT NULL DEFAULT 'pending',
+                    attempt_count INTEGER NOT NULL DEFAULT 0,
+                    delivery_lease_digest TEXT,
+                    lease_expires_at TEXT,
+                    delivered_at TEXT,
+                    created_at TEXT NOT NULL,
+                    UNIQUE (operation_id, sequence),
+                    FOREIGN KEY (operation_id) REFERENCES execution_operations(operation_id)
+                );
+                CREATE INDEX IF NOT EXISTS runtime_outbox_delivery_idx
+                    ON runtime_outbox (delivery_status, lease_expires_at, created_at);
                 """
             )
             columns = {row["name"] for row in connection.execute("PRAGMA table_info(session_steps)").fetchall()}
@@ -918,6 +1768,16 @@ class SQLiteRuntimeSecurityLedger:
             for name, specification in claim_column_specs.items():
                 if name not in claim_columns:
                     connection.execute(f"ALTER TABLE authorization_claims ADD COLUMN {name} {specification}")
+            operation_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(execution_operations)").fetchall()
+            }
+            operation_column_specs = {
+                "recovery_lease_digest": "TEXT",
+                "next_reconcile_at": "TEXT",
+            }
+            for name, specification in operation_column_specs.items():
+                if name not in operation_columns:
+                    connection.execute(f"ALTER TABLE execution_operations ADD COLUMN {name} {specification}")
             migration_now = datetime.now(timezone.utc)
             legacy_retain_until = _iso(
                 migration_now
@@ -978,6 +1838,38 @@ class SQLiteRuntimeSecurityLedger:
             return {"status": "expired", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
         if row["workflow_chain_present"] and not row["workflow_chain_verified"]:
             return {"status": "workflow_chain_invalid", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+        operation_id = None
+        grant_event = None
+        provider_key_digest = None
+        runtime_workflow_chain_id = None
+        if self.execution_fsm_enabled:
+            row["expected_outcome_key_id"] = self.outcome_attestation_key_id
+            if (
+                not row["logical_operation_digest"]
+                or not row["expected_adapter_digest"]
+                or not row["expected_outcome_key_id"]
+            ):
+                return {"status": "execution_contract_incomplete", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+            operation_id = new_runtime_operation_id()
+            runtime_workflow_chain_id = row["workflow_chain_id"] or new_runtime_workflow_chain_id()
+            provider_key = _provider_idempotency_key(
+                self.execution_idempotency_key,
+                tenant_digest=str(row["tenant_digest"]),
+                logical_operation_digest=str(row["logical_operation_digest"]),
+            )
+            provider_key_digest = _digest(provider_key)
+            grant_event = issue_runtime_event(
+                self.runtime_event_authority,
+                event_type="grant_claimed",
+                workflow_chain_id=runtime_workflow_chain_id,
+                operation_id=operation_id,
+                sequence=1,
+                previous_event=None,
+                action_effects=row["action_effects"],
+                beta=row["action_beta"],
+                target_environment=row["target_environment"],
+                created_at=now,
+            )
         connection = self._connect()
         try:
             connection.execute("BEGIN IMMEDIATE")
@@ -1093,6 +1985,50 @@ class SQLiteRuntimeSecurityLedger:
                             row["retention_policy_key_id"], row["retain_until"],
                         ),
                     )
+            if self.execution_fsm_enabled:
+                connection.execute(
+                    """INSERT INTO execution_operations
+                    (operation_id, grant_digest, workflow_chain_id, state, state_version,
+                     event_sequence, last_event_digest, tenant_digest, action_fingerprint,
+                     logical_operation_digest, expected_adapter_digest, expected_outcome_key_id,
+                     provider_idempotency_key_digest, execution_idempotency_key_id,
+                     action_effects, action_beta, target_environment, grant_expires_at,
+                     created_at, updated_at)
+                    VALUES (?, ?, ?, 'grant_claimed', 1, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        operation_id,
+                        row["grant_digest"],
+                        runtime_workflow_chain_id,
+                        grant_event["event_digest"],
+                        row["tenant_digest"],
+                        row["action_fingerprint"],
+                        row["logical_operation_digest"],
+                        row["expected_adapter_digest"],
+                        row["expected_outcome_key_id"],
+                        provider_key_digest,
+                        self.execution_idempotency_key_id,
+                        json.dumps(row["action_effects"], separators=(",", ":")),
+                        row["action_beta"],
+                        row["target_environment"],
+                        row["expires_at"],
+                        _iso(now),
+                        _iso(now),
+                    ),
+                )
+                connection.execute(
+                    """INSERT INTO runtime_outbox
+                    (event_id, operation_id, sequence, event_type, event_digest, event_json, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        grant_event["event_id"],
+                        operation_id,
+                        1,
+                        "grant_claimed",
+                        grant_event["event_digest"],
+                        json.dumps(grant_event, ensure_ascii=False, separators=(",", ":"), sort_keys=True),
+                        _iso(now),
+                    ),
+                )
             connection.execute("COMMIT")
         except sqlite3.IntegrityError:
             connection.execute("ROLLBACK")
@@ -1115,8 +2051,299 @@ class SQLiteRuntimeSecurityLedger:
             "nonce_digest": row["nonce_digest"],
             "logical_operation_digest": row["logical_operation_digest"],
             "outcome_receipt_required": row["outcome_receipt_required"],
+            "operation_id": operation_id,
             "flow_state": flow_state,
             "session_state": session_state,
+        }
+
+    def _append_operation_event(
+        self,
+        connection: sqlite3.Connection,
+        operation: dict[str, Any],
+        event_type: str,
+        *,
+        now: str | datetime,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        previous_rows = connection.execute(
+            "SELECT event_json FROM runtime_outbox WHERE operation_id = ? ORDER BY sequence",
+            (operation["operation_id"],),
+        ).fetchall()
+        previous_events = [json.loads(row["event_json"]) for row in previous_rows]
+        if previous_events:
+            validate_runtime_event_chain(previous_events)
+        previous = previous_events[-1] if previous_events else None
+        if previous is None or not hmac.compare_digest(
+            str(previous["event_digest"]), str(operation["last_event_digest"])
+        ):
+            raise RuntimeError("Persisted execution event predecessor does not match operation state.")
+        event_instant = _utc(now)
+        if previous is not None:
+            event_instant = max(event_instant, _utc(previous["created_at"]))
+        event = issue_runtime_event(
+            self.runtime_event_authority,
+            event_type=event_type,
+            workflow_chain_id=operation["workflow_chain_id"],
+            operation_id=operation["operation_id"],
+            sequence=int(operation["event_sequence"]) + 1,
+            previous_event=previous,
+            action_effects=json.loads(operation["action_effects"]),
+            beta=float(operation["action_beta"]),
+            target_environment=operation["target_environment"],
+            created_at=event_instant,
+        )
+        connection.execute(
+            """INSERT INTO runtime_outbox
+            (event_id, operation_id, sequence, event_type, event_digest, event_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (
+                event["event_id"],
+                operation["operation_id"],
+                event["sequence"],
+                event_type,
+                event["event_digest"],
+                json.dumps(event, ensure_ascii=False, separators=(",", ":"), sort_keys=True),
+                _iso(now),
+            ),
+        )
+        updated = {
+            **operation,
+            "state": event_type,
+            "state_version": int(operation["state_version"]) + 1,
+            "event_sequence": event["sequence"],
+            "last_event_digest": event["event_digest"],
+            "updated_at": _iso(event_instant),
+        }
+        cursor = connection.execute(
+            """UPDATE execution_operations
+            SET state = ?, state_version = ?, event_sequence = ?, last_event_digest = ?, updated_at = ?
+            WHERE operation_id = ? AND state_version = ?""",
+            (
+                updated["state"],
+                updated["state_version"],
+                updated["event_sequence"],
+                updated["last_event_digest"],
+                updated["updated_at"],
+                operation["operation_id"],
+                operation["state_version"],
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise RuntimeError("Execution state compare-and-swap failed.")
+        return updated, event
+
+    def operation_events(self, operation_id: str) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT event_json FROM runtime_outbox WHERE operation_id = ? ORDER BY sequence",
+                (str(operation_id),),
+            ).fetchall()
+        events = [json.loads(row["event_json"]) for row in rows]
+        if events:
+            validate_runtime_event_chain(events)
+        return events
+
+    def begin_execution(
+        self,
+        grant_token: str,
+        *,
+        adapter_id: str,
+        now: str | datetime | None = None,
+        lease_seconds: int = 300,
+    ) -> dict[str, Any]:
+        if not self.execution_fsm_enabled:
+            return {"status": "execution_fsm_unavailable", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+        if not 1 <= int(lease_seconds) <= 3600:
+            return {"status": "execution_lease_invalid", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+        instant = _utc(now or datetime.now(timezone.utc))
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT * FROM execution_operations WHERE grant_digest = ?",
+                (_digest(grant_token),),
+            ).fetchone()
+            if row is None:
+                connection.execute("ROLLBACK")
+                return {"status": "unknown_grant", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+            operation = dict(row)
+            if operation["state"] != "grant_claimed":
+                connection.execute("ROLLBACK")
+                status = "execution_in_progress" if operation["state"] == "execution_started" else "execution_already_finalized"
+                return {"status": status, "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+            if _utc(operation["grant_expires_at"]) <= instant:
+                connection.execute("ROLLBACK")
+                return {"status": "grant_expired", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+            if _digest(adapter_id) != operation["expected_adapter_digest"]:
+                connection.execute("ROLLBACK")
+                return {"status": "execution_adapter_mismatch", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+            provider_key = _operation_provider_key(self.execution_idempotency_keys, operation)
+            if provider_key is None:
+                connection.execute("ROLLBACK")
+                return {"status": "execution_key_unavailable", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+            lease_token = secrets.token_urlsafe(32)
+            operation, _event = self._append_operation_event(
+                connection, operation, "execution_started", now=instant
+            )
+            lease_expires_at = _iso(instant + timedelta(seconds=int(lease_seconds)))
+            connection.execute(
+                """UPDATE execution_operations
+                SET execution_lease_digest = ?, lease_expires_at = ? WHERE operation_id = ?""",
+                (_digest(lease_token), lease_expires_at, operation["operation_id"]),
+            )
+            connection.execute("COMMIT")
+            return {
+                "status": "execution_started",
+                "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION,
+                "operation_id": operation["operation_id"],
+                "execution_lease_token": lease_token,
+                "lease_expires_at": lease_expires_at,
+                "provider_idempotency_key": provider_key,
+                "provider_idempotency_key_digest": operation["provider_idempotency_key_digest"],
+                "execution_idempotency_key_id": operation["execution_idempotency_key_id"],
+            }
+        except Exception:
+            connection.execute("ROLLBACK")
+            raise
+        finally:
+            connection.close()
+
+    def renew_execution_lease(
+        self,
+        operation_id: str,
+        execution_lease_token: str,
+        *,
+        now: str | datetime | None = None,
+        lease_seconds: int = 300,
+    ) -> dict[str, Any]:
+        """Extend a live provider call while preserving recovery fencing."""
+
+        if not self.execution_fsm_enabled:
+            return {"status": "execution_fsm_unavailable", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+        if not 1 <= int(lease_seconds) <= 3600:
+            return {"status": "execution_lease_invalid", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+        instant = _utc(now or datetime.now(timezone.utc))
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT * FROM execution_operations WHERE operation_id = ?",
+                (str(operation_id),),
+            ).fetchone()
+            if row is None:
+                connection.execute("ROLLBACK")
+                return {"status": "unknown_operation", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+            operation = dict(row)
+            if (
+                operation["state"] != "execution_started"
+                or not operation.get("lease_expires_at")
+                or _utc(operation["lease_expires_at"]) <= instant
+                or not hmac.compare_digest(
+                    str(operation.get("execution_lease_digest") or ""),
+                    _digest(execution_lease_token),
+                )
+            ):
+                connection.execute("ROLLBACK")
+                return {"status": "execution_lease_invalid", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+            lease_expires_at = _iso(
+                max(_utc(operation["lease_expires_at"]), instant + timedelta(seconds=int(lease_seconds)))
+            )
+            cursor = connection.execute(
+                """UPDATE execution_operations
+                SET lease_expires_at = ?, state_version = state_version + 1, updated_at = ?
+                WHERE operation_id = ? AND state_version = ? AND state = 'execution_started'
+                  AND execution_lease_digest = ? AND lease_expires_at > ?""",
+                (
+                    lease_expires_at,
+                    _iso(instant),
+                    operation["operation_id"],
+                    operation["state_version"],
+                    _digest(execution_lease_token),
+                    _iso(instant),
+                ),
+            )
+            if cursor.rowcount != 1:
+                connection.execute("ROLLBACK")
+                return {"status": "execution_lease_invalid", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+            connection.execute("COMMIT")
+            return {
+                "status": "execution_lease_renewed",
+                "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION,
+                "operation_id": operation["operation_id"],
+                "lease_expires_at": lease_expires_at,
+            }
+        except Exception:
+            connection.execute("ROLLBACK")
+            raise
+        finally:
+            connection.close()
+
+    def lease_outbox(
+        self,
+        *,
+        limit: int = 100,
+        now: str | datetime | None = None,
+        lease_seconds: int = 60,
+    ) -> list[dict[str, Any]]:
+        if not self.execution_fsm_enabled:
+            return []
+        instant = _utc(now or datetime.now(timezone.utc))
+        connection = self._connect()
+        leased: list[dict[str, Any]] = []
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            rows = connection.execute(
+                """SELECT event_id, event_json, attempt_count FROM runtime_outbox
+                WHERE delivery_status = 'pending'
+                   OR (delivery_status = 'delivering' AND lease_expires_at <= ?)
+                ORDER BY created_at, operation_id, sequence LIMIT ?""",
+                (_iso(instant), max(1, min(int(limit), 1000))),
+            ).fetchall()
+            for row in rows:
+                token = secrets.token_urlsafe(32)
+                attempt = int(row["attempt_count"]) + 1
+                lease_expires_at = _iso(instant + timedelta(seconds=max(1, int(lease_seconds))))
+                connection.execute(
+                    """UPDATE runtime_outbox
+                    SET delivery_status = 'delivering', attempt_count = ?,
+                        delivery_lease_digest = ?, lease_expires_at = ? WHERE event_id = ?""",
+                    (attempt, _digest(token), lease_expires_at, row["event_id"]),
+                )
+                leased.append(
+                    {
+                        "event": json.loads(row["event_json"]),
+                        "attempt": attempt,
+                        "delivery_token": token,
+                        "lease_expires_at": lease_expires_at,
+                    }
+                )
+            connection.execute("COMMIT")
+            return leased
+        except Exception:
+            connection.execute("ROLLBACK")
+            raise
+        finally:
+            connection.close()
+
+    def ack_outbox(
+        self,
+        event_id: str,
+        delivery_token: str,
+        *,
+        now: str | datetime | None = None,
+    ) -> dict[str, Any]:
+        instant = _utc(now or datetime.now(timezone.utc))
+        with self._connect() as connection:
+            cursor = connection.execute(
+                """UPDATE runtime_outbox
+                SET delivery_status = 'delivered', delivered_at = ?,
+                    delivery_lease_digest = NULL, lease_expires_at = NULL
+                WHERE event_id = ? AND delivery_status = 'delivering'
+                  AND delivery_lease_digest = ? AND lease_expires_at > ?""",
+                (_iso(instant), str(event_id), _digest(delivery_token), _iso(instant)),
+            )
+        return {
+            "status": "delivered" if cursor.rowcount == 1 else "delivery_lease_invalid",
+            "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION,
         }
 
     def finalize_grant(
@@ -1125,6 +2352,7 @@ class SQLiteRuntimeSecurityLedger:
         *,
         succeeded: bool | None = None,
         outcome: dict[str, Any] | None = None,
+        execution_lease_token: str | None = None,
         now: str | datetime | None = None,
     ) -> dict[str, Any]:
         grant_digest = _digest(grant_token)
@@ -1141,6 +2369,25 @@ class SQLiteRuntimeSecurityLedger:
             if row is None:
                 connection.execute("ROLLBACK")
                 return {"status": "unknown_grant", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+            if self.execution_fsm_enabled:
+                operation_row = connection.execute(
+                    "SELECT * FROM execution_operations WHERE grant_digest = ?",
+                    (grant_digest,),
+                ).fetchone()
+                if operation_row is None:
+                    connection.execute("ROLLBACK")
+                    return {"status": "execution_state_unavailable", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+                result, changed = self._finalize_execution_fsm(
+                    connection,
+                    dict(row),
+                    dict(operation_row),
+                    outcome,
+                    grant_token=grant_token,
+                    execution_lease_token=execution_lease_token,
+                    now=now or datetime.now(timezone.utc),
+                )
+                connection.execute("COMMIT" if changed else "ROLLBACK")
+                return result
             outcome_digest = None
             outcome_state = None
             if outcome is not None:
@@ -1262,6 +2509,156 @@ class SQLiteRuntimeSecurityLedger:
             raise
         finally:
             connection.close()
+
+    def finalize_operation(
+        self,
+        operation_id: str,
+        *,
+        outcome: dict[str, Any],
+        now: str | datetime | None = None,
+    ) -> dict[str, Any]:
+        if not self.execution_fsm_enabled:
+            return {"status": "execution_fsm_unavailable", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            operation_row = connection.execute(
+                "SELECT * FROM execution_operations WHERE operation_id = ?",
+                (str(operation_id),),
+            ).fetchone()
+            if operation_row is None:
+                connection.execute("ROLLBACK")
+                return {"status": "unknown_operation", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+            authorization_row = connection.execute(
+                """SELECT status, action_fingerprint, logical_operation_digest,
+                          outcome_receipt_required, outcome_receipt_digest,
+                          outcome_sequence, outcome_state
+                FROM authorization_claims WHERE grant_digest = ?""",
+                (operation_row["grant_digest"],),
+            ).fetchone()
+            if authorization_row is None:
+                connection.execute("ROLLBACK")
+                return {"status": "execution_state_unavailable", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+            result, changed = self._finalize_execution_fsm(
+                connection,
+                dict(authorization_row),
+                dict(operation_row),
+                outcome,
+                grant_token=None,
+                execution_lease_token=None,
+                now=now or datetime.now(timezone.utc),
+            )
+            connection.execute("COMMIT" if changed else "ROLLBACK")
+            return result
+        except Exception:
+            connection.execute("ROLLBACK")
+            raise
+        finally:
+            connection.close()
+
+    def reconcile_due_operations(
+        self,
+        authoritative_readback: Any,
+        *,
+        now: str | datetime | None = None,
+        recovery_lease_seconds: int = 60,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """Recover expired execution leases through authoritative provider readback."""
+
+        if not self.execution_fsm_enabled:
+            return []
+        instant = _utc(now or datetime.now(timezone.utc))
+        connection = self._connect()
+        candidates: list[dict[str, Any]] = []
+        recovered: list[dict[str, Any]] = []
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            rows = connection.execute(
+                """SELECT execution_operations.*, authorization_claims.outcome_sequence
+                FROM execution_operations
+                JOIN authorization_claims USING (grant_digest)
+                WHERE (execution_operations.state = 'execution_started' AND lease_expires_at <= ?)
+                   OR (execution_operations.state = 'reconciliation_required' AND next_reconcile_at <= ?)
+                ORDER BY execution_operations.updated_at LIMIT ?""",
+                (_iso(instant), _iso(instant), max(1, min(int(limit), 1000))),
+            ).fetchall()
+            recovery_until = _iso(instant + timedelta(seconds=max(1, int(recovery_lease_seconds))))
+            for row in rows:
+                operation = dict(row)
+                provider_key = _operation_provider_key(self.execution_idempotency_keys, operation)
+                if provider_key is None:
+                    recovered.append(
+                        {"operation_id": operation["operation_id"], "status": "execution_key_unavailable"}
+                    )
+                    continue
+                recovery_digest = _digest(secrets.token_urlsafe(32))
+                if operation["state"] == "execution_started":
+                    connection.execute(
+                        """UPDATE execution_operations
+                        SET execution_lease_digest = ?, recovery_lease_digest = ?, lease_expires_at = ?,
+                            state_version = state_version + 1, updated_at = ?
+                        WHERE operation_id = ? AND state = 'execution_started' AND lease_expires_at <= ?""",
+                        (
+                            recovery_digest,
+                            recovery_digest,
+                            recovery_until,
+                            _iso(instant),
+                            operation["operation_id"],
+                            _iso(instant),
+                        ),
+                    )
+                else:
+                    connection.execute(
+                        """UPDATE execution_operations
+                        SET recovery_lease_digest = ?, next_reconcile_at = ?,
+                            state_version = state_version + 1, updated_at = ?
+                        WHERE operation_id = ? AND state = 'reconciliation_required' AND next_reconcile_at <= ?""",
+                        (
+                            recovery_digest,
+                            recovery_until,
+                            _iso(instant),
+                            operation["operation_id"],
+                            _iso(instant),
+                        ),
+                    )
+                candidates.append(
+                    {
+                        "operation_id": operation["operation_id"],
+                        "grant_digest": operation["grant_digest"],
+                        "action_fingerprint": operation["action_fingerprint"],
+                        "logical_operation_digest": operation["logical_operation_digest"],
+                        "expected_adapter_digest": operation["expected_adapter_digest"],
+                        "expected_outcome_key_id": operation["expected_outcome_key_id"],
+                        "provider_idempotency_key": provider_key,
+                        "provider_idempotency_key_digest": operation["provider_idempotency_key_digest"],
+                        "execution_idempotency_key_id": operation["execution_idempotency_key_id"],
+                        "outcome_sequence": int(operation.get("outcome_sequence") or 0),
+                    }
+                )
+            connection.execute("COMMIT")
+        except Exception:
+            connection.execute("ROLLBACK")
+            raise
+        finally:
+            connection.close()
+        for candidate in candidates:
+            try:
+                receipt = authoritative_readback(dict(candidate))
+                if receipt is None or (isinstance(receipt, dict) and receipt.get("status") == "in_progress"):
+                    result = {"status": "execution_in_progress"}
+                else:
+                    result = self.finalize_operation(
+                        candidate["operation_id"],
+                        outcome=receipt,
+                        now=instant,
+                    )
+            except Exception:
+                result = {"status": "reconciliation_required"}
+            recovered.append(
+                {"operation_id": candidate["operation_id"], "status": result.get("status")}
+            )
+        return recovered
 
     @staticmethod
     def _update_sqlite_flow_state(connection: sqlite3.Connection, grant_digest: str, status: str) -> None:

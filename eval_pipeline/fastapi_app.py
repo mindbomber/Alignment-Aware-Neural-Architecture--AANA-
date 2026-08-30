@@ -29,6 +29,7 @@ from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBea
 import aana
 from eval_pipeline.action_effects import verify_control_evidence_attestation
 from eval_pipeline.runtime_security_ledger import SQLiteRuntimeSecurityLedger
+from eval_pipeline.runtime_event_projection import issue_runtime_event_authority
 from eval_pipeline.privacy_tokens import telemetry_key_metadata
 from eval_pipeline import (
     agent_api,
@@ -386,6 +387,11 @@ def create_app(
     workflow_chain_attestation_key: str | bytes | None = None,
     workflow_chain_key_id: str = "aana.workflow-chain.local",
     workflow_chain_resolver: Any | None = None,
+    runtime_event_authority: Any | None = None,
+    execution_idempotency_key: str | bytes | None = None,
+    execution_idempotency_key_id: str = "aana.execution-idempotency.local",
+    execution_idempotency_keys: dict[str, str | bytes] | None = None,
+    outcome_attestation_key_id: str = "execution-adapter.default",
     semantic_receipt_provider: Any | None = None,
     semantic_receipt_trusted_public_keys: dict[str, Any] | None = None,
     semantic_receipt_profile: dict[str, Any] | None = None,
@@ -452,6 +458,11 @@ def create_app(
         if workflow_chain_attestation_key is not None
         else os.environ.get("AANA_WORKFLOW_CHAIN_ATTESTATION_KEY")
     )
+    configured_execution_idempotency_key = (
+        execution_idempotency_key
+        if execution_idempotency_key is not None
+        else os.environ.get("AANA_EXECUTION_IDEMPOTENCY_KEY")
+    )
     if audit_log_path:
         if not configured_token:
             raise RuntimeError("Durable audit persistence requires configured POST authentication.")
@@ -497,13 +508,34 @@ def create_app(
     if configured_runtime_security_ledger is None and configured_ledger_path:
         if not str(configured_runtime_tenant_scope or "").strip():
             raise RuntimeError("Durable runtime lineage requires runtime_tenant_scope from server authentication.")
+        configured_runtime_event_authority = runtime_event_authority
+        if "action_execute" in configured_scopes:
+            if not configured_outcome_attestation_key:
+                raise RuntimeError("Recoverable execution requires AANA_OUTCOME_ATTESTATION_KEY.")
+            if not configured_execution_idempotency_key:
+                raise RuntimeError("Recoverable execution requires AANA_EXECUTION_IDEMPOTENCY_KEY.")
+            configured_runtime_event_authority = configured_runtime_event_authority or issue_runtime_event_authority(
+                authenticated_tenant_scope=str(configured_runtime_tenant_scope),
+                policy_version=str(configured_control_policy_epoch or "development-v1"),
+                retention_policy_version="aana.lineage_retention.v1",
+            )
         configured_runtime_security_ledger = SQLiteRuntimeSecurityLedger(
             confined_write(configured_ledger_path, "runtime_security_ledger_path"),
             outcome_attestation_key=configured_outcome_attestation_key,
             authenticated_tenant_scope=configured_runtime_tenant_scope,
             workflow_chain_attestation_key=configured_workflow_chain_attestation_key,
             workflow_chain_key_id=workflow_chain_key_id,
+            runtime_event_authority=configured_runtime_event_authority,
+            execution_idempotency_key=configured_execution_idempotency_key,
+            execution_idempotency_key_id=execution_idempotency_key_id,
+            execution_idempotency_keys=execution_idempotency_keys,
+            outcome_attestation_key_id=outcome_attestation_key_id,
         )
+    if getattr(configured_runtime_security_ledger, "execution_fsm_enabled", False):
+        if not configured_token:
+            raise RuntimeError("Recoverable executable HTTP routes require configured POST authentication.")
+        if "action_execute" not in configured_scopes:
+            raise RuntimeError("Recoverable executable HTTP routes require the action_execute authentication scope.")
     if workflow_chain_resolver is not None and configured_runtime_security_ledger is not None:
         if not getattr(configured_runtime_security_ledger, "tenant_scope_authenticated", False):
             raise RuntimeError("A workflow-chain resolver requires authenticated runtime_tenant_scope.")
@@ -792,6 +824,56 @@ def create_app(
             raise _public_http_exception("action_grant_v2_failed", exc) from exc
 
     @app.post(
+        "/action-start-v2",
+        dependencies=[Depends(require_scope("action_execute"))],
+        tags=["checks"],
+        summary="Atomically acquire the one execution lease for a claimed grant.",
+    )
+    async def action_start_v2(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        if configured_runtime_security_ledger is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={"error": "runtime_security_ledger_unavailable"},
+            )
+        grant_token = payload.get("grant_token")
+        adapter_id = payload.get("adapter_id")
+        if not isinstance(grant_token, str) or len(grant_token) < 32 or not isinstance(adapter_id, str) or not adapter_id:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={"error": "invalid_action_start"})
+        result = configured_runtime_security_ledger.begin_execution(
+            grant_token,
+            adapter_id=adapter_id,
+        )
+        if result.get("status") in {"unknown_grant", "execution_fsm_unavailable"}:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={"error": result.get("status")})
+        return result
+
+    @app.post(
+        "/action-renew-v2",
+        dependencies=[Depends(require_scope("action_execute"))],
+        tags=["checks"],
+        summary="Renew an active execution lease before it expires.",
+    )
+    async def action_renew_v2(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        if configured_runtime_security_ledger is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={"error": "runtime_security_ledger_unavailable"},
+            )
+        operation_id = payload.get("operation_id")
+        execution_lease_token = payload.get("execution_lease_token")
+        if (
+            not isinstance(operation_id, str)
+            or not operation_id
+            or not isinstance(execution_lease_token, str)
+            or len(execution_lease_token) < 32
+        ):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={"error": "invalid_action_renewal"})
+        return configured_runtime_security_ledger.renew_execution_lease(
+            operation_id,
+            execution_lease_token,
+        )
+
+    @app.post(
         "/action-result-v2",
         dependencies=[Depends(require_scope("action_execute"))],
         tags=["checks"],
@@ -812,6 +894,11 @@ def create_app(
             grant_token,
             succeeded=payload["succeeded"] if has_succeeded else None,
             outcome=payload["outcome"] if has_outcome else None,
+            execution_lease_token=(
+                payload.get("execution_lease_token")
+                if isinstance(payload.get("execution_lease_token"), str)
+                else None
+            ),
         )
         if result.get("status") == "unknown_grant":
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"error": "unknown_grant"})

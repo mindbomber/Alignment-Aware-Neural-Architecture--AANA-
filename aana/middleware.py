@@ -609,12 +609,24 @@ def gate_tool_call(
     if event.get("schema_version") == TOOL_PRECHECK_V2_SCHEMA_VERSION and 'target_resolver' in locals() and target_resolver is not None:
         gate["_execution_target_resolver"] = target_resolver
         gate["_execution_target_attestation_key"] = target_attestation_key
-    if event.get("schema_version") == TOOL_PRECHECK_V2_SCHEMA_VERSION and 'implementation_digest' in locals() and implementation_digest:
+    if (
+        event.get("schema_version") == TOOL_PRECHECK_V2_SCHEMA_VERSION
+        and 'implementation_digest' in locals()
+        and implementation_digest
+        and isinstance(event.get("tool_identity_binding"), dict)
+    ):
         gate["_tool_implementation_digest"] = implementation_digest
         gate["_tool_identity_attestation_key"] = tool_identity_attestation_key
     outcome_reporter = (metadata or {}).get("execution_outcome_reporter") if isinstance(metadata, dict) else None
     if callable(outcome_reporter):
         gate["_execution_outcome_reporter"] = outcome_reporter
+    idempotency_consumer = (
+        (metadata or {}).get("provider_idempotency_consumer")
+        if isinstance(metadata, dict)
+        else None
+    )
+    if callable(idempotency_consumer):
+        gate["_provider_idempotency_consumer"] = idempotency_consumer
     if not gate["execution_allowed"]:
         gate["error"] = middleware_error(result, event, policy)
     if on_decision:
@@ -654,18 +666,15 @@ def _finalize_execution_grant(
         if isinstance(grant, dict) and grant.get("status") == "claimed":
             raise RuntimeError("A claimed v2 grant lost its private finalization token.")
         return
+    execution_lease = gate.get("_execution_lease") if isinstance(gate.get("_execution_lease"), dict) else {}
+    execution_lease_token = execution_lease.get("execution_lease_token")
+    finalization_kwargs: dict[str, Any] = {"outcome": outcome} if outcome is not None else {"succeeded": succeeded}
+    if execution_lease_token is not None:
+        finalization_kwargs["execution_lease_token"] = execution_lease_token
     if client:
-        result = (
-            client.finalize_tool_grant_v2(token, outcome=outcome)
-            if outcome is not None
-            else client.finalize_tool_grant_v2(token, succeeded=succeeded)
-        )
+        result = client.finalize_tool_grant_v2(token, **finalization_kwargs)
     elif runtime_security_ledger is not None:
-        result = (
-            runtime_security_ledger.finalize_grant(token, outcome=outcome)
-            if outcome is not None
-            else runtime_security_ledger.finalize_grant(token, succeeded=succeeded)
-        )
+        result = runtime_security_ledger.finalize_grant(token, **finalization_kwargs)
     else:
         raise RuntimeError("A claimed v2 grant has no trusted finalization ledger.")
     expected_statuses = (
@@ -679,6 +688,52 @@ def _finalize_execution_grant(
     grant["grant_token_redacted"] = True
 
 
+def _begin_execution_grant(
+    gate: dict[str, Any],
+    *,
+    client: AANAClient | None,
+    runtime_security_ledger: Any | None,
+) -> None:
+    grant = gate.get("result", {}).get("execution_grant") if isinstance(gate.get("result"), dict) else None
+    if not isinstance(grant, dict) or not grant.get("operation_id"):
+        return
+    token = grant.get("grant_token")
+    event = gate.get("event") if isinstance(gate.get("event"), dict) else {}
+    execution_contract = event.get("execution_contract") if isinstance(event.get("execution_contract"), dict) else {}
+    adapter_id = execution_contract.get("adapter_id")
+    if not token or not isinstance(adapter_id, str) or not adapter_id:
+        raise RuntimeError("Recoverable execution grant is missing its private token or adapter binding.")
+    if grant.get("outcome_receipt_required") is True and not callable(gate.get("_execution_outcome_reporter")):
+        event = copy.deepcopy(gate.get("event") if isinstance(gate.get("event"), dict) else {})
+        blocked = fail_closed_tool_result(
+            "Consequential execution requires a trusted outcome reporter before leasing execution.",
+            event,
+            blocker="execution_outcome_reporter_required",
+        )
+        raise AANAToolExecutionBlocked(blocked, event, middleware_error(blocked, event))
+    consumer = gate.get("_provider_idempotency_consumer")
+    if not callable(consumer):
+        raise RuntimeError("Recoverable provider execution requires an idempotency-key consumer.")
+    if client is not None:
+        if not hasattr(client, "begin_tool_grant_v2"):
+            raise RuntimeError("Recoverable execution requires a client execution-lease API.")
+        started = client.begin_tool_grant_v2(token, adapter_id=adapter_id)
+    elif runtime_security_ledger is not None:
+        started = runtime_security_ledger.begin_execution(token, adapter_id=adapter_id)
+    else:
+        raise RuntimeError("Recoverable execution has no trusted execution-state ledger.")
+    if started.get("status") != "execution_started":
+        raise RuntimeError(f"Recoverable execution lease failed closed: {started.get('status')!r}.")
+    consumer(
+        started["provider_idempotency_key"],
+        key_id=started["execution_idempotency_key_id"],
+        operation_id=started["operation_id"],
+        lease_token=started["execution_lease_token"],
+        lease_expires_at=started["lease_expires_at"],
+    )
+    gate["_execution_lease"] = started
+
+
 def _execute_claimed(
     gate: dict[str, Any],
     call: Callable[[], Any],
@@ -687,6 +742,11 @@ def _execute_claimed(
     runtime_security_ledger: Any | None,
 ) -> Any:
     reporter = gate.get("_execution_outcome_reporter")
+    _begin_execution_grant(
+        gate,
+        client=client,
+        runtime_security_ledger=runtime_security_ledger,
+    )
     try:
         result = call()
     except BaseException as exc:
@@ -735,6 +795,11 @@ async def _execute_claimed_async(
     runtime_security_ledger: Any | None,
 ) -> Any:
     reporter = gate.get("_execution_outcome_reporter")
+    _begin_execution_grant(
+        gate,
+        client=client,
+        runtime_security_ledger=runtime_security_ledger,
+    )
     try:
         result = await call()
     except BaseException as exc:

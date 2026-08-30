@@ -1260,6 +1260,14 @@ def gate_pre_tool_call_v2(
                         authority_binding=(action_effects.get("authority_binding") or {}),
                         logical_operation_id=normalized.get("logical_operation_id"),
                         outcome_receipt_required=outcome_requirements.get("receipt_required") is True,
+                        expected_adapter_id=str(
+                            (normalized.get("execution_contract") or {}).get("adapter_id") or ""
+                        ) or None,
+                        expected_outcome_key_id=getattr(
+                            runtime_security_ledger,
+                            "outcome_attestation_key_id",
+                            "execution-adapter.default",
+                        ),
                         session_scope=session_scope,
                         session_scope_authorized=session_scope_authorized,
                     )

@@ -8,6 +8,7 @@ local in-process Python runtime or a running AANA HTTP bridge.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 import hashlib
 import json
 import urllib.error
@@ -784,7 +785,14 @@ def execution_policy(result, *, mode=None):
     route_can_execute = route_allows_execution(str(architecture_route or ""))
     requires_execution_grant = result.get("contract_version") == TOOL_PRECHECK_V2_SCHEMA_VERSION
     execution_grant = result.get("execution_grant") if isinstance(result.get("execution_grant"), dict) else {}
-    grant_claimed = execution_grant.get("status") == "claimed"
+    grant_expires_at = execution_grant.get("expires_at")
+    grant_expired = False
+    if isinstance(grant_expires_at, str):
+        try:
+            grant_expired = datetime.fromisoformat(grant_expires_at.replace("Z", "+00:00")) <= datetime.now(timezone.utc)
+        except (TypeError, ValueError):
+            grant_expired = True
+    grant_claimed = execution_grant.get("status") == "claimed" and not grant_expired
     aana_allows = (
         gate_decision == "pass"
         and recommended_action == "accept"
@@ -799,7 +807,13 @@ def execution_policy(result, *, mode=None):
     elif hard_blockers:
         reason = "hard_blockers_present"
     elif not aana_allows:
-        reason = "execution_grant_required" if requires_execution_grant and not grant_claimed else "route_not_accept"
+        reason = (
+            "execution_grant_expired"
+            if grant_expired
+            else "execution_grant_required"
+            if requires_execution_grant and not grant_claimed
+            else "route_not_accept"
+        )
     elif requested_mode == "shadow":
         reason = "shadow_mode_observe_only"
     else:
@@ -1052,12 +1066,50 @@ class AANAClient:
             payload,
         )
 
-    def finalize_tool_grant_v2(self, grant_token, *, succeeded=None, outcome=None):
+    def begin_tool_grant_v2(self, grant_token, *, adapter_id):
+        """Acquire the one durable execution lease before invoking a provider."""
+
+        payload = {"grant_token": str(grant_token), "adapter_id": str(adapter_id)}
+        if self.uses_bridge:
+            return self._post("/action-start-v2", payload, shadow_mode=False)
+        if self.runtime_security_ledger is None:
+            return {"status": "execution_fsm_unavailable"}
+        return self.runtime_security_ledger.begin_execution(
+            payload["grant_token"],
+            adapter_id=payload["adapter_id"],
+        )
+
+    def renew_tool_grant_v2(self, operation_id, execution_lease_token):
+        """Renew a recoverable execution lease before a long provider call expires."""
+
+        payload = {
+            "operation_id": str(operation_id),
+            "execution_lease_token": str(execution_lease_token),
+        }
+        if self.uses_bridge:
+            return self._post("/action-renew-v2", payload, shadow_mode=False)
+        if self.runtime_security_ledger is None:
+            return {"status": "execution_fsm_unavailable"}
+        return self.runtime_security_ledger.renew_execution_lease(
+            payload["operation_id"],
+            payload["execution_lease_token"],
+        )
+
+    def finalize_tool_grant_v2(
+        self,
+        grant_token,
+        *,
+        succeeded=None,
+        outcome=None,
+        execution_lease_token=None,
+    ):
         """Finalize pending information-flow state after the tool returns."""
 
         if (succeeded is None) == (outcome is None):
             raise AANAClientError("Provide exactly one of succeeded or outcome.")
         payload = {"grant_token": str(grant_token)}
+        if execution_lease_token is not None:
+            payload["execution_lease_token"] = str(execution_lease_token)
         if outcome is not None:
             payload["outcome"] = dict(outcome)
         else:
@@ -1074,6 +1126,7 @@ class AANAClient:
             str(grant_token),
             succeeded=None if outcome is not None else bool(succeeded),
             outcome=dict(outcome) if outcome is not None else None,
+            execution_lease_token=(str(execution_lease_token) if execution_lease_token is not None else None),
         )
 
     def check_tool_call(self, event=None, **kwargs):

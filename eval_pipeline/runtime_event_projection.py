@@ -73,6 +73,14 @@ RUNTIME_EVENT_TRANSITIONS = {
             "integrity_conflict",
         }
     ),
+    # A terminal provider report can later be contradicted by a second validly
+    # signed report. Preserve the original event and append one immutable
+    # quarantine marker instead of silently retaining a now-untrustworthy
+    # success/failure classification.
+    "succeeded": frozenset({"integrity_conflict"}),
+    "failed_before_effect": frozenset({"integrity_conflict"}),
+    "compensated": frozenset({"integrity_conflict"}),
+    "compensation_failed": frozenset({"integrity_conflict"}),
 }
 _ID_PATTERNS = {
     "event_id": re.compile(r"^aana_evt_[A-Za-z0-9_-]{32,}$"),
@@ -117,6 +125,76 @@ def new_runtime_operation_id() -> str:
 
 def new_runtime_workflow_chain_id() -> str:
     return f"aana_chain_{secrets.token_urlsafe(32)}"
+
+
+def issue_runtime_event(
+    authority: RuntimeEventAuthority,
+    *,
+    event_type: str,
+    workflow_chain_id: str,
+    operation_id: str,
+    sequence: int,
+    previous_event: dict[str, Any] | None,
+    action_effects: list[str],
+    beta: float,
+    target_environment: str,
+    created_at: str | datetime | None = None,
+) -> dict[str, Any]:
+    """Issue one server-authorized event for a durable operation transaction."""
+
+    if not isinstance(authority, RuntimeEventAuthority) or authority._seal is not _AUTHORITY_SEAL:
+        raise TypeError("Runtime events require server-issued authority.")
+    previous_type = previous_event.get("event_type") if isinstance(previous_event, dict) else None
+    if previous_event is not None:
+        validate_runtime_event(previous_event)
+        if previous_event["workflow_chain_id"] != workflow_chain_id or previous_event["operation_id"] != operation_id:
+            raise ValueError("Runtime event predecessor belongs to a different operation.")
+        if int(sequence) != int(previous_event["sequence"]) + 1:
+            raise ValueError("Runtime event sequence must advance exactly once from its predecessor.")
+    if not _transition_allowed(previous_type, str(event_type)):
+        raise ValueError("Runtime event transition is not legal.")
+    frozen_policy_version = previous_event["policy_version"] if previous_event else authority.policy_version
+    frozen_retention_version = (
+        previous_event["retention_policy_version"] if previous_event else authority.retention_policy_version
+    )
+    frozen_provider_boundary = previous_event["provider_boundary"] if previous_event else authority.provider_boundary
+    frozen_telemetry_key = (
+        dict(previous_event["telemetry_key"])
+        if previous_event
+        else {
+            "managed": True,
+            "key_id": authority.telemetry_key_id,
+            "rotation_epoch": authority.telemetry_rotation_epoch,
+        }
+    )
+    event = {
+        "schema_version": RUNTIME_EVENT_PROJECTION_VERSION,
+        "event_id": new_runtime_event_id(),
+        "event_type": str(event_type),
+        "workflow_chain_id": str(workflow_chain_id),
+        "operation_id": str(operation_id),
+        "sequence": int(sequence),
+        "previous_event_digest": previous_event.get("event_digest") if previous_event else None,
+        "created_at": _utc_iso(created_at),
+        "terminal": str(event_type) in RUNTIME_TERMINAL_EVENT_TYPES,
+        "action_effects": sorted(set(str(item) for item in action_effects)),
+        "beta": float(beta),
+        "target_environment": str(target_environment),
+        "policy_version": frozen_policy_version,
+        "retention_policy_version": frozen_retention_version,
+        "provider_boundary": frozen_provider_boundary,
+        "tenant_scope_authenticated": True,
+        "telemetry_key": frozen_telemetry_key,
+        "privacy": {
+            "raw_payload_logged": False,
+            "raw_identifiers_logged": False,
+            "backend_exception_text_logged": False,
+            "stable_secret_derived_provider_ids": False,
+        },
+    }
+    event["event_digest"] = runtime_event_digest(event)
+    validate_runtime_event(event)
+    return event
 
 
 @dataclass(frozen=True, slots=True)
@@ -297,7 +375,7 @@ def validate_runtime_event_chain(events: list[dict[str, Any]]) -> None:
         if not _transition_allowed(previous_type, event["event_type"]):
             raise ValueError("Runtime event transition is not legal.")
         if previous_event is not None:
-            if previous_event["terminal"]:
+            if previous_event["terminal"] and event["event_type"] != "integrity_conflict":
                 raise ValueError("Runtime event chain cannot continue after a terminal event.")
             if _utc(event["created_at"]) < _utc(previous_event["created_at"]):
                 raise ValueError("Runtime event timestamps must be monotonic.")
@@ -351,36 +429,17 @@ class RuntimeEventChain:
             previous = self._events[-1] if self._events else None
             if not _transition_allowed(previous["event_type"] if previous else None, str(event_type)):
                 raise ValueError("Runtime event transition is not legal.")
-            event = {
-                "schema_version": RUNTIME_EVENT_PROJECTION_VERSION,
-                "event_id": new_runtime_event_id(),
-                "event_type": str(event_type),
-                "workflow_chain_id": self._workflow_chain_id,
-                "operation_id": self._operation_id,
-                "sequence": len(self._events) + 1,
-                "previous_event_digest": previous["event_digest"] if previous else None,
-                "created_at": _utc_iso(),
-                "terminal": str(event_type) in RUNTIME_TERMINAL_EVENT_TYPES,
-                "action_effects": sorted(set(str(item) for item in action_effects)),
-                "beta": float(beta),
-                "target_environment": str(target_environment),
-                "policy_version": self._authority.policy_version,
-                "retention_policy_version": self._authority.retention_policy_version,
-                "provider_boundary": self._authority.provider_boundary,
-                "tenant_scope_authenticated": True,
-                "telemetry_key": {
-                    "managed": True,
-                    "key_id": self._authority.telemetry_key_id,
-                    "rotation_epoch": self._authority.telemetry_rotation_epoch,
-                },
-                "privacy": {
-                    "raw_payload_logged": False,
-                    "raw_identifiers_logged": False,
-                    "backend_exception_text_logged": False,
-                    "stable_secret_derived_provider_ids": False,
-                },
-            }
-            event["event_digest"] = runtime_event_digest(event)
+            event = issue_runtime_event(
+                self._authority,
+                event_type=str(event_type),
+                workflow_chain_id=self._workflow_chain_id,
+                operation_id=self._operation_id,
+                sequence=len(self._events) + 1,
+                previous_event=previous,
+                action_effects=action_effects,
+                beta=beta,
+                target_environment=target_environment,
+            )
             candidate = [*self._events, event]
             validate_runtime_event_chain(candidate)
             self._events.append(event)
@@ -416,6 +475,7 @@ __all__ = [
     "RuntimeEventChain",
     "build_runtime_event",
     "issue_runtime_event_authority",
+    "issue_runtime_event",
     "new_runtime_event_id",
     "new_runtime_operation_id",
     "new_runtime_workflow_chain_id",

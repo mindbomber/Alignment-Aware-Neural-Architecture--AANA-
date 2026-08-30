@@ -420,6 +420,134 @@ class TypeScriptEnterprisePilotSdkTests(unittest.TestCase):
         self.assertTrue(payload["claimedAllows"])
         self.assertEqual(payload["claimedReason"], "enforcement_accept")
 
+    def test_typescript_recoverable_grant_leases_once_and_blocks_expired_copy(self):
+        npm = shutil.which("npm.cmd") or shutil.which("npm")
+        node = shutil.which("node.exe") or shutil.which("node")
+        if npm is None or node is None:
+            self.skipTest("npm/node is not available")
+
+        subprocess.run([npm, "run", "build"], cwd=TS_SDK, check=True, capture_output=True, text=True)
+        script = textwrap.dedent(
+            """
+            import { executeGrantedActionV2 } from './dist/index.js';
+
+            const binding = {
+              binding_version: 'aana.execution_target_binding.v1',
+              resolver_id: 'recoverable-test-binder',
+              binding_mode: 'executor_consumed',
+              workspace_root_digest: 'a'.repeat(64),
+              resolution_complete: true,
+              target_count: 1,
+              targets: [{ object_digest: 'b'.repeat(64) }],
+              raw_paths_logged: false,
+              raw_contents_logged: false,
+              attestation: {
+                algorithm: 'hmac-sha256', key_id: 'test', issued_at: '2026-01-01T00:00:00Z',
+                expires_at: '2099-01-01T00:00:00Z', signature: 'c'.repeat(64)
+              }
+            };
+            const event = {
+              schema_version: 'aana.agent_tool_precheck.v2',
+              action_nonce: 'recoverable-nonce',
+              tool_definition_id: 'deployment.execute',
+              target_environment: 'production',
+              declared_effects: ['deployment', 'external_write'],
+              tool_name: 'deploy',
+              tool_category: 'deployment',
+              authorization_state: 'confirmed',
+              evidence_refs: [],
+              risk_domain: 'security',
+              proposed_arguments: { release: 'v1' },
+              recommended_route: 'accept',
+              execution_contract: {
+                adapter_id: 'fixture.recoverable-adapter',
+                outcome_receipt_capable: true,
+                durable_idempotency: true,
+                postcondition_mode: 'authoritative_readback',
+                compensation_mode: 'not_available'
+              }
+            };
+            const calls = [];
+            let beginCount = 0;
+            let invokeCount = 0;
+            const grant = {
+              contract_version: 'aana.agent_tool_precheck.v2',
+              gate_decision: 'pass', recommended_action: 'accept', candidate_gate: 'pass',
+              hard_blockers: [], reasons: [],
+              aix: { aix_version: '0.1', score: 1, components: {}, decision: 'accept', hard_blockers: [] },
+              checked_action_fingerprint: 'd'.repeat(64),
+              execution_grant: {
+                status: 'claimed', grant_token: 'g'.repeat(43), operation_id: 'aana_op_' + 'o'.repeat(43),
+                outcome_receipt_required: true, expires_at: '2099-01-01T00:00:00Z'
+              }
+            };
+            const client = {
+              async actionGrantV2() { return structuredClone(grant); },
+              async beginActionV2() {
+                beginCount += 1;
+                calls.push('begin');
+                return beginCount === 1
+                  ? {
+                      status: 'execution_started', operation_id: grant.execution_grant.operation_id,
+                      execution_lease_token: 'lease_' + 'l'.repeat(43),
+                      lease_expires_at: '2099-01-01T00:00:00Z',
+                      provider_idempotency_key: 'aana_idem_stable',
+                      provider_idempotency_key_digest: '1'.repeat(64),
+                      execution_idempotency_key_id: 'execution-key-2026-08'
+                    }
+                  : { status: 'execution_in_progress' };
+              },
+              async finalizeActionV2() { return { status: 'succeeded' }; }
+            };
+            const binder = {
+              resolve() { return structuredClone(binding); },
+              async consumeProviderIdempotencyKey(key) { calls.push(`consume:${key}`); },
+              invoke() { calls.push('invoke'); invokeCount += 1; return 'deployed'; }
+            };
+            const reporter = () => ({ status: 'fixture-receipt' });
+
+            const first = await executeGrantedActionV2(client, event, binder, reporter);
+            let secondError;
+            try { await executeGrantedActionV2(client, event, binder, reporter); }
+            catch (error) { secondError = error instanceof Error ? error.message : String(error); }
+
+            let expiredBeginCount = 0;
+            const expiredClient = {
+              ...client,
+              async actionGrantV2() {
+                const copied = structuredClone(grant);
+                copied.execution_grant.expires_at = '2000-01-01T00:00:00Z';
+                return copied;
+              },
+              async beginActionV2() { expiredBeginCount += 1; return { status: 'execution_started' }; }
+            };
+            let expiredError;
+            try { await executeGrantedActionV2(expiredClient, event, binder, reporter); }
+            catch (error) { expiredError = error instanceof Error ? error.message : String(error); }
+
+            console.log(JSON.stringify({
+              first: first.tool_result, beginCount, invokeCount, calls, secondError,
+              expiredBeginCount, expiredError
+            }));
+            """
+        )
+        completed = subprocess.run(
+            [node, "--input-type=module", "--eval", script],
+            cwd=TS_SDK,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        payload = json.loads(completed.stdout)
+
+        self.assertEqual(payload["first"], "deployed")
+        self.assertEqual(payload["beginCount"], 2)
+        self.assertEqual(payload["invokeCount"], 1)
+        self.assertEqual(payload["calls"], ["begin", "consume:aana_idem_stable", "invoke", "begin"])
+        self.assertIn("execution_in_progress", payload["secondError"])
+        self.assertEqual(payload["expiredBeginCount"], 0)
+        self.assertTrue(payload["expiredError"])
+
     def test_typescript_sdk_exports_enterprise_pilot_client_methods_and_types(self):
         source = (TS_SDK / "src" / "index.ts").read_text(encoding="utf-8")
 

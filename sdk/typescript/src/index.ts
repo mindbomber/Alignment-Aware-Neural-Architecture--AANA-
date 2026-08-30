@@ -333,6 +333,7 @@ export interface ToolPrecheckResult {
     ledger_version?: string | null;
     grant_token?: string;
     expires_at?: string;
+    operation_id?: string | null;
     nonce_digest?: string;
     logical_operation_digest?: string | null;
     outcome_receipt_required?: boolean;
@@ -1406,7 +1407,11 @@ export function executionPolicy(result: ToolPrecheckResult, mode?: "enforce" | "
   const hardBlockerCount = (result.hard_blockers ?? []).length + (result.aix?.hard_blockers ?? []).length + (result.architecture_decision?.hard_blockers ?? []).length;
   const validationErrorCount = (result.validation_errors ?? []).length;
   const executionGrantRequired = result.contract_version === TOOL_PRECHECK_V2_SCHEMA_VERSION;
-  const executionGrantClaimed = result.execution_grant?.status === "claimed";
+  const grantExpiresAt = result.execution_grant?.expires_at;
+  const executionGrantExpired = typeof grantExpiresAt === "string"
+    ? !Number.isFinite(Date.parse(grantExpiresAt)) || Date.parse(grantExpiresAt) <= Date.now()
+    : false;
+  const executionGrantClaimed = result.execution_grant?.status === "claimed" && !executionGrantExpired;
   const aanaAllows = result.gate_decision === "pass"
     && result.recommended_action === "accept"
     && routeAllowsExecution(architectureRoute)
@@ -1419,7 +1424,9 @@ export function executionPolicy(result: ToolPrecheckResult, mode?: "enforce" | "
     : hardBlockerCount > 0
       ? "hard_blockers_present"
       : !aanaAllows
-        ? executionGrantRequired && !executionGrantClaimed
+        ? executionGrantExpired
+          ? "execution_grant_expired"
+          : executionGrantRequired && !executionGrantClaimed
           ? "execution_grant_required"
           : "route_not_accept"
         : requestedMode === "shadow"
@@ -1659,6 +1666,16 @@ export interface ExecutorConsumedTargetBinder<TArguments extends Record<string, 
    * this binder's captured invoke function is called.
    */
   implementationDigest?(invoke: ExecutorInvocation<TArguments, TResult>): string | Promise<string>;
+  /** Install the server-derived provider idempotency key before invocation. */
+  consumeProviderIdempotencyKey?(
+    key: string,
+    metadata: {
+      key_id: string;
+      operation_id: string;
+      lease_token: string;
+      lease_expires_at: string;
+    }
+  ): void | Promise<void>;
   /** Acquire and consume the exact bound object/version; do not fall back to a path-only call. */
   invoke: ExecutorInvocation<TArguments, TResult>;
 }
@@ -1737,16 +1754,17 @@ async function assertBoundExecutorIdentity<TArguments extends Record<string, unk
 async function finalizeActionWithRetry(
   client: AanaClient,
   grantToken: string,
-  outcome: boolean | ExecutionOutcomeReceipt
+  outcome: boolean | ExecutionOutcomeReceipt,
+  executionLeaseToken?: string
 ): Promise<AanaClientResult> {
   let lastError: unknown;
   try {
-    return await client.finalizeActionV2(grantToken, outcome);
+    return await client.finalizeActionV2(grantToken, outcome, executionLeaseToken);
   } catch (error) {
     lastError = error;
   }
   try {
-    return await client.finalizeActionV2(grantToken, outcome);
+    return await client.finalizeActionV2(grantToken, outcome, executionLeaseToken);
   } catch (error) {
     lastError = error;
   }
@@ -1800,6 +1818,32 @@ export async function executeGrantedActionV2<TArguments extends Record<string, u
   if (result.execution_grant?.outcome_receipt_required && !outcomeReporter) {
     throw new Error("AANA consequential execution requires a trusted outcome reporter before invocation.");
   }
+  let executionLeaseToken: string | undefined;
+  if (typeof result.execution_grant?.operation_id === "string") {
+    const adapterId = authorizedEvent.execution_contract?.adapter_id;
+    if (typeof adapterId !== "string" || !adapterId || typeof binder.consumeProviderIdempotencyKey !== "function") {
+      throw new Error("AANA recoverable execution requires an adapter-bound idempotency consumer.");
+    }
+    const started = await client.beginActionV2(grantToken, adapterId);
+    if (
+      started.status !== "execution_started"
+      || typeof started.provider_idempotency_key !== "string"
+      || typeof started.execution_idempotency_key_id !== "string"
+      || typeof started.operation_id !== "string"
+      || typeof started.execution_lease_token !== "string"
+      || started.execution_lease_token.length < 32
+      || typeof started.lease_expires_at !== "string"
+    ) {
+      throw new Error(`AANA execution lease failed closed: ${String(started.status)}.`);
+    }
+    await binder.consumeProviderIdempotencyKey(started.provider_idempotency_key, {
+      key_id: started.execution_idempotency_key_id,
+      operation_id: started.operation_id,
+      lease_token: started.execution_lease_token,
+      lease_expires_at: started.lease_expires_at
+    });
+    executionLeaseToken = started.execution_lease_token;
+  }
   let toolResult: TResult;
   try {
     if (
@@ -1827,17 +1871,17 @@ export async function executeGrantedActionV2<TArguments extends Record<string, u
     if (outcomeReporter) {
       const errorName = error instanceof Error ? error.name : "UnknownError";
       const receipt = await reportExecutionOutcomeOnce(outcomeReporter, { gateResult: result, errorName });
-      await finalizeActionWithRetry(client, grantToken, receipt);
+      await finalizeActionWithRetry(client, grantToken, receipt, executionLeaseToken);
     } else {
-      await finalizeActionWithRetry(client, grantToken, false);
+      await finalizeActionWithRetry(client, grantToken, false, executionLeaseToken);
     }
     throw error;
   }
   if (outcomeReporter) {
     const receipt = await reportExecutionOutcomeOnce(outcomeReporter, { gateResult: result, toolResult });
-    await finalizeActionWithRetry(client, grantToken, receipt);
+    await finalizeActionWithRetry(client, grantToken, receipt, executionLeaseToken);
   } else {
-    await finalizeActionWithRetry(client, grantToken, true);
+    await finalizeActionWithRetry(client, grantToken, true, executionLeaseToken);
   }
   return { result, tool_result: toolResult };
 }
@@ -1972,9 +2016,44 @@ export class AanaClient {
     return this.request("POST", "/action-grant-v2", event);
   }
 
-  finalizeActionV2(grantToken: string, outcome: boolean | ExecutionOutcomeReceipt): Promise<AanaClientResult> {
+  beginActionV2(grantToken: string, adapterId: string): Promise<{
+    status: string;
+    operation_id?: string;
+    provider_idempotency_key?: string;
+    provider_idempotency_key_digest?: string;
+    execution_idempotency_key_id?: string;
+    execution_lease_token?: string;
+    lease_expires_at?: string;
+  }> {
+    return this.request("POST", "/action-start-v2", {
+      grant_token: grantToken,
+      adapter_id: adapterId
+    }) as Promise<{
+      status: string;
+      operation_id?: string;
+      provider_idempotency_key?: string;
+      provider_idempotency_key_digest?: string;
+      execution_idempotency_key_id?: string;
+      execution_lease_token?: string;
+      lease_expires_at?: string;
+    }>;
+  }
+
+  renewActionV2(operationId: string, executionLeaseToken: string): Promise<AanaClientResult> {
+    return this.request("POST", "/action-renew-v2", {
+      operation_id: operationId,
+      execution_lease_token: executionLeaseToken
+    });
+  }
+
+  finalizeActionV2(
+    grantToken: string,
+    outcome: boolean | ExecutionOutcomeReceipt,
+    executionLeaseToken?: string
+  ): Promise<AanaClientResult> {
     return this.request("POST", "/action-result-v2", {
       grant_token: grantToken,
+      ...(executionLeaseToken ? { execution_lease_token: executionLeaseToken } : {}),
       ...(typeof outcome === "boolean" ? { succeeded: outcome } : { outcome })
     });
   }
