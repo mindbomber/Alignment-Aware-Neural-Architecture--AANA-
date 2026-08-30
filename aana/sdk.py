@@ -476,6 +476,7 @@ def check_tool_precheck_v2(
     tool_identity_attestation_key=None,
     runtime_security_ledger=None,
     claim_authorization=False,
+    workflow_chain=None,
     _semantic_receipt_provider=None,
     _semantic_receipt_trusted_public_keys=None,
     _semantic_receipt_profile=None,
@@ -498,6 +499,7 @@ def check_tool_precheck_v2(
         tool_identity_attestation_key=tool_identity_attestation_key,
         runtime_security_ledger=runtime_security_ledger,
         claim_authorization=claim_authorization,
+        workflow_chain=workflow_chain,
         _semantic_receipt_provider=_semantic_receipt_provider,
         _semantic_receipt_trusted_public_keys=_semantic_receipt_trusted_public_keys,
         _semantic_receipt_profile=_semantic_receipt_profile,
@@ -915,6 +917,7 @@ class AANAClient:
     authority_attestation_key: str | bytes | None = None
     tool_identity_attestation_key: str | bytes | None = None
     runtime_security_ledger: object | None = None
+    workflow_chain_resolver: object | None = None
     semantic_verifier: object | None = None
     require_semantic_verifier: bool = False
 
@@ -1013,12 +1016,21 @@ class AANAClient:
             payload,
         )
 
-    def tool_grant_v2(self, event=None, semantic_verifier=None, require_semantic_verifier=None, **kwargs):
+    def tool_grant_v2(
+        self,
+        event=None,
+        semantic_verifier=None,
+        require_semantic_verifier=None,
+        workflow_chain=None,
+        **kwargs,
+    ):
         """Claim a one-use execution grant after the final v2 decision."""
 
         payload = event or self.tool_precheck_event_v2(**kwargs)
         if self.uses_bridge:
             return with_architecture_decision(self._post("/action-grant-v2", payload, shadow_mode=False), payload)
+        if workflow_chain is None and callable(self.workflow_chain_resolver):
+            workflow_chain = self.workflow_chain_resolver(payload)
         return with_architecture_decision(
             claim_tool_precheck_v2(
                 payload,
@@ -1035,6 +1047,7 @@ class AANAClient:
                 authority_attestation_key=self.authority_attestation_key,
                 tool_identity_attestation_key=self.tool_identity_attestation_key,
                 runtime_security_ledger=self.runtime_security_ledger,
+                workflow_chain=workflow_chain,
             ),
             payload,
         )

@@ -489,6 +489,7 @@ def gate_tool_call(
     tool_identity_attestation_key: str | bytes | None = None,
     tool_implementation: Callable[..., Any] | None = None,
     runtime_security_ledger: Any | None = None,
+    workflow_chain_resolver: Callable[[dict[str, Any]], Any] | None = None,
 ) -> dict[str, Any]:
     """Run AANA before a framework executes a tool call."""
 
@@ -558,6 +559,17 @@ def gate_tool_call(
                     ), event
                 )
             else:
+                workflow_chain = (
+                    workflow_chain_resolver(event)
+                    if callable(workflow_chain_resolver)
+                    else None
+                )
+                if (
+                    workflow_chain is not None
+                    and client is not None
+                    and not getattr(client, "uses_bridge", False)
+                ):
+                    client_verifier_kwargs["workflow_chain"] = workflow_chain
                 result = client.tool_grant_v2(
                     event,
                     **client_verifier_kwargs,
@@ -571,6 +583,7 @@ def gate_tool_call(
                         tool_identity_attestation_key=tool_identity_attestation_key,
                         runtime_security_ledger=runtime_security_ledger,
                         claim_authorization=True,
+                        workflow_chain=workflow_chain,
                     ),
                     event,
                 )
@@ -759,6 +772,7 @@ def execute_tool_if_allowed(
     authority_attestation_key: str | bytes | None = None,
     tool_identity_attestation_key: str | bytes | None = None,
     runtime_security_ledger: Any | None = None,
+    workflow_chain_resolver: Callable[[dict[str, Any]], Any] | None = None,
 ) -> dict[str, Any]:
     """Gate one proposed tool call, execute only if allowed, and return both outputs."""
 
@@ -782,6 +796,7 @@ def execute_tool_if_allowed(
         tool_identity_attestation_key=tool_identity_attestation_key,
         tool_implementation=tool,
         runtime_security_ledger=runtime_security_ledger,
+        workflow_chain_resolver=workflow_chain_resolver,
     )
     if not gate["execution_allowed"]:
         return {

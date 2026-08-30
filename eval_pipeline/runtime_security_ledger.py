@@ -12,7 +12,7 @@ import pathlib
 import secrets
 import sqlite3
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from eval_pipeline.execution_outcomes import (
@@ -22,8 +22,15 @@ from eval_pipeline.execution_outcomes import (
     validate_execution_outcome_transition,
     verify_execution_outcome_receipt,
 )
+from eval_pipeline.runtime_lineage import (
+    LineageRetentionPolicy,
+    VerifiedWorkflowChain,
+    default_lineage_retention_policy,
+    issue_workflow_chain as issue_server_workflow_chain,
+    verify_workflow_chain,
+)
 
-RUNTIME_SECURITY_LEDGER_VERSION = "aana.runtime_security_ledger.v1"
+RUNTIME_SECURITY_LEDGER_VERSION = "aana.runtime_security_ledger.v2"
 ACTIVE_SESSION_STATUSES = {
     "claimed",
     "succeeded",
@@ -43,6 +50,8 @@ SESSION_HIGH_BETA_EFFECTS = {
     "sensitive_data_access",
     "sensitive_data_export",
 }
+LOCAL_SINGLE_TENANT_SCOPE = "aana.local.single-tenant"
+DEFAULT_WORKFLOW_REF = "aana.default.workflow"
 
 
 def _digest(value: str) -> str:
@@ -95,11 +104,34 @@ def _claim_projection(
     outcome_receipt_required: bool = False,
     session_scope: dict[str, Any] | None = None,
     session_scope_authorized: bool = False,
+    workflow_chain: VerifiedWorkflowChain | None = None,
+    workflow_chain_verified: bool = False,
+    authenticated_tenant_scope: str | None = None,
+    retention_policy: LineageRetentionPolicy | None = None,
 ) -> dict[str, Any]:
     context = flow_context or {}
     scope = session_scope if isinstance(session_scope, dict) else {}
     authority = authority_binding if isinstance(authority_binding, dict) else {}
     normalized_source_labels = sorted(set(str(item) for item in source_labels))
+    normalized_effects = sorted(set(str(item) for item in (action_effects or [])))
+    instant = _utc(now or datetime.now(timezone.utc))
+    policy = retention_policy or default_lineage_retention_policy()
+    retention_seconds = policy.retention_seconds(
+        source_labels=normalized_source_labels,
+        action_effects=normalized_effects,
+        target_environment=str(target_environment or "unknown"),
+    )
+    retain_until = _iso(instant + timedelta(seconds=retention_seconds))
+    # Tenant identity is always selected by the host ledger.  The caller's
+    # action_context tenant remains descriptive and is never correlation
+    # authority.
+    tenant_scope = authenticated_tenant_scope
+    complete_isolated_chain = bool(
+        workflow_chain_verified
+        and workflow_chain
+        and workflow_chain.isolation_authorized
+        and workflow_chain.history_complete
+    )
     logical_operation_digest = (
         _digest(logical_operation_id)
         if logical_operation_id
@@ -113,14 +145,26 @@ def _claim_projection(
         "action_fingerprint": str(action_fingerprint),
         "attestation_set_digest": _digest("\n".join(sorted(str(item) for item in attestation_ids))),
         "expires_at": _iso(expires_at),
-        "flow_expires_at": _iso(flow_expires_at or expires_at),
+        # flow_expires_at remains accepted as a compatibility argument but is
+        # never authority. The server-owned retention policy selects this.
+        "flow_expires_at": retain_until,
+        "retain_until": retain_until,
+        "retention_seconds": retention_seconds,
+        "retention_policy_version": policy.version,
+        "retention_policy_digest": policy.digest,
+        "retention_policy_key_id": policy.key_id,
         "grant_digest": _digest(grant_token),
-        "tenant_digest": _digest(context["tenant_id"]) if context.get("tenant_id") else None,
+        "tenant_digest": _digest(tenant_scope) if tenant_scope else None,
         "context_digest": _digest(context["context_id"]) if context.get("context_id") else None,
+        "workflow_chain_digest": workflow_chain.chain_digest if complete_isolated_chain else None,
+        "workflow_chain_id": workflow_chain.workflow_chain_id if complete_isolated_chain else None,
+        "workflow_chain_present": workflow_chain is not None,
+        "workflow_chain_verified": bool(workflow_chain_verified),
+        "history_complete": complete_isolated_chain,
         "source_labels": normalized_source_labels,
         "external_sink": bool(external_sink),
         "declassification_authorized": bool(declassification_authorized),
-        "action_effects": sorted(set(str(item) for item in (action_effects or []))),
+        "action_effects": normalized_effects,
         "action_beta": max(1.0, min(3.0, float(action_beta))),
         "target_environment": str(target_environment or "unknown"),
         "subject_digest": _digest_json(authorization_subject or {}),
@@ -153,6 +197,29 @@ def _flow_projection(rows: list[Any]) -> dict[str, Any]:
         "pending_labels": sorted({row["label"] for row in rows if row["status"] == "pending"}),
         "active_labels": sorted({row["label"] for row in rows if row["status"] == "active"}),
     }
+
+
+def _row_chain_digest(row: Any) -> str | None:
+    try:
+        value = row["workflow_chain_digest"]
+    except (KeyError, IndexError):
+        return None
+    return str(value) if value else None
+
+
+def _rows_for_claim_scope(rows: list[Any], claim: dict[str, Any]) -> list[Any]:
+    """Use a complete isolated chain plus legacy fallback, or the whole tenant."""
+
+    chain_digest = claim.get("workflow_chain_digest")
+    if not chain_digest:
+        return list(rows)
+    return [row for row in rows if _row_chain_digest(row) in {None, chain_digest}]
+
+
+def _scope_history_complete(rows: list[Any], claim: dict[str, Any]) -> bool:
+    if not claim.get("history_complete"):
+        return False
+    return all(_row_chain_digest(row) is not None for row in rows)
 
 
 def _flow_block_status(row: dict[str, Any], flows: dict[str, Any]) -> str | None:
@@ -280,9 +347,24 @@ def _decode_outcome_state(value: Any) -> dict[str, Any] | None:
 class InMemoryRuntimeSecurityLedger:
     """Thread-safe non-durable ledger for tests and explicitly local pilots."""
 
-    def __init__(self, *, outcome_attestation_key: str | bytes | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        outcome_attestation_key: str | bytes | None = None,
+        authenticated_tenant_scope: str | None = None,
+        retention_policy: LineageRetentionPolicy | None = None,
+        workflow_chain_attestation_key: str | bytes | None = None,
+        workflow_chain_key_id: str = "aana.workflow-chain.local",
+    ) -> None:
         self._lock = threading.RLock()
         self.outcome_attestation_key = outcome_attestation_key
+        self.tenant_scope_authenticated = bool(str(authenticated_tenant_scope or "").strip())
+        self.authenticated_tenant_scope = str(authenticated_tenant_scope or LOCAL_SINGLE_TENANT_SCOPE)
+        self.retention_policy = retention_policy or default_lineage_retention_policy()
+        self.workflow_chain_key_managed = workflow_chain_attestation_key is not None
+        self.workflow_chain_attestation_key = workflow_chain_attestation_key or secrets.token_bytes(32)
+        self.workflow_chain_key_id = str(workflow_chain_key_id)
+        self._workflow_chain_registry: dict[tuple[str, str], dict[str, Any]] = {}
         self._claims: dict[tuple[str, str], dict[str, Any]] = {}
         self._fingerprints: set[tuple[str, str]] = set()
         self._logical_operations: set[tuple[str, str]] = set()
@@ -290,11 +372,68 @@ class InMemoryRuntimeSecurityLedger:
         self._flows: list[dict[str, Any]] = []
         self._session_steps: list[dict[str, Any]] = []
 
+    def issue_workflow_chain(
+        self,
+        *,
+        request_principal: dict[str, Any],
+        isolation_authorized: bool,
+        history_complete: bool,
+        workflow_ref: str = DEFAULT_WORKFLOW_REF,
+        now: str | datetime | None = None,
+        ttl_seconds: int = 30 * 24 * 60 * 60,
+    ) -> VerifiedWorkflowChain:
+        principal_digest = _digest_json(request_principal or {})
+        workflow_ref_digest = _digest(str(workflow_ref or DEFAULT_WORKFLOW_REF))
+        registry_key = (principal_digest, workflow_ref_digest)
+        with self._lock:
+            entry = self._workflow_chain_registry.get(registry_key)
+            if entry is None:
+                entry = {
+                    "lineage_scope_digest": _digest(secrets.token_urlsafe(48)),
+                    "isolation_authorized": bool(isolation_authorized),
+                    "history_complete": bool(history_complete),
+                }
+                self._workflow_chain_registry[registry_key] = entry
+        return issue_server_workflow_chain(
+            authenticated_tenant_scope=self.authenticated_tenant_scope,
+            request_principal=request_principal,
+            retention_policy=self.retention_policy,
+            key=self.workflow_chain_attestation_key,
+            key_id=self.workflow_chain_key_id,
+            isolation_authorized=entry["isolation_authorized"],
+            history_complete=entry["history_complete"],
+            lineage_scope_digest=entry["lineage_scope_digest"],
+            now=now,
+            ttl_seconds=ttl_seconds,
+        )
+
+    def _claim_row(self, kwargs: dict[str, Any], now: datetime) -> dict[str, Any]:
+        workflow_chain = kwargs.get("workflow_chain")
+        workflow_chain_verified = verify_workflow_chain(
+            workflow_chain,
+            authenticated_tenant_scope=self.authenticated_tenant_scope,
+            request_principal=kwargs.get("request_principal") or {},
+            retention_policy=self.retention_policy,
+            key=self.workflow_chain_attestation_key,
+            expected_key_id=self.workflow_chain_key_id,
+            now=now,
+        ) if workflow_chain is not None else False
+        projection_kwargs = dict(kwargs)
+        projection_kwargs["now"] = now
+        return _claim_projection(
+            **projection_kwargs,
+            workflow_chain_verified=workflow_chain_verified,
+            authenticated_tenant_scope=self.authenticated_tenant_scope,
+            retention_policy=self.retention_policy,
+        )
+
     def claim_authorization(self, **kwargs: Any) -> dict[str, Any]:
-        row = _claim_projection(**kwargs)
         now = _utc(kwargs.get("now") or datetime.now(timezone.utc))
+        row = self._claim_row(kwargs, now)
         if _utc(row["expires_at"]) <= now:
             return {"status": "expired", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+        if row["workflow_chain_present"] and not row["workflow_chain_verified"]:
+            return {"status": "workflow_chain_invalid", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
         nonce_key = (row["issuer_key_id"], row["nonce_digest"])
         fingerprint_key = (row["issuer_key_id"], row["action_fingerprint"])
         logical_operation_key = (
@@ -309,7 +448,7 @@ class InMemoryRuntimeSecurityLedger:
                 or (logical_operation_key is not None and logical_operation_key in self._logical_operations)
             ):
                 return {"status": "replayed", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
-            flow_rows = [
+            tenant_flow_rows = [
                 flow
                 for flow in self._flows
                 if row["tenant_digest"]
@@ -317,34 +456,38 @@ class InMemoryRuntimeSecurityLedger:
                 and flow["status"] in {"pending", "active"}
                 and _utc(flow["expires_at"]) > now
             ]
+            flow_rows = _rows_for_claim_scope(tenant_flow_rows, row)
             flow_state = _flow_projection(flow_rows)
+            flow_state["history_complete"] = _scope_history_complete(flow_rows, row)
             flow_block_status = _flow_block_status(row, flow_state)
             if flow_block_status:
                 return {
                     "status": flow_block_status,
                     "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION,
                     "flow_state": flow_state,
+                    "history_complete": flow_state["history_complete"],
                 }
-            session_rows = [
+            tenant_session_rows = [
                 step
                 for step in self._session_steps
                 if row["tenant_digest"]
-                and row["context_digest"]
                 and step["tenant_digest"] == row["tenant_digest"]
-                and step["context_digest"] == row["context_digest"]
                 and step["status"] in ACTIVE_SESSION_STATUSES
                 and (
                     step["status"] in PERSISTENT_QUARANTINE_STATUSES
                     or _utc(step["expires_at"]) > now
                 )
             ]
+            session_rows = _rows_for_claim_scope(tenant_session_rows, row)
             session_block_status, session_state = _session_block_status(row, session_rows)
+            session_state["history_complete"] = _scope_history_complete(session_rows, row)
             if session_block_status:
                 return {
                     "status": session_block_status,
                     "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION,
                     "flow_state": flow_state,
                     "session_state": session_state,
+                    "history_complete": session_state["history_complete"],
                 }
             stored = {
                 **row,
@@ -368,6 +511,7 @@ class InMemoryRuntimeSecurityLedger:
                         {
                             "tenant_digest": row["tenant_digest"],
                             "context_digest": row["context_digest"],
+                            "workflow_chain_digest": row["workflow_chain_digest"],
                             "label": label,
                             "source_fingerprint": row["action_fingerprint"],
                             "grant_digest": row["grant_digest"],
@@ -380,6 +524,11 @@ class InMemoryRuntimeSecurityLedger:
             "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION,
             "grant_token": kwargs["grant_token"],
             "expires_at": row["expires_at"],
+            "retain_until": row["retain_until"],
+            "retention_policy_version": row["retention_policy_version"],
+            "retention_policy_digest": row["retention_policy_digest"],
+            "workflow_chain_id": row["workflow_chain_id"],
+            "history_complete": row["history_complete"],
             "nonce_digest": row["nonce_digest"],
             "logical_operation_digest": row["logical_operation_digest"],
             "outcome_receipt_required": row["outcome_receipt_required"],
@@ -482,7 +631,7 @@ class InMemoryRuntimeSecurityLedger:
             self._flows = [flow for flow in self._flows if flow["grant_digest"] != grant_digest]
 
     def flow_state(self, *, tenant_id: str, context_id: str, now: str | datetime | None = None) -> dict[str, Any]:
-        tenant_digest, context_digest = _digest(tenant_id), _digest(context_id)
+        tenant_digest, context_digest = _digest(self.authenticated_tenant_scope), _digest(context_id)
         instant = _utc(now or datetime.now(timezone.utc))
         with self._lock:
             rows = [
@@ -496,7 +645,7 @@ class InMemoryRuntimeSecurityLedger:
         return {"ledger_version": RUNTIME_SECURITY_LEDGER_VERSION, **_flow_projection(rows)}
 
     def session_state(self, *, tenant_id: str, context_id: str, now: str | datetime | None = None) -> dict[str, Any]:
-        tenant_digest, context_digest = _digest(tenant_id), _digest(context_id)
+        tenant_digest, context_digest = _digest(self.authenticated_tenant_scope), _digest(context_id)
         instant = _utc(now or datetime.now(timezone.utc))
         with self._lock:
             rows = [
@@ -516,11 +665,119 @@ class InMemoryRuntimeSecurityLedger:
 class SQLiteRuntimeSecurityLedger:
     """Durable SQLite implementation with transactionally unique claims."""
 
-    def __init__(self, path: str | pathlib.Path, *, outcome_attestation_key: str | bytes | None = None) -> None:
+    def __init__(
+        self,
+        path: str | pathlib.Path,
+        *,
+        outcome_attestation_key: str | bytes | None = None,
+        authenticated_tenant_scope: str | None = None,
+        retention_policy: LineageRetentionPolicy | None = None,
+        workflow_chain_attestation_key: str | bytes | None = None,
+        workflow_chain_key_id: str = "aana.workflow-chain.local",
+    ) -> None:
         self.path = pathlib.Path(path)
         self.outcome_attestation_key = outcome_attestation_key
+        self.tenant_scope_authenticated = bool(str(authenticated_tenant_scope or "").strip())
+        self.authenticated_tenant_scope = str(authenticated_tenant_scope or LOCAL_SINGLE_TENANT_SCOPE)
+        self.retention_policy = retention_policy or default_lineage_retention_policy()
+        self.workflow_chain_key_managed = workflow_chain_attestation_key is not None
+        self.workflow_chain_attestation_key = workflow_chain_attestation_key or secrets.token_bytes(32)
+        self.workflow_chain_key_id = str(workflow_chain_key_id)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
+
+    def issue_workflow_chain(
+        self,
+        *,
+        request_principal: dict[str, Any],
+        isolation_authorized: bool,
+        history_complete: bool,
+        workflow_ref: str = DEFAULT_WORKFLOW_REF,
+        now: str | datetime | None = None,
+        ttl_seconds: int = 30 * 24 * 60 * 60,
+    ) -> VerifiedWorkflowChain:
+        principal_digest = _digest_json(request_principal or {})
+        workflow_ref_digest = _digest(str(workflow_ref or DEFAULT_WORKFLOW_REF))
+        tenant_digest = _digest(self.authenticated_tenant_scope)
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            entry = connection.execute(
+                """SELECT lineage_scope_digest, isolation_authorized, history_complete
+                FROM workflow_chain_registry
+                WHERE tenant_digest = ? AND principal_digest = ? AND workflow_ref_digest = ?""",
+                (tenant_digest, principal_digest, workflow_ref_digest),
+            ).fetchone()
+            if entry is None:
+                entry_values = {
+                    "lineage_scope_digest": _digest(secrets.token_urlsafe(48)),
+                    "isolation_authorized": bool(isolation_authorized),
+                    "history_complete": bool(history_complete),
+                }
+                connection.execute(
+                    """INSERT INTO workflow_chain_registry
+                    (tenant_digest, principal_digest, workflow_ref_digest, lineage_scope_digest,
+                     isolation_authorized, history_complete, retention_policy_version,
+                     retention_policy_digest, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        tenant_digest,
+                        principal_digest,
+                        workflow_ref_digest,
+                        entry_values["lineage_scope_digest"],
+                        int(entry_values["isolation_authorized"]),
+                        int(entry_values["history_complete"]),
+                        self.retention_policy.version,
+                        self.retention_policy.digest,
+                        _iso(now or datetime.now(timezone.utc)),
+                    ),
+                )
+            else:
+                entry_values = dict(entry)
+                connection.execute(
+                    """UPDATE workflow_chain_registry
+                    SET retention_policy_version = ?, retention_policy_digest = ?, updated_at = ?
+                    WHERE tenant_digest = ? AND principal_digest = ? AND workflow_ref_digest = ?""",
+                    (
+                        self.retention_policy.version,
+                        self.retention_policy.digest,
+                        _iso(now or datetime.now(timezone.utc)),
+                        tenant_digest,
+                        principal_digest,
+                        workflow_ref_digest,
+                    ),
+                )
+        return issue_server_workflow_chain(
+            authenticated_tenant_scope=self.authenticated_tenant_scope,
+            request_principal=request_principal,
+            retention_policy=self.retention_policy,
+            key=self.workflow_chain_attestation_key,
+            key_id=self.workflow_chain_key_id,
+            isolation_authorized=bool(entry_values["isolation_authorized"]),
+            history_complete=bool(entry_values["history_complete"]),
+            lineage_scope_digest=str(entry_values["lineage_scope_digest"]),
+            now=now,
+            ttl_seconds=ttl_seconds,
+        )
+
+    def _claim_row(self, kwargs: dict[str, Any], now: datetime) -> dict[str, Any]:
+        workflow_chain = kwargs.get("workflow_chain")
+        workflow_chain_verified = verify_workflow_chain(
+            workflow_chain,
+            authenticated_tenant_scope=self.authenticated_tenant_scope,
+            request_principal=kwargs.get("request_principal") or {},
+            retention_policy=self.retention_policy,
+            key=self.workflow_chain_attestation_key,
+            expected_key_id=self.workflow_chain_key_id,
+            now=now,
+        ) if workflow_chain is not None else False
+        projection_kwargs = dict(kwargs)
+        projection_kwargs["now"] = now
+        return _claim_projection(
+            **projection_kwargs,
+            workflow_chain_verified=workflow_chain_verified,
+            authenticated_tenant_scope=self.authenticated_tenant_scope,
+            retention_policy=self.retention_policy,
+        )
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=10.0, isolation_level=None)
@@ -549,17 +806,28 @@ class SQLiteRuntimeSecurityLedger:
                     outcome_sequence INTEGER,
                     outcome_state TEXT,
                     integrity_conflict INTEGER NOT NULL DEFAULT 0,
+                    workflow_chain_digest TEXT,
+                    history_complete INTEGER NOT NULL DEFAULT 0,
+                    retention_policy_version TEXT NOT NULL DEFAULT '',
+                    retention_policy_digest TEXT NOT NULL DEFAULT '',
+                    retention_policy_key_id TEXT NOT NULL DEFAULT '',
+                    retain_until TEXT,
                     PRIMARY KEY (issuer_key_id, nonce_digest),
                     UNIQUE (issuer_key_id, action_fingerprint)
                 );
                 CREATE TABLE IF NOT EXISTS flow_labels (
                     tenant_digest TEXT NOT NULL,
                     context_digest TEXT NOT NULL,
+                    workflow_chain_digest TEXT,
                     label TEXT NOT NULL,
                     source_fingerprint TEXT NOT NULL,
                     grant_digest TEXT NOT NULL,
                     status TEXT NOT NULL,
                     expires_at TEXT NOT NULL,
+                    retention_policy_version TEXT NOT NULL DEFAULT '',
+                    retention_policy_digest TEXT NOT NULL DEFAULT '',
+                    retention_policy_key_id TEXT NOT NULL DEFAULT '',
+                    retain_until TEXT,
                     PRIMARY KEY (tenant_digest, context_digest, label, source_fingerprint)
                 );
                 CREATE INDEX IF NOT EXISTS flow_context_idx
@@ -567,6 +835,7 @@ class SQLiteRuntimeSecurityLedger:
                 CREATE TABLE IF NOT EXISTS session_steps (
                     tenant_digest TEXT NOT NULL,
                     context_digest TEXT NOT NULL,
+                    workflow_chain_digest TEXT,
                     grant_digest TEXT NOT NULL UNIQUE,
                     action_fingerprint TEXT NOT NULL,
                     action_effects TEXT NOT NULL,
@@ -578,6 +847,10 @@ class SQLiteRuntimeSecurityLedger:
                     authority_resource_digest TEXT NOT NULL DEFAULT '',
                     authority_action_digest TEXT NOT NULL DEFAULT '',
                     authority_policy_digest TEXT NOT NULL DEFAULT '',
+                    retention_policy_version TEXT NOT NULL DEFAULT '',
+                    retention_policy_digest TEXT NOT NULL DEFAULT '',
+                    retention_policy_key_id TEXT NOT NULL DEFAULT '',
+                    retain_until TEXT,
                     session_scope_digest TEXT,
                     status TEXT NOT NULL,
                     expires_at TEXT NOT NULL,
@@ -585,18 +858,48 @@ class SQLiteRuntimeSecurityLedger:
                 );
                 CREATE INDEX IF NOT EXISTS session_context_idx
                     ON session_steps (tenant_digest, context_digest, status, expires_at);
+                CREATE TABLE IF NOT EXISTS workflow_chain_registry (
+                    tenant_digest TEXT NOT NULL,
+                    principal_digest TEXT NOT NULL,
+                    workflow_ref_digest TEXT NOT NULL,
+                    lineage_scope_digest TEXT NOT NULL,
+                    isolation_authorized INTEGER NOT NULL,
+                    history_complete INTEGER NOT NULL,
+                    retention_policy_version TEXT NOT NULL,
+                    retention_policy_digest TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (tenant_digest, principal_digest, workflow_ref_digest),
+                    UNIQUE (tenant_digest, lineage_scope_digest)
+                );
                 """
             )
             columns = {row["name"] for row in connection.execute("PRAGMA table_info(session_steps)").fetchall()}
-            for name in (
-                "principal_digest",
-                "authority_tenant_digest",
-                "authority_resource_digest",
-                "authority_action_digest",
-                "authority_policy_digest",
-            ):
+            session_column_specs = {
+                "workflow_chain_digest": "TEXT",
+                "principal_digest": "TEXT NOT NULL DEFAULT ''",
+                "authority_tenant_digest": "TEXT NOT NULL DEFAULT ''",
+                "authority_resource_digest": "TEXT NOT NULL DEFAULT ''",
+                "authority_action_digest": "TEXT NOT NULL DEFAULT ''",
+                "authority_policy_digest": "TEXT NOT NULL DEFAULT ''",
+                "retention_policy_version": "TEXT NOT NULL DEFAULT ''",
+                "retention_policy_digest": "TEXT NOT NULL DEFAULT ''",
+                "retention_policy_key_id": "TEXT NOT NULL DEFAULT ''",
+                "retain_until": "TEXT",
+            }
+            for name, specification in session_column_specs.items():
                 if name not in columns:
-                    connection.execute(f"ALTER TABLE session_steps ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
+                    connection.execute(f"ALTER TABLE session_steps ADD COLUMN {name} {specification}")
+            flow_columns = {row["name"] for row in connection.execute("PRAGMA table_info(flow_labels)").fetchall()}
+            flow_column_specs = {
+                "workflow_chain_digest": "TEXT",
+                "retention_policy_version": "TEXT NOT NULL DEFAULT ''",
+                "retention_policy_digest": "TEXT NOT NULL DEFAULT ''",
+                "retention_policy_key_id": "TEXT NOT NULL DEFAULT ''",
+                "retain_until": "TEXT",
+            }
+            for name, specification in flow_column_specs.items():
+                if name not in flow_columns:
+                    connection.execute(f"ALTER TABLE flow_labels ADD COLUMN {name} {specification}")
             claim_columns = {row["name"] for row in connection.execute("PRAGMA table_info(authorization_claims)").fetchall()}
             claim_column_specs = {
                 "logical_operation_digest": "TEXT",
@@ -605,10 +908,63 @@ class SQLiteRuntimeSecurityLedger:
                 "outcome_sequence": "INTEGER",
                 "outcome_state": "TEXT",
                 "integrity_conflict": "INTEGER NOT NULL DEFAULT 0",
+                "workflow_chain_digest": "TEXT",
+                "history_complete": "INTEGER NOT NULL DEFAULT 0",
+                "retention_policy_version": "TEXT NOT NULL DEFAULT ''",
+                "retention_policy_digest": "TEXT NOT NULL DEFAULT ''",
+                "retention_policy_key_id": "TEXT NOT NULL DEFAULT ''",
+                "retain_until": "TEXT",
             }
             for name, specification in claim_column_specs.items():
                 if name not in claim_columns:
                     connection.execute(f"ALTER TABLE authorization_claims ADD COLUMN {name} {specification}")
+            migration_now = datetime.now(timezone.utc)
+            legacy_retain_until = _iso(
+                migration_now
+                + timedelta(
+                    seconds=self.retention_policy.retention_seconds(
+                        source_labels=["credential", "sensitive", "egress"],
+                        action_effects=list(SESSION_HIGH_BETA_EFFECTS),
+                        target_environment="production",
+                    )
+                )
+            )
+            connection.execute(
+                """UPDATE flow_labels
+                SET expires_at = CASE
+                        WHEN julianday(expires_at) < julianday(?) THEN ? ELSE expires_at END,
+                    retain_until = CASE
+                        WHEN retain_until IS NULL OR julianday(retain_until) < julianday(?) THEN ? ELSE retain_until END,
+                    retention_policy_version = ?, retention_policy_digest = ?, retention_policy_key_id = ?
+                WHERE retention_policy_version = '' OR retention_policy_version IS NULL""",
+                (
+                    legacy_retain_until,
+                    legacy_retain_until,
+                    legacy_retain_until,
+                    legacy_retain_until,
+                    self.retention_policy.version,
+                    self.retention_policy.digest,
+                    self.retention_policy.key_id,
+                ),
+            )
+            connection.execute(
+                """UPDATE session_steps
+                SET expires_at = CASE
+                        WHEN julianday(expires_at) < julianday(?) THEN ? ELSE expires_at END,
+                    retain_until = CASE
+                        WHEN retain_until IS NULL OR julianday(retain_until) < julianday(?) THEN ? ELSE retain_until END,
+                    retention_policy_version = ?, retention_policy_digest = ?, retention_policy_key_id = ?
+                WHERE retention_policy_version = '' OR retention_policy_version IS NULL""",
+                (
+                    legacy_retain_until,
+                    legacy_retain_until,
+                    legacy_retain_until,
+                    legacy_retain_until,
+                    self.retention_policy.version,
+                    self.retention_policy.digest,
+                    self.retention_policy.key_id,
+                ),
+            )
             connection.execute(
                 """CREATE UNIQUE INDEX IF NOT EXISTS authorization_logical_operation_idx
                 ON authorization_claims (issuer_key_id, logical_operation_digest)
@@ -616,10 +972,12 @@ class SQLiteRuntimeSecurityLedger:
             )
 
     def claim_authorization(self, **kwargs: Any) -> dict[str, Any]:
-        row = _claim_projection(**kwargs)
         now = _utc(kwargs.get("now") or datetime.now(timezone.utc))
+        row = self._claim_row(kwargs, now)
         if _utc(row["expires_at"]) <= now:
             return {"status": "expired", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
+        if row["workflow_chain_present"] and not row["workflow_chain_verified"]:
+            return {"status": "workflow_chain_invalid", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
         connection = self._connect()
         try:
             connection.execute("BEGIN IMMEDIATE")
@@ -638,15 +996,17 @@ class SQLiteRuntimeSecurityLedger:
             if duplicate is not None:
                 connection.execute("ROLLBACK")
                 return {"status": "replayed", "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION}
-            flow_rows = []
+            tenant_flow_rows = []
             if row["tenant_digest"]:
-                flow_rows = connection.execute(
-                    """SELECT label, status FROM flow_labels
+                tenant_flow_rows = connection.execute(
+                    """SELECT workflow_chain_digest, label, status FROM flow_labels
                     WHERE tenant_digest = ?
                       AND status IN ('pending', 'active') AND expires_at > ?""",
                     (row["tenant_digest"], _iso(now)),
                 ).fetchall()
+            flow_rows = _rows_for_claim_scope(tenant_flow_rows, row)
             flow_state = _flow_projection(flow_rows)
+            flow_state["history_complete"] = _scope_history_complete(flow_rows, row)
             flow_block_status = _flow_block_status(row, flow_state)
             if flow_block_status:
                 connection.execute("ROLLBACK")
@@ -654,19 +1014,22 @@ class SQLiteRuntimeSecurityLedger:
                     "status": flow_block_status,
                     "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION,
                     "flow_state": flow_state,
+                    "history_complete": flow_state["history_complete"],
                 }
-            session_rows = []
-            if row["tenant_digest"] and row["context_digest"]:
-                session_rows = connection.execute(
-                    """SELECT action_effects, action_beta, target_environment, subject_digest,
+            tenant_session_rows = []
+            if row["tenant_digest"]:
+                tenant_session_rows = connection.execute(
+                    """SELECT workflow_chain_digest, action_effects, action_beta, target_environment, subject_digest,
                               principal_digest, authority_policy_digest, session_scope_digest, status
                     FROM session_steps
-                    WHERE tenant_digest = ? AND context_digest = ?
+                    WHERE tenant_digest = ?
                       AND status IN ('claimed', 'succeeded', 'reconciliation_required', 'compensation_failed', 'conflict', 'compensated')
                       AND (expires_at > ? OR status IN ('reconciliation_required', 'compensation_failed', 'conflict'))""",
-                    (row["tenant_digest"], row["context_digest"], _iso(now)),
+                    (row["tenant_digest"], _iso(now)),
                 ).fetchall()
+            session_rows = _rows_for_claim_scope(tenant_session_rows, row)
             session_block_status, session_state = _session_block_status(row, session_rows)
+            session_state["history_complete"] = _scope_history_complete(session_rows, row)
             if session_block_status:
                 connection.execute("ROLLBACK")
                 return {
@@ -674,35 +1037,44 @@ class SQLiteRuntimeSecurityLedger:
                     "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION,
                     "flow_state": flow_state,
                     "session_state": session_state,
+                    "history_complete": session_state["history_complete"],
                 }
             connection.execute(
                 """INSERT INTO authorization_claims
                 (issuer_key_id, nonce_digest, action_fingerprint, attestation_set_digest,
                  grant_digest, status, claimed_at, expires_at, logical_operation_digest,
-                 outcome_receipt_required)
-                VALUES (?, ?, ?, ?, ?, 'claimed', ?, ?, ?, ?)""",
+                 outcome_receipt_required, workflow_chain_digest, history_complete,
+                 retention_policy_version, retention_policy_digest,
+                 retention_policy_key_id, retain_until)
+                VALUES (?, ?, ?, ?, ?, 'claimed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     row["issuer_key_id"], row["nonce_digest"], row["action_fingerprint"],
                     row["attestation_set_digest"], row["grant_digest"], _iso(now), row["expires_at"],
                     row["logical_operation_digest"], int(row["outcome_receipt_required"]),
+                    row["workflow_chain_digest"], int(row["history_complete"]),
+                    row["retention_policy_version"], row["retention_policy_digest"],
+                    row["retention_policy_key_id"], row["retain_until"],
                 ),
             )
             if row["tenant_digest"] and row["context_digest"]:
                 connection.execute(
                     """INSERT INTO session_steps
-                    (tenant_digest, context_digest, grant_digest, action_fingerprint,
+                    (tenant_digest, context_digest, workflow_chain_digest, grant_digest, action_fingerprint,
                      action_effects, action_beta, target_environment, subject_digest,
                      principal_digest, authority_tenant_digest, authority_resource_digest,
                      authority_action_digest, authority_policy_digest,
-                     session_scope_digest, status, expires_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'claimed', ?)""",
+                     retention_policy_version, retention_policy_digest, retention_policy_key_id,
+                     retain_until, session_scope_digest, status, expires_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'claimed', ?)""",
                     (
-                        row["tenant_digest"], row["context_digest"], row["grant_digest"],
+                        row["tenant_digest"], row["context_digest"], row["workflow_chain_digest"], row["grant_digest"],
                         row["action_fingerprint"], json.dumps(row["action_effects"], separators=(",", ":")),
                         row["action_beta"], row["target_environment"], row["subject_digest"],
                         row["principal_digest"], row["authority_tenant_digest"],
                         row["authority_resource_digest"], row["authority_action_digest"],
                         row["authority_policy_digest"],
+                        row["retention_policy_version"], row["retention_policy_digest"],
+                        row["retention_policy_key_id"], row["retain_until"],
                         row["session_scope_digest"], row["flow_expires_at"],
                     ),
                 )
@@ -710,12 +1082,15 @@ class SQLiteRuntimeSecurityLedger:
                 for label in labels_to_insert:
                     connection.execute(
                         """INSERT INTO flow_labels
-                        (tenant_digest, context_digest, label, source_fingerprint,
-                         grant_digest, status, expires_at)
-                        VALUES (?, ?, ?, ?, ?, 'pending', ?)""",
+                        (tenant_digest, context_digest, workflow_chain_digest, label, source_fingerprint,
+                         grant_digest, status, expires_at, retention_policy_version,
+                         retention_policy_digest, retention_policy_key_id, retain_until)
+                        VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)""",
                         (
-                            row["tenant_digest"], row["context_digest"], label,
+                            row["tenant_digest"], row["context_digest"], row["workflow_chain_digest"], label,
                             row["action_fingerprint"], row["grant_digest"], row["flow_expires_at"],
+                            row["retention_policy_version"], row["retention_policy_digest"],
+                            row["retention_policy_key_id"], row["retain_until"],
                         ),
                     )
             connection.execute("COMMIT")
@@ -732,6 +1107,11 @@ class SQLiteRuntimeSecurityLedger:
             "ledger_version": RUNTIME_SECURITY_LEDGER_VERSION,
             "grant_token": kwargs["grant_token"],
             "expires_at": row["expires_at"],
+            "retain_until": row["retain_until"],
+            "retention_policy_version": row["retention_policy_version"],
+            "retention_policy_digest": row["retention_policy_digest"],
+            "workflow_chain_id": row["workflow_chain_id"],
+            "history_complete": row["history_complete"],
             "nonce_digest": row["nonce_digest"],
             "logical_operation_digest": row["logical_operation_digest"],
             "outcome_receipt_required": row["outcome_receipt_required"],
@@ -898,7 +1278,7 @@ class SQLiteRuntimeSecurityLedger:
                 """SELECT label, status FROM flow_labels
                 WHERE tenant_digest = ? AND context_digest = ?
                   AND status IN ('pending', 'active') AND expires_at > ?""",
-                (_digest(tenant_id), _digest(context_id), _iso(now or datetime.now(timezone.utc))),
+                (_digest(self.authenticated_tenant_scope), _digest(context_id), _iso(now or datetime.now(timezone.utc))),
             ).fetchall()
         finally:
             rows.close()
@@ -914,7 +1294,7 @@ class SQLiteRuntimeSecurityLedger:
                 WHERE tenant_digest = ? AND context_digest = ?
                   AND status IN ('claimed', 'succeeded', 'reconciliation_required', 'compensation_failed', 'conflict', 'compensated')
                   AND (expires_at > ? OR status IN ('reconciliation_required', 'compensation_failed', 'conflict'))""",
-                (_digest(tenant_id), _digest(context_id), _iso(now or datetime.now(timezone.utc))),
+                (_digest(self.authenticated_tenant_scope), _digest(context_id), _iso(now or datetime.now(timezone.utc))),
             ).fetchall()
         finally:
             connection.close()

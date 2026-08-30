@@ -382,6 +382,10 @@ def create_app(
     outcome_attestation_key: str | None = None,
     runtime_security_ledger: Any | None = None,
     runtime_security_ledger_path: str | pathlib.Path | None = None,
+    runtime_tenant_scope: str | None = None,
+    workflow_chain_attestation_key: str | bytes | None = None,
+    workflow_chain_key_id: str = "aana.workflow-chain.local",
+    workflow_chain_resolver: Any | None = None,
     semantic_receipt_provider: Any | None = None,
     semantic_receipt_trusted_public_keys: dict[str, Any] | None = None,
     semantic_receipt_profile: dict[str, Any] | None = None,
@@ -438,6 +442,16 @@ def create_app(
         if audit_tenant_scope is not None
         else os.environ.get(DEFAULT_AUDIT_TENANT_SCOPE_ENV)
     )
+    configured_runtime_tenant_scope = (
+        runtime_tenant_scope
+        if runtime_tenant_scope is not None
+        else os.environ.get("AANA_RUNTIME_TENANT_SCOPE") or configured_audit_tenant_scope
+    )
+    configured_workflow_chain_attestation_key = (
+        workflow_chain_attestation_key
+        if workflow_chain_attestation_key is not None
+        else os.environ.get("AANA_WORKFLOW_CHAIN_ATTESTATION_KEY")
+    )
     if audit_log_path:
         if not configured_token:
             raise RuntimeError("Durable audit persistence requires configured POST authentication.")
@@ -481,10 +495,20 @@ def create_app(
 
     configured_runtime_security_ledger = runtime_security_ledger
     if configured_runtime_security_ledger is None and configured_ledger_path:
+        if not str(configured_runtime_tenant_scope or "").strip():
+            raise RuntimeError("Durable runtime lineage requires runtime_tenant_scope from server authentication.")
         configured_runtime_security_ledger = SQLiteRuntimeSecurityLedger(
             confined_write(configured_ledger_path, "runtime_security_ledger_path"),
             outcome_attestation_key=configured_outcome_attestation_key,
+            authenticated_tenant_scope=configured_runtime_tenant_scope,
+            workflow_chain_attestation_key=configured_workflow_chain_attestation_key,
+            workflow_chain_key_id=workflow_chain_key_id,
         )
+    if workflow_chain_resolver is not None and configured_runtime_security_ledger is not None:
+        if not getattr(configured_runtime_security_ledger, "tenant_scope_authenticated", False):
+            raise RuntimeError("A workflow-chain resolver requires authenticated runtime_tenant_scope.")
+        if not getattr(configured_runtime_security_ledger, "workflow_chain_key_managed", False):
+            raise RuntimeError("A workflow-chain resolver requires a managed workflow-chain attestation key.")
 
     def enforce_v2_control_attestations(payload: dict[str, Any]) -> dict[str, Any]:
         secured = dict(payload)
@@ -731,6 +755,7 @@ def create_app(
         started_at = time.perf_counter()
         try:
             normalized = enforce_v2_control_attestations(aana.normalize_tool_call_event_v2(payload))
+            workflow_chain = workflow_chain_resolver(normalized) if callable(workflow_chain_resolver) else None
             result = aana.with_architecture_decision(
                 aana.check_tool_precheck_v2(
                     normalized,
@@ -743,6 +768,7 @@ def create_app(
                     tool_identity_attestation_key=configured_tool_identity_attestation_key,
                     runtime_security_ledger=configured_runtime_security_ledger,
                     claim_authorization=True,
+                    workflow_chain=workflow_chain,
                     _semantic_receipt_provider=semantic_receipt_provider,
                     _semantic_receipt_trusted_public_keys=semantic_receipt_trusted_public_keys,
                     _semantic_receipt_profile=semantic_receipt_profile,

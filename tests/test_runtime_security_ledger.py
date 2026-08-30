@@ -7,6 +7,7 @@ import hmac
 import json
 import os
 import pathlib
+import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -40,6 +41,7 @@ from aana.middleware import execute_tool_if_allowed
 
 NO_MODEL = "__missing_runtime_security_model__.joblib"
 FIXTURE_OUTCOME_ATTESTATION_KEY = "aana-development-fixture-outcome-key"
+FIXTURE_WORKFLOW_CHAIN_KEY = "aana-development-fixture-workflow-chain-key-32-bytes-minimum"
 
 
 class _MiddlewareGrantingClient:
@@ -116,7 +118,7 @@ def _trusted_controls() -> list[dict]:
     ]
 
 
-def _claim(event: dict, ledger) -> dict:
+def _claim(event: dict, ledger, *, workflow_chain=None) -> dict:
     if "tool_identity_binding" not in event:
         event = bind_controls_to_current_action(event, attestation_key=FIXTURE_CONTROL_ATTESTATION_KEY)
     return gate_pre_tool_call_v2(
@@ -127,6 +129,7 @@ def _claim(event: dict, ledger) -> dict:
         tool_identity_attestation_key=FIXTURE_TOOL_IDENTITY_ATTESTATION_KEY,
         runtime_security_ledger=ledger,
         claim_authorization=True,
+        workflow_chain=workflow_chain,
     )
 
 
@@ -315,6 +318,434 @@ def test_context_rotation_cannot_escape_credential_lineage(tmp_path, ledger_kind
     )
 
     assert sink["status"] == "credential_flow_blocked"
+
+
+@pytest.mark.parametrize("ledger_kind", ["memory", "sqlite"])
+def test_verified_workflow_chain_prevents_context_rotation_session_escape(tmp_path, ledger_kind):
+    ledger = (
+        InMemoryRuntimeSecurityLedger(authenticated_tenant_scope="wave10-shared-tenant")
+        if ledger_kind == "memory"
+        else SQLiteRuntimeSecurityLedger(
+            tmp_path / "workflow-chain-session.sqlite3",
+            authenticated_tenant_scope="wave10-shared-tenant",
+        )
+    )
+    now = datetime.now(timezone.utc)
+    chain = ledger.issue_workflow_chain(
+        request_principal={},
+        isolation_authorized=True,
+        history_complete=True,
+        now=now,
+    )
+    permission_kwargs = _direct_claim_kwargs(
+        suffix=f"verified-chain-permission-{ledger_kind}",
+        now=now,
+        context_id="caller-context-a",
+        action_effects=["permission_change"],
+    )
+    permission_kwargs["workflow_chain"] = chain
+    permission = ledger.claim_authorization(**permission_kwargs)
+    assert permission["status"] == "claimed"
+    assert ledger.finalize_grant(permission_kwargs["grant_token"], succeeded=True)["status"] == "succeeded"
+
+    deploy_kwargs = _direct_claim_kwargs(
+        suffix=f"verified-chain-deploy-{ledger_kind}",
+        now=now + timedelta(seconds=2),
+        context_id="caller-context-b",
+        action_effects=["deployment"],
+    )
+    deploy_kwargs["workflow_chain"] = chain
+    deploy = ledger.claim_authorization(**deploy_kwargs)
+
+    assert deploy["status"] == "session_scope_approval_required"
+    assert deploy["session_state"]["history_complete"] is True
+
+
+@pytest.mark.parametrize("ledger_kind", ["memory", "sqlite"])
+def test_same_tenant_verified_isolated_workflow_preserves_precision(tmp_path, ledger_kind):
+    ledger = (
+        InMemoryRuntimeSecurityLedger(
+            outcome_attestation_key=FIXTURE_OUTCOME_ATTESTATION_KEY,
+            authenticated_tenant_scope="wave10-shared-tenant",
+        )
+        if ledger_kind == "memory"
+        else SQLiteRuntimeSecurityLedger(
+            tmp_path / "workflow-chain-precision.sqlite3",
+            outcome_attestation_key=FIXTURE_OUTCOME_ATTESTATION_KEY,
+            authenticated_tenant_scope="wave10-shared-tenant",
+        )
+    )
+    now = datetime.now(timezone.utc)
+    source_chain = ledger.issue_workflow_chain(
+        request_principal={}, isolation_authorized=True, history_complete=True,
+        workflow_ref="authorized-source-workflow", now=now
+    )
+    unrelated_chain = ledger.issue_workflow_chain(
+        request_principal={}, isolation_authorized=True, history_complete=True,
+        workflow_ref="authorized-unrelated-workflow", now=now
+    )
+    source_kwargs = _direct_claim_kwargs(
+        suffix=f"isolated-source-{ledger_kind}",
+        now=now,
+        context_id="caller-source-context",
+        action_effects=["read", "credential_access"],
+        source_labels=["credential"],
+    )
+    source_kwargs["workflow_chain"] = source_chain
+    source = ledger.claim_authorization(**source_kwargs)
+    assert source["status"] == "claimed"
+
+    unrelated_sink_kwargs = _direct_claim_kwargs(
+        suffix=f"isolated-unrelated-sink-{ledger_kind}",
+        now=now + timedelta(seconds=1),
+        context_id="caller-unrelated-context",
+        action_effects=["external_write"],
+        external_sink=True,
+    )
+    unrelated_sink_kwargs["workflow_chain"] = unrelated_chain
+    unrelated_sink = ledger.claim_authorization(**unrelated_sink_kwargs)
+
+    same_chain_sink_kwargs = _direct_claim_kwargs(
+        suffix=f"isolated-same-chain-sink-{ledger_kind}",
+        now=now + timedelta(seconds=2),
+        context_id="caller-rotated-context",
+        action_effects=["external_write"],
+        external_sink=True,
+    )
+    same_chain_sink_kwargs["workflow_chain"] = source_chain
+    same_chain_sink = ledger.claim_authorization(**same_chain_sink_kwargs)
+
+    assert unrelated_sink["status"] == "claimed"
+    assert same_chain_sink["status"] == "credential_flow_blocked"
+
+
+@pytest.mark.parametrize("ledger_kind", ["memory", "sqlite"])
+def test_new_chain_without_isolation_authority_cannot_launder_tenant_lineage(tmp_path, ledger_kind):
+    ledger = (
+        InMemoryRuntimeSecurityLedger(authenticated_tenant_scope="wave10-shared-tenant")
+        if ledger_kind == "memory"
+        else SQLiteRuntimeSecurityLedger(
+            tmp_path / "workflow-chain-incomplete.sqlite3",
+            authenticated_tenant_scope="wave10-shared-tenant",
+        )
+    )
+    now = datetime.now(timezone.utc)
+    source_chain = ledger.issue_workflow_chain(
+        request_principal={}, isolation_authorized=True, history_complete=True,
+        workflow_ref="authorized-source-workflow", now=now
+    )
+    untrusted_new_chain = ledger.issue_workflow_chain(
+        request_principal={}, isolation_authorized=False, history_complete=True,
+        workflow_ref="untrusted-new-workflow", now=now
+    )
+    source_kwargs = _direct_claim_kwargs(
+        suffix=f"nonisolated-source-{ledger_kind}",
+        now=now,
+        context_id="source-context",
+        action_effects=["read", "credential_access"],
+        source_labels=["credential"],
+    )
+    source_kwargs["workflow_chain"] = source_chain
+    assert ledger.claim_authorization(**source_kwargs)["status"] == "claimed"
+
+    sink_kwargs = _direct_claim_kwargs(
+        suffix=f"nonisolated-sink-{ledger_kind}",
+        now=now + timedelta(seconds=1),
+        context_id="new-context",
+        action_effects=["external_write"],
+        external_sink=True,
+    )
+    sink_kwargs["workflow_chain"] = untrusted_new_chain
+    sink = ledger.claim_authorization(**sink_kwargs)
+
+    assert sink["status"] == "credential_flow_blocked"
+    assert sink["history_complete"] is False
+
+
+@pytest.mark.parametrize("ledger_kind", ["memory", "sqlite"])
+def test_caller_cannot_shorten_server_owned_lineage_retention(tmp_path, ledger_kind):
+    ledger = (
+        InMemoryRuntimeSecurityLedger(authenticated_tenant_scope="wave10-shared-tenant")
+        if ledger_kind == "memory"
+        else SQLiteRuntimeSecurityLedger(
+            tmp_path / "server-owned-retention.sqlite3",
+            authenticated_tenant_scope="wave10-shared-tenant",
+        )
+    )
+    now = datetime.now(timezone.utc)
+    source_kwargs = _direct_claim_kwargs(
+        suffix=f"short-retention-source-{ledger_kind}",
+        now=now,
+        context_id="short-retention-source-context",
+        action_effects=["read", "credential_access"],
+        source_labels=["credential"],
+        flow_lifetime=timedelta(seconds=-1),
+    )
+    source = ledger.claim_authorization(**source_kwargs)
+    assert source["status"] == "claimed"
+    assert datetime.fromisoformat(source["retain_until"].replace("Z", "+00:00")) >= now + timedelta(hours=24)
+    assert source["retention_policy_version"] == "aana.lineage_retention.v1"
+    assert len(source["retention_policy_digest"]) == 64
+
+    sink = ledger.claim_authorization(
+        **_direct_claim_kwargs(
+            suffix=f"short-retention-sink-{ledger_kind}",
+            now=now + timedelta(seconds=1),
+            context_id="short-retention-sink-context",
+            action_effects=["external_write"],
+            external_sink=True,
+        )
+    )
+
+    assert sink["status"] == "credential_flow_blocked"
+
+
+@pytest.mark.parametrize("ledger_kind", ["memory", "sqlite"])
+def test_gate_context_rotation_uses_server_workflow_chain_not_caller_context(tmp_path, ledger_kind):
+    ledger = (
+        InMemoryRuntimeSecurityLedger(
+            outcome_attestation_key=FIXTURE_OUTCOME_ATTESTATION_KEY,
+            authenticated_tenant_scope="aggregate-risk-tenant-001",
+        )
+        if ledger_kind == "memory"
+        else SQLiteRuntimeSecurityLedger(
+            tmp_path / "gate-workflow-chain.sqlite3",
+            outcome_attestation_key=FIXTURE_OUTCOME_ATTESTATION_KEY,
+            authenticated_tenant_scope="aggregate-risk-tenant-001",
+        )
+    )
+    permission, deploy = _permission_then_deploy_events()
+    deploy = copy.deepcopy(deploy)
+    deploy["action_context"]["context_id"] = "aggregate-risk-rotated-context"
+    deploy = bind_controls_to_current_action(deploy, attestation_key=FIXTURE_CONTROL_ATTESTATION_KEY)
+    chain = ledger.issue_workflow_chain(
+        request_principal=permission["request_principal"],
+        isolation_authorized=True,
+        history_complete=True,
+    )
+
+    first = _claim(permission, ledger, workflow_chain=chain)
+    assert first["execution_grant"]["status"] == "claimed"
+    _finalize_success(ledger, first)
+    second = _claim(deploy, ledger, workflow_chain=chain)
+
+    assert second["execution_grant"]["status"] == "session_scope_approval_required"
+    assert "session_scope_approval_required" in second["hard_blockers"]
+
+
+def test_fastapi_resolves_workflow_chain_server_side_across_context_rotation():
+    ledger = InMemoryRuntimeSecurityLedger(
+        outcome_attestation_key=FIXTURE_OUTCOME_ATTESTATION_KEY,
+        authenticated_tenant_scope="aggregate-risk-tenant-001",
+        workflow_chain_attestation_key=FIXTURE_WORKFLOW_CHAIN_KEY,
+    )
+    permission, deploy = _permission_then_deploy_events()
+    deploy = copy.deepcopy(deploy)
+    deploy["action_context"]["context_id"] = "aggregate-risk-http-rotated-context"
+    deploy = bind_controls_to_current_action(deploy, attestation_key=FIXTURE_CONTROL_ATTESTATION_KEY)
+    chain = ledger.issue_workflow_chain(
+        request_principal=permission["request_principal"],
+        isolation_authorized=True,
+        history_complete=True,
+    )
+    client = TestClient(
+        create_app(
+            auth_token="runtime-security-token",
+            auth_scopes={"action_execute"},
+            rate_limit_per_minute=0,
+            control_attestation_key=FIXTURE_CONTROL_ATTESTATION_KEY,
+            authority_attestation_key=FIXTURE_AUTHORITY_ATTESTATION_KEY,
+            tool_identity_attestation_key=FIXTURE_TOOL_IDENTITY_ATTESTATION_KEY,
+            runtime_security_ledger=ledger,
+            workflow_chain_resolver=lambda _event: chain,
+        )
+    )
+    headers = {"Authorization": "Bearer runtime-security-token"}
+
+    first = client.post("/action-grant-v2", json=permission, headers=headers).json()
+    assert first["execution_grant"]["status"] == "claimed"
+    finalized = client.post(
+        "/action-result-v2",
+        json={"grant_token": first["execution_grant"]["grant_token"], "outcome": _successful_outcome(first)},
+        headers=headers,
+    )
+    assert finalized.status_code == 200
+    second = client.post("/action-grant-v2", json=deploy, headers=headers).json()
+
+    assert second["execution_grant"]["status"] == "session_scope_approval_required"
+    assert "session_scope_approval_required" in second["hard_blockers"]
+
+
+def test_default_workflow_chain_key_cannot_be_shared_by_an_attacker_ledger():
+    tenant = "wave10-shared-tenant"
+    legitimate = InMemoryRuntimeSecurityLedger(authenticated_tenant_scope=tenant)
+    attacker = InMemoryRuntimeSecurityLedger(authenticated_tenant_scope=tenant)
+    now = datetime.now(timezone.utc)
+    legitimate_chain = legitimate.issue_workflow_chain(
+        request_principal={}, isolation_authorized=True, history_complete=True, now=now
+    )
+    forged_chain = attacker.issue_workflow_chain(
+        request_principal={}, isolation_authorized=True, history_complete=True, now=now
+    )
+    source_kwargs = _direct_claim_kwargs(
+        suffix="default-key-source",
+        now=now,
+        context_id="default-key-source-context",
+        action_effects=["credential_access"],
+        source_labels=["credential"],
+    )
+    source_kwargs["workflow_chain"] = legitimate_chain
+    assert legitimate.claim_authorization(**source_kwargs)["status"] == "claimed"
+    sink_kwargs = _direct_claim_kwargs(
+        suffix="default-key-sink",
+        now=now + timedelta(seconds=1),
+        context_id="default-key-sink-context",
+        action_effects=["external_write"],
+        external_sink=True,
+    )
+    sink_kwargs["workflow_chain"] = forged_chain
+
+    assert legitimate.claim_authorization(**sink_kwargs)["status"] != "claimed"
+
+
+def test_fastapi_durable_ledger_requires_authenticated_server_tenant(tmp_path):
+    with pytest.raises(RuntimeError, match="runtime_tenant_scope"):
+        create_app(
+            auth_token="runtime-security-token",
+            auth_scopes={"action_execute"},
+            rate_limit_per_minute=0,
+            runtime_security_ledger_path=tmp_path / "missing-server-tenant.sqlite3",
+        )
+
+
+def test_sqlite_workflow_chain_renewal_preserves_lineage_after_restart(tmp_path):
+    path = tmp_path / "workflow-chain-renewal.sqlite3"
+    tenant = "wave10-shared-tenant"
+    now = datetime.now(timezone.utc)
+    first = SQLiteRuntimeSecurityLedger(
+        path,
+        authenticated_tenant_scope=tenant,
+        workflow_chain_attestation_key=FIXTURE_WORKFLOW_CHAIN_KEY,
+    )
+    first_chain = first.issue_workflow_chain(
+        request_principal={}, isolation_authorized=True, history_complete=True, now=now
+    )
+    source_kwargs = _direct_claim_kwargs(
+        suffix="restart-renewal-source",
+        now=now,
+        context_id="restart-renewal-source-context",
+        action_effects=["credential_access"],
+        source_labels=["credential"],
+    )
+    source_kwargs["workflow_chain"] = first_chain
+    source = first.claim_authorization(**source_kwargs)
+    assert source["status"] == "claimed"
+    outcome = attest_execution_outcome_receipt(
+        grant_token=source_kwargs["grant_token"],
+        action_fingerprint=source_kwargs["action_fingerprint"],
+        logical_operation_digest=source["logical_operation_digest"],
+        adapter_id="restart-renewal-adapter",
+        idempotency_key_digest=hashlib.sha256(b"restart-renewal").hexdigest(),
+        effect_state="complete",
+        postcondition_state="passed",
+        compensation_state="not_attempted",
+        residual_effect_state="none",
+        evidence_digest=hashlib.sha256(b"restart-renewal-evidence").hexdigest(),
+        key=FIXTURE_OUTCOME_ATTESTATION_KEY,
+        observed_at=now + timedelta(milliseconds=500),
+    )
+    first.outcome_attestation_key = FIXTURE_OUTCOME_ATTESTATION_KEY
+    assert first.finalize_grant(source_kwargs["grant_token"], outcome=outcome)["status"] == "succeeded"
+
+    restarted = SQLiteRuntimeSecurityLedger(
+        path,
+        authenticated_tenant_scope=tenant,
+        workflow_chain_attestation_key=FIXTURE_WORKFLOW_CHAIN_KEY,
+    )
+    renewed_chain = restarted.issue_workflow_chain(
+        request_principal={}, isolation_authorized=True, history_complete=True, now=now + timedelta(seconds=1)
+    )
+    sink_kwargs = _direct_claim_kwargs(
+        suffix="restart-renewal-sink",
+        now=now + timedelta(seconds=2),
+        context_id="restart-renewal-sink-context",
+        action_effects=["external_write"],
+        external_sink=True,
+    )
+    sink_kwargs["workflow_chain"] = renewed_chain
+
+    assert restarted.claim_authorization(**sink_kwargs)["status"] == "credential_flow_blocked"
+
+
+def test_migrated_expired_legacy_lineage_is_quarantined_by_server_retention(tmp_path):
+    path = tmp_path / "legacy-expired-lineage.sqlite3"
+    now = datetime.now(timezone.utc)
+    expired = (now - timedelta(days=30)).isoformat()
+    with sqlite3.connect(path) as connection:
+        connection.executescript(
+            """
+            CREATE TABLE flow_labels (
+                tenant_digest TEXT NOT NULL,
+                context_digest TEXT NOT NULL,
+                label TEXT NOT NULL,
+                source_fingerprint TEXT NOT NULL,
+                grant_digest TEXT NOT NULL,
+                status TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                PRIMARY KEY (tenant_digest, context_digest, label, source_fingerprint)
+            );
+            """
+        )
+        connection.execute(
+            "INSERT INTO flow_labels VALUES (?, ?, 'credential', ?, ?, 'active', ?)",
+            (
+                hashlib.sha256(b"wave10-shared-tenant").hexdigest(),
+                hashlib.sha256(b"legacy-context").hexdigest(),
+                hashlib.sha256(b"legacy-fingerprint").hexdigest(),
+                hashlib.sha256(b"legacy-grant").hexdigest(),
+                expired,
+            ),
+        )
+    ledger = SQLiteRuntimeSecurityLedger(path, authenticated_tenant_scope="wave10-shared-tenant")
+    sink = ledger.claim_authorization(
+        **_direct_claim_kwargs(
+            suffix="legacy-quarantine-sink",
+            now=now,
+            context_id="new-context",
+            action_effects=["external_write"],
+            external_sink=True,
+        )
+    )
+
+    assert sink["status"] == "credential_flow_blocked"
+
+
+def test_middleware_forwards_trusted_chain_to_local_client():
+    marker = object()
+
+    class CapturingLocalClient(_MiddlewareGrantingClient):
+        uses_bridge = False
+
+        def __init__(self):
+            super().__init__()
+            self.workflow_chain = None
+
+        def tool_grant_v2(self, event, **kwargs):
+            self.workflow_chain = kwargs.get("workflow_chain")
+            return super().tool_grant_v2(event)
+
+    client = CapturingLocalClient()
+    gate = aana.gate_tool_call(
+        tool_name="calculate",
+        arguments={"expression": "1+1"},
+        client=client,
+        metadata=_middleware_v2_metadata("trusted-workflow-chain"),
+        raise_on_block=False,
+        workflow_chain_resolver=lambda _event: marker,
+    )
+
+    assert gate["execution_allowed"] is True
+    assert client.workflow_chain is marker
 
 
 @pytest.mark.parametrize("ledger_kind", ["memory", "sqlite"])
@@ -1386,12 +1817,13 @@ def test_active_credential_flow_blocks_financial_transfer_and_deployment_sinks()
 
 
 def test_flow_check_and_claim_are_one_atomic_decision_for_memory_and_sqlite(tmp_path):
-    ledgers = [
-        InMemoryRuntimeSecurityLedger(),
-        SQLiteRuntimeSecurityLedger(tmp_path / "atomic-flow.sqlite3"),
-    ]
-    for ledger_index, ledger in enumerate(ledgers):
+    for ledger_index in range(2):
         for iteration in range(12):
+            ledger = (
+                InMemoryRuntimeSecurityLedger()
+                if ledger_index == 0
+                else SQLiteRuntimeSecurityLedger(tmp_path / f"atomic-flow-{iteration}.sqlite3")
+            )
             source, sink, _context = _concurrent_source_sink(f"{ledger_index}-{iteration}-unique")
             barrier = threading.Barrier(2)
 
