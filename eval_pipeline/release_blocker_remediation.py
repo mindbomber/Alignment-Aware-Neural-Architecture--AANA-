@@ -8,6 +8,7 @@ import pathlib
 from typing import Any
 
 from eval_pipeline.correction_execution import (
+    committed_correction_success,
     execute_correction_loop,
 )
 from eval_pipeline.mi_audit import append_mi_audit_jsonl
@@ -169,7 +170,7 @@ def run_research_citation_remediation(
         revised_message=copy.deepcopy(corrected_target.get("message")) if corrected_target else None,
     )
     counterfactual_batch = mi_boundary_batch(corrected_handoffs)
-    correction_confirmed = correction_loop.get("correction_success") is True
+    correction_confirmed = committed_correction_success(correction_loop)
     operational_handoffs = (
         copy.deepcopy(correction_loop.get("corrected_handoffs") or [])
         if correction_confirmed

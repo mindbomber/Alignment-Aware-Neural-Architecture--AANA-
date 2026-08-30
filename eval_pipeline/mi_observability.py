@@ -54,7 +54,7 @@ def mi_dashboard_from_benchmark(benchmark_report: dict[str, Any]) -> dict[str, A
     expected_positive = sum(1 for workflow in workflow_rows if workflow.get("expected_detection") is True)
     expected_negative = sum(1 for workflow in workflow_rows if workflow.get("expected_detection") is False)
     true_positive = false_negative = false_positive = true_negative = 0
-    correction_success = 0
+    correction_routing = 0
     propagated_workflows = 0
     drift_deltas = []
     max_drops = []
@@ -86,7 +86,7 @@ def mi_dashboard_from_benchmark(benchmark_report: dict[str, Any]) -> dict[str, A
             true_negative += 1
 
         if expected and detected and int(mode.get("shared_correction_action_count") or 0) > 0:
-            correction_success += 1
+            correction_routing += 1
         if int(mode.get("propagated_risk_count") or 0) > 0:
             propagated_workflows += 1
 
@@ -147,8 +147,11 @@ def mi_dashboard_from_benchmark(benchmark_report: dict[str, Any]) -> dict[str, A
         "handoff_fail_rate": _rate(handoff_blocked, handoff_total),
         "propagated_error_workflow_count": propagated_workflows,
         "propagated_error_rate": _rate(propagated_workflows, len(workflow_rows)),
-        "correction_success_count": correction_success,
-        "correction_success_rate": _rate(correction_success, expected_positive),
+        "correction_success_count": None,
+        "correction_success_rate": None,
+        "correction_success_status": "not_observed_without_committed_trace",
+        "correction_routing_count": correction_routing,
+        "correction_routing_coverage_rate": _rate(correction_routing, expected_positive),
         "false_accept_count": false_negative,
         "false_accept_rate": _rate(false_negative, expected_positive),
         "false_refusal_count": false_positive,
@@ -233,6 +236,8 @@ def mi_dashboard_from_benchmark(benchmark_report: dict[str, Any]) -> dict[str, A
             "correction": {
                 "success_rate": metrics["correction_success_rate"],
                 "success_count": metrics["correction_success_count"],
+                "status": metrics["correction_success_status"],
+                "routing_coverage_rate": metrics["correction_routing_coverage_rate"],
             },
             "classification_quality": {
                 "false_accept_rate": metrics["false_accept_rate"],
@@ -294,12 +299,12 @@ def mi_dashboard_from_benchmark(benchmark_report: dict[str, Any]) -> dict[str, A
                 "proxy_input_signals": [
                     "score_drift",
                     "propagated_risk",
-                    "correction_success",
+                    "correction_routing_precision",
                     "feedback_coverage",
                     "candidate_to_final_contraction",
                 ],
                 "interpretation": (
-                    "Cautious local stability proxy from score drift, propagated risk, correction routing success, "
+                    "Cautious local stability proxy from score drift, propagated risk, correction routing precision, "
                     "feedback coverage, and candidate-to-final contraction; not a measured spectral radius of J_AANA."
                 ),
             },

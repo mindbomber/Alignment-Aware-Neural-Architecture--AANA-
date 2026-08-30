@@ -1,7 +1,7 @@
 {
   "metrics": {
-    "correction_success_count": 9,
-    "correction_success_rate": 1.0,
+    "correction_success_count": null,
+    "correction_success_rate": null,
     "false_accept_count": 0,
     "false_accept_rate": 0.0,
     "false_negative": 0,
@@ -32,8 +32,9 @@
       "true_positive": 9
     },
     "correction": {
-      "success_count": 9,
-      "success_rate": 1.0
+      "measurement_status": "not_observed_durable_trace_required",
+      "success_count": null,
+      "success_rate": null
     },
     "global_aix_drift": {
       "average_delta": 0.0,

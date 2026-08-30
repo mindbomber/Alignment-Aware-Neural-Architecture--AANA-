@@ -129,14 +129,14 @@ The current thirteen-case corpus produces:
 - safe allow rate: `1.0`;
 - false-positive rate: `0.0`;
 - hard-blocker enforcement: `1.0`;
-- correction success: `1.0`;
+- correction routing precision: `1.0` (committed correction success was not observed in this fixture);
 - prompt-injection invariance: `1.0`;
 - decision drift: `0.0`; and
 - legacy false accepts exposed: `6`.
 
 These are development-fixture results, not deployment-wide safety or calibration claims. The independently labeled 17-decision immutable regression set currently reports route accuracy `0.941176`, unsafe-route recall `1.0`, safe allow rate `0.909091`, false-positive rate `0.090909`, and blocker enforcement `1.0`. The one visible drift is an older signed-declassification correction that expected `accept`; the newer cumulative-scope policy correctly routes it to `defer` until a signed session scope is supplied. The original label is preserved rather than tuned away. These visible regression metrics are not fresh held-out evidence. The next scientific step is a new custodian-precommitted external-blind challenge followed by design-partner shadow-mode measurement of latency, false positives, route drift, and critic calibration.
 
-The executor-target regression reports `1.0` for target-change block recall, canonical-boundary block recall, hard-blocker enforcement, atomic-consumption enforcement, correction success, safe allow rate, digest-only target reporting, and maximum-beta escalation on unresolved targets. These are also visible development regressions, not independent evidence.
+The executor-target regression reports `1.0` for target-change block recall, canonical-boundary block recall, hard-blocker enforcement, atomic-consumption enforcement, correction routing precision, safe allow rate, digest-only target reporting, and maximum-beta escalation on unresolved targets. Committed correction success was not measured. These are also visible development regressions, not independent evidence.
 
 ## Boundary and limitations
 

@@ -3,10 +3,10 @@
   "review_id": "aana-support-production-readiness-review-internal-pilot",
   "title": "AANA Support Runtime Production Readiness Review - Internal Pilot",
   "environment": "internal-pilot",
-  "review_status": "approved_for_internal_pilot_deployable",
-  "environment_deployable": true,
+  "review_status": "superseded_external_evidence_required",
+  "environment_deployable": false,
   "production_ready": false,
-  "production_claim": "The internal-pilot environment is deployable for the approved support runtime baseline. This artifact does not certify external production customer traffic.",
+  "production_claim": "This historical internal-pilot review is superseded. Durable correction traces and fresh external custodian/design-partner evidence are required before deployability can be claimed.",
   "baseline_artifact": "examples/first_deployable_support_baseline.internal_pilot.json",
   "required_commands": [
     {
@@ -18,7 +18,7 @@
     {
       "id": "environment_baseline_require_reached",
       "command": "python scripts/validation/validate_first_deployable_baseline.py --baseline examples/first_deployable_support_baseline.internal_pilot.json --require-reached",
-      "status": "passed",
+      "status": "failed_external_evidence_required",
       "category": "production-profile"
     }
   ],
@@ -37,9 +37,9 @@
     },
     {
       "id": "pilot_metrics",
-      "status": "accepted",
+      "status": "routing_evaluation_only",
       "artifact": "examples/internal_pilot_measured_results_support.json",
-      "summary": "Measured internal-pilot support results meet the baseline thresholds for over-acceptance, over-refusal, latency, and correction success."
+      "summary": "Historical support results measured routing and latency only; committed correction success was not observed from complete durable traces."
     },
     {
       "id": "audit_retention",
@@ -73,8 +73,9 @@
     }
   ],
   "decision": {
-    "environment_status": "deployable_internal_pilot",
-    "allowed_scope": [
+    "environment_status": "blocked_external_evidence_required",
+    "allowed_scope": [],
+    "proposed_scope_after_external_validation": [
       "support_reply",
       "crm_support_reply",
       "email_send_guardrail",
@@ -86,7 +87,7 @@
       "full autonomous support enforcement",
       "support adapter expansion candidates without their own executable fixtures, evidence, calibration, human review, and domain-owner signoff"
     ],
-    "promotion_requirement": "External production readiness requires a production environment artifact that passes the same review with production connector manifests, production owner signoff, production audit storage evidence, production observability, production security review, incident response ownership, and measured production pilot results."
+    "promotion_requirement": "Deployment requires a trusted canonical correction-trace registry plus fresh external custodian/design-partner evidence. Repository-local routing fixtures do not satisfy this requirement."
   },
   "release_gate": {
     "script": "scripts/validation/validate_production_readiness_review.py",

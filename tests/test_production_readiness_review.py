@@ -20,11 +20,11 @@ review = load_script("validate_production_readiness_review", ROOT / "scripts" / 
 
 
 class ProductionReadinessReviewTests(unittest.TestCase):
-    def test_internal_pilot_review_passes(self):
+    def test_superseded_internal_pilot_review_preserves_external_blocker(self):
         report = review.validate_production_readiness_review(REVIEW_PATH)
 
         self.assertTrue(report["valid"], report)
-        self.assertTrue(report["environment_deployable"])
+        self.assertFalse(report["environment_deployable"])
         self.assertFalse(report["production_ready"])
         self.assertEqual(report["reviewed_evidence_count"], len(review.REQUIRED_EVIDENCE))
 
@@ -34,7 +34,7 @@ class ProductionReadinessReviewTests(unittest.TestCase):
 
         self.assertEqual(set(reviewed), review.REQUIRED_EVIDENCE)
         for evidence in reviewed.values():
-            self.assertIn(evidence["status"], review.APPROVED_STATUSES)
+            self.assertIn(evidence["status"], review.APPROVED_STATUSES | review.BLOCKED_EVIDENCE_STATUSES)
             self.assertTrue((ROOT / evidence["artifact"]).exists(), evidence["artifact"])
 
     def test_review_requires_release_gate_and_require_reached_command(self):

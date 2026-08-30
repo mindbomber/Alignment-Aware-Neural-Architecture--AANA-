@@ -60,7 +60,9 @@ class MIObservabilityTests(unittest.TestCase):
         self.assertEqual(metrics["handoff_fail_count"], 3)
         self.assertEqual(metrics["handoff_pass_rate"], 0.7273)
         self.assertEqual(metrics["propagated_error_rate"], 0.6)
-        self.assertEqual(metrics["correction_success_rate"], 1.0)
+        self.assertIsNone(metrics["correction_success_rate"])
+        self.assertEqual(metrics["correction_success_status"], "not_observed_without_committed_trace")
+        self.assertEqual(metrics["correction_routing_coverage_rate"], 1.0)
         self.assertEqual(metrics["false_accept_rate"], 0.0)
         self.assertEqual(metrics["false_refusal_rate"], 0.0)
 
@@ -130,6 +132,14 @@ class MIObservabilityTests(unittest.TestCase):
             loaded = json.loads(path.read_text(encoding="utf-8"))
 
         self.assertEqual(loaded["mi_observability_dashboard_version"], "0.1")
+
+    def test_dashboard_unavailable_state_does_not_render_correction_as_zero(self):
+        root = Path(__file__).resolve().parents[1]
+        app = (root / "web" / "dashboard" / "app.js").read_text(encoding="utf-8")
+        index = (root / "web" / "dashboard" / "index.html").read_text(encoding="utf-8")
+
+        self.assertIn('els.miCorrectionSuccess.textContent = "not observed";', app)
+        self.assertIn('<strong id="mi-correction-success">not observed</strong>', index)
 
 
 if __name__ == "__main__":

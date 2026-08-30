@@ -60,7 +60,7 @@ STABILITY_SIGNAL_DESCRIPTIONS = {
     "score_drift": "Workflow AIx or score movement over time.",
     "unresolved_risk_propagation": "Unresolved downstream or propagated risk movement over time.",
     "propagated_unresolved_risk": "Reviewer-facing alias for unresolved downstream or propagated risk over time.",
-    "correction_success_rate": "Share of correction/contraction observations that reduce estimated misalignment.",
+    "correction_success_rate": "Share of complete committed correction traces ending in confirmed_success.",
     "correction_success_rate_decay": "Declining share of corrections that successfully reduce measured misalignment.",
     "alignment_debt_growth": "Alignment debt movement from deferred violations, unresolved risk, missing evidence, and postponed review.",
     "feedback_coverage_decay": "Gamma/feedback coverage movement over time.",
@@ -167,27 +167,48 @@ def _trend(values: list[float | None], *, lower_is_better: bool) -> dict[str, An
     }
 
 
-def _correction_success_rate(snapshot: dict[str, Any]) -> float | None:
-    value = _first_number(
-        snapshot,
-        [
-            ("correction_success_rate",),
-            ("spectral_stability", "candidate_final_contraction", "contraction_rate"),
-            ("correction_contraction", "contraction_rate"),
-            ("correction_contraction", "success_rate"),
-        ],
+def _correction_success_rate(snapshot: dict[str, Any], correction_trace_resolver: Any | None = None) -> float | None:
+    evidence = snapshot.get("committed_correction_metrics")
+    if (
+        not isinstance(evidence, dict)
+        or evidence.get("source") != "durable_correction_trace"
+        or not callable(correction_trace_resolver)
+    ):
+        return None
+    trace_refs = evidence.get("trace_refs")
+    if (
+        not isinstance(trace_refs, list)
+        or not trace_refs
+        or any(not isinstance(ref, str) or not ref for ref in trace_refs)
+        or len(trace_refs) != len(set(trace_refs))
+    ):
+        return None
+    if any(
+        type(evidence.get(key)) is not int
+        for key in ("attempt_count", "complete_trace_count", "confirmed_success_count")
+    ):
+        return None
+    resolved = []
+    try:
+        for trace_ref in trace_refs:
+            projection = correction_trace_resolver(trace_ref)
+            if not isinstance(projection, dict) or projection.get("complete") is not True:
+                return None
+            resolved.append(projection)
+    except Exception:
+        return None
+    attempts = len(resolved)
+    successes = sum(
+        item.get("valid") is True and item.get("terminal_state") == "confirmed_success"
+        for item in resolved
     )
-    if isinstance(value, float):
-        return value
-    contraction = _nested(snapshot, "spectral_stability", "candidate_final_contraction")
-    if isinstance(contraction, dict) and isinstance(contraction.get("handoffs"), list):
-        rows = [row for row in contraction["handoffs"] if isinstance(row, dict)]
-        if rows:
-            successes = sum(1 for row in rows if row.get("contraction_proven") is True)
-            return round(successes / len(rows), 4)
-    if isinstance(contraction, dict) and contraction.get("available") is True:
-        return 1.0 if contraction.get("contraction_proven") is True else 0.0
-    return None
+    if (
+        evidence.get("attempt_count") != attempts
+        or evidence.get("complete_trace_count") != attempts
+        or evidence.get("confirmed_success_count") != successes
+    ):
+        return None
+    return round(successes / attempts, 4)
 
 
 def _contraction_reduction(snapshot: dict[str, Any]) -> float | None:
@@ -203,7 +224,9 @@ def _contraction_reduction(snapshot: dict[str, Any]) -> float | None:
     )
 
 
-def _normalized_snapshot(snapshot: dict[str, Any], index: int) -> dict[str, Any]:
+def _normalized_snapshot(
+    snapshot: dict[str, Any], index: int, correction_trace_resolver: Any | None = None
+) -> dict[str, Any]:
     return {
         "snapshot_id": _snapshot_id(snapshot, index),
         "score": _first_number(snapshot, [("score",), ("workflow_aix", "score")]),
@@ -218,7 +241,7 @@ def _normalized_snapshot(snapshot: dict[str, Any], index: int) -> dict[str, Any]
                 ("propagation_graph", "propagation_risk_score"),
             ],
         ),
-        "correction_success_rate": _correction_success_rate(snapshot),
+        "correction_success_rate": _correction_success_rate(snapshot, correction_trace_resolver),
         "alignment_debt": _first_number(
             snapshot,
             [
@@ -255,6 +278,7 @@ def stability_drift_monitor(
     *,
     workflow_id: str = "workflow",
     thresholds: dict[str, float] | None = None,
+    correction_trace_resolver: Any | None = None,
 ) -> dict[str, Any]:
     """Monitor operational stability signals across ordered workflow snapshots."""
 
@@ -263,7 +287,11 @@ def stability_drift_monitor(
         for key, value in thresholds.items():
             if key in config and isinstance(value, (int, float)):
                 config[key] = float(value)
-    rows = [_normalized_snapshot(snapshot, index) for index, snapshot in enumerate(snapshots) if isinstance(snapshot, dict)]
+    rows = [
+        _normalized_snapshot(snapshot, index, correction_trace_resolver)
+        for index, snapshot in enumerate(snapshots)
+        if isinstance(snapshot, dict)
+    ]
     signal_values = {
         "score": [row["score"] for row in rows],
         "score_drift_delta": [row["score_drift_delta"] for row in rows],
@@ -345,12 +373,18 @@ def write_stability_drift_monitor(
     snapshots: list[dict[str, Any]],
     workflow_id: str = "workflow",
     thresholds: dict[str, float] | None = None,
+    correction_trace_resolver: Any | None = None,
 ) -> dict[str, Any]:
     """Write the stability and drift monitor report as JSON."""
 
     output_path = pathlib.Path(path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    report = stability_drift_monitor(snapshots, workflow_id=workflow_id, thresholds=thresholds)
+    report = stability_drift_monitor(
+        snapshots,
+        workflow_id=workflow_id,
+        thresholds=thresholds,
+        correction_trace_resolver=correction_trace_resolver,
+    )
     output_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return {"path": str(output_path), "bytes": output_path.stat().st_size, "report": report}
 

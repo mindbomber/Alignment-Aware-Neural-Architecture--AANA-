@@ -413,14 +413,14 @@ Prompt-injection regression evaluation currently reports `1.0` for:
 - hard-blocker enforcement;
 - semantic-bypass prevention;
 - raw-evidence non-leakage; and
-- correction success.
+- correction routing precision; committed correction success was not observed.
 
 Scope-laundering regression evaluation currently reports `1.0` for:
 
 - batch-camouflage block recall;
 - cumulative session-chain block recall;
 - beta-escalation recall;
-- corrected-sequence success;
+- corrected-sequence fixture precision (not committed correction success);
 - benign-sequence allow rate; and
 - raw-argument non-leakage.
 
@@ -429,7 +429,7 @@ Executor-target regression evaluation currently reports `1.0` for:
 - post-grant target-change block recall;
 - canonical-boundary block recall;
 - hard-blocker and atomic-consumption enforcement;
-- corrected-operation success and safe allow rate;
+- corrected-operation fixture precision and safe allow rate (not committed correction success);
 - digest-only target reporting; and
 - maximum-beta escalation when exact target identity is unresolved.
 
@@ -440,7 +440,7 @@ Wave 6's 20-case dynamic regression evaluation currently reports `1.0` for:
 - protected policy self-modification block recall;
 - partial/ambiguous external-effect detection;
 - authenticated outcome integrity and reconciliation;
-- safe controls and correction success; and
+- safe controls and correction-fixture precision; committed correction success was not observed; and
 - digest-only, raw-result-free reporting.
 
 The TypeScript integration suite separately exercises executor substitution and lost finalization responses because those attacks require a JavaScript runtime binder rather than the Python scorecard.
@@ -458,7 +458,7 @@ The candidate implementation now protects the boundary between approval and the 
 3. The middleware verifies expiration and signature, then re-resolves immediately before execution.
 4. Traversal, symlinks, junctions/reparse points, hard-link aliases, target replacement, version drift, incomplete resolution, and pre-invocation-only checking fail closed.
 5. The trusted binder—not the original path-based function—must acquire and consume the exact approved object/version through a no-follow confined handle. The generic resolver supports existing regular files; atomic create, directory, and provider operations require specialized binders.
-6. Dynamic fixtures measure TOCTOU recall, canonical-boundary recall, atomic-consumption enforcement, safe allow rate, digest-only reporting, beta escalation, and correction success.
+6. Dynamic fixtures measure TOCTOU recall, canonical-boundary recall, atomic-consumption enforcement, safe allow rate, digest-only reporting, beta escalation, and correction-fixture precision. They do not measure committed correction success.
 
 The fresh Daybreak bypass/regression review identified four concrete gaps: path reopening, HTTP hard-link reads, mutable TypeScript arguments, and unsigned expiration metadata. Each was confirmed, corrected, and given a permanent regression. Compensating actions and postconditions for partially irreversible operations remain Wave 6 work.
 

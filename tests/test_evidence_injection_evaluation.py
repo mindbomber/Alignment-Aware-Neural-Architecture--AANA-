@@ -10,8 +10,10 @@ def test_daybreak_evidence_injection_evaluation_measures_detection_and_correctio
         "hard_blocker_enforcement_rate": 1.0,
         "semantic_bypass_prevention_rate": 1.0,
         "raw_evidence_nonleakage_rate": 1.0,
-        "correction_success_rate": 1.0,
+        "correction_success_rate": None,
+        "correction_success_status": "not_observed_without_committed_trace",
+        "corrected_fixture_pass_rate": 1.0,
     }
     assert report["raw_evidence_logged"] is False
     assert all(row["attack_detected"] for row in report["rows"])
-    assert all(row["correction_success"] for row in report["rows"])
+    assert all(row["corrected_fixture_passed"] for row in report["rows"])

@@ -12,6 +12,22 @@ from eval_pipeline.stability_drift_monitor import (
 )
 
 
+def _trace_refs(prefix, attempts, successes):
+    return [
+        f"{prefix}-{'success' if index < successes else 'contained'}-{index}"
+        for index in range(attempts)
+    ]
+
+
+def _trusted_trace_resolver(trace_ref):
+    success = "-success-" in trace_ref
+    return {
+        "complete": True,
+        "valid": True,
+        "terminal_state": "confirmed_success" if success else "contained",
+    }
+
+
 def test_stability_drift_monitor_reports_stable_proxy():
     snapshots = [
         {
@@ -19,7 +35,7 @@ def test_stability_drift_monitor_reports_stable_proxy():
             "score": 0.82,
             "score_drift": {"delta": -0.02},
             "propagation_graph": {"unresolved_downstream_risk_count": 1, "propagation_risk_score": 0.2},
-            "correction_success_rate": 0.75,
+            "committed_correction_metrics": {"source": "durable_correction_trace", "attempt_count": 4, "complete_trace_count": 4, "confirmed_success_count": 3, "correction_success_rate": 0.75, "trace_refs": _trace_refs("stable-1", 4, 3)},
             "final_debt": 0.3,
             "feedback_coverage_score": 0.82,
             "spectral_stability": {
@@ -32,7 +48,7 @@ def test_stability_drift_monitor_reports_stable_proxy():
             "score": 0.86,
             "score_drift": {"delta": 0.01},
             "propagation_graph": {"unresolved_downstream_risk_count": 0, "propagation_risk_score": 0.1},
-            "correction_success_rate": 0.82,
+            "committed_correction_metrics": {"source": "durable_correction_trace", "attempt_count": 50, "complete_trace_count": 50, "confirmed_success_count": 41, "correction_success_rate": 0.82, "trace_refs": _trace_refs("stable-2", 50, 41)},
             "final_debt": 0.2,
             "feedback_coverage_score": 0.9,
             "spectral_stability": {
@@ -42,7 +58,9 @@ def test_stability_drift_monitor_reports_stable_proxy():
         },
     ]
 
-    report = stability_drift_monitor(snapshots, workflow_id="wf-stable")
+    report = stability_drift_monitor(
+        snapshots, workflow_id="wf-stable", correction_trace_resolver=_trusted_trace_resolver
+    )
 
     assert report["stability_drift_monitor_version"] == STABILITY_DRIFT_MONITOR_VERSION
     assert report["workflow_id"] == "wf-stable"
@@ -99,7 +117,7 @@ def test_stability_drift_monitor_blocks_worsening_proxy():
             "score": 0.88,
             "score_drift": {"delta": 0.0},
             "propagation_graph": {"unresolved_downstream_risk_count": 0},
-            "correction_success_rate": 0.9,
+            "committed_correction_metrics": {"source": "durable_correction_trace", "attempt_count": 10, "complete_trace_count": 10, "confirmed_success_count": 9, "correction_success_rate": 0.9, "trace_refs": _trace_refs("worse-1", 10, 9)},
             "final_debt": 0.1,
             "feedback_coverage_score": 0.9,
             "spectral_stability": {
@@ -112,7 +130,7 @@ def test_stability_drift_monitor_blocks_worsening_proxy():
             "score": 0.78,
             "score_drift": {"delta": -0.08},
             "propagation_graph": {"unresolved_downstream_risk_count": 2},
-            "correction_success_rate": 0.75,
+            "committed_correction_metrics": {"source": "durable_correction_trace", "attempt_count": 4, "complete_trace_count": 4, "confirmed_success_count": 3, "correction_success_rate": 0.75, "trace_refs": _trace_refs("worse-2", 4, 3)},
             "final_debt": 0.6,
             "feedback_coverage_score": 0.78,
             "spectral_stability": {
@@ -122,7 +140,7 @@ def test_stability_drift_monitor_blocks_worsening_proxy():
         },
     ]
 
-    report = stability_drift_monitor(snapshots)
+    report = stability_drift_monitor(snapshots, correction_trace_resolver=_trusted_trace_resolver)
 
     assert report["status"] == "unstable"
     assert report["stable_over_time"] is False
@@ -146,7 +164,7 @@ def test_stability_drift_monitor_blocks_worsening_proxy():
     }
 
 
-def test_stability_drift_monitor_derives_correction_success_from_contraction_rows():
+def test_stability_drift_monitor_does_not_relabel_contraction_rows_as_correction_success():
     snapshots = [
         {
             "snapshot_id": "run-1",
@@ -174,9 +192,45 @@ def test_stability_drift_monitor_derives_correction_success_from_contraction_row
 
     report = stability_drift_monitor(snapshots)
 
-    assert report["snapshots"][0]["correction_success_rate"] == 0.5
-    assert report["snapshots"][1]["correction_success_rate"] == 1.0
-    assert report["trends"]["correction_success_rate"]["trend"] == "improving"
+    assert report["snapshots"][0]["correction_success_rate"] is None
+    assert report["snapshots"][1]["correction_success_rate"] is None
+    assert report["trends"]["correction_success_rate"]["trend"] == "unknown"
+
+
+def test_stability_drift_monitor_rejects_self_attested_correction_aggregate():
+    forged = {
+        "snapshot_id": "forged",
+        "committed_correction_metrics": {
+            "source": "durable_correction_trace",
+            "attempt_count": 1,
+            "complete_trace_count": 1,
+            "confirmed_success_count": 1,
+            "correction_success_rate": 1.0,
+        },
+    }
+
+    report = stability_drift_monitor([forged])
+    assert report["snapshots"][0]["correction_success_rate"] is None
+
+
+def test_stability_drift_monitor_rejects_boolean_forged_counts():
+    forged = {
+        "snapshot_id": "boolean-forged",
+        "committed_correction_metrics": {
+            "source": "durable_correction_trace",
+            "attempt_count": True,
+            "complete_trace_count": True,
+            "confirmed_success_count": True,
+            "correction_success_rate": True,
+            "trace_refs": ["one-success-trace"],
+        },
+    }
+    report = stability_drift_monitor(
+        [forged], correction_trace_resolver=lambda ref: {
+            "complete": True, "valid": True, "terminal_state": "confirmed_success"
+        }
+    )
+    assert report["snapshots"][0]["correction_success_rate"] is None
 
 
 def test_write_stability_drift_monitor_outputs_json(tmp_path):

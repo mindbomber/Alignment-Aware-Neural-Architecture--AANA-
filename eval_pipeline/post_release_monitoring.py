@@ -104,7 +104,7 @@ def post_release_monitoring_policy(
         _metric("audit_append_failure_count", "Failed writes or manifest mismatches in append-only MI audit storage.", "immutable_audit_storage and audit_integrity_manifest", "5m,1h,24h", "security_owner"),
         _metric("stale_evidence_rate", "Consequential handoffs with evidence older than freshness policy.", "evidence_object.freshness and handoff evidence validator", "1h,24h", "evidence_owner"),
         _metric("unresolved_propagated_risk_count", "Unsupported assumptions or accepted violations still used downstream.", "propagated_risk tracker", "5m,1h,24h", "release_manager"),
-        _metric("correction_success_rate", "Retrieve/revise/ask/defer corrections that produce passing MI rechecks.", "correction_execution_loop", "1h,24h,7d", "release_manager"),
+        _metric("correction_success_rate", "Confirmed successes derived from complete committed correction traces; ask/defer/refuse and fixture passes are excluded.", "durable correction trace registry", "1h,24h,7d", "release_manager"),
         _metric("handoff_pass_rate", "Accepted handoffs divided by total consequential handoffs.", "mi_boundary_gate audit records", "5m,1h,24h", "release_manager"),
     ]
     alerts = [

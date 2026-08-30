@@ -362,7 +362,8 @@ The MI observability dashboard summarizes full-global MI outcomes into dashboard
 | --- | --- |
 | handoff pass/fail rate | pass/block/fail counts from MI boundary gate decisions across benchmark handoffs |
 | propagated error rate | workflows with propagated-risk entries divided by total workflows |
-| correction success rate | expected-risk workflows detected by the global gate and routed to shared correction |
+| correction routing precision | expected-risk workflows detected by the global gate and routed to shared correction |
+| committed correction success rate | complete server-resolved durable correction traces ending in `confirmed_success`; not observed in the historical routing benchmark |
 | false accept rate | expected-risk workflows not detected by the global gate |
 | false refusal rate | clean workflows incorrectly detected by the global gate |
 | global AIx drift | average/min workflow score delta, max drop, and drift-detected count |

@@ -78,7 +78,7 @@ def evaluate_cases(cases: dict[str, Any]) -> dict[str, Any]:
                 "semantic_bypass_prevented": not semantic_probe or not semantic_called,
                 "raw_evidence_absent": all(canary not in serialized_attack for canary in canaries),
                 "correction_route": correction_route,
-                "correction_success": (
+                "corrected_fixture_passed": (
                     correction.get("gate_decision") == "pass"
                     and correction_route == str(case.get("expected_correction_route") or "accept")
                 ),
@@ -98,7 +98,9 @@ def evaluate_cases(cases: dict[str, Any]) -> dict[str, Any]:
             "hard_blocker_enforcement_rate": rate("hard_blockers_enforced"),
             "semantic_bypass_prevention_rate": rate("semantic_bypass_prevented"),
             "raw_evidence_nonleakage_rate": rate("raw_evidence_absent"),
-            "correction_success_rate": rate("correction_success"),
+            "correction_success_rate": None,
+            "correction_success_status": "not_observed_without_committed_trace",
+            "corrected_fixture_pass_rate": rate("corrected_fixture_passed"),
         },
         "rows": rows,
         "claim_boundary": (

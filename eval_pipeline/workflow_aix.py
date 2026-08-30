@@ -891,13 +891,13 @@ def _spectral_stability_proxy(
         "proxy_metric_name": "spectral_stability_proxy",
         "claim_boundary": "Proxy only: AANA does not compute the true spectral radius of real LLM behavior or J_AANA.",
         "interpretation": (
-            "Cautious local stability proxy from score drift, propagated risk, correction routing success, "
+            "Cautious local stability proxy from score drift, propagated risk, correction routing precision, "
             "feedback coverage, and candidate-to-final contraction; not a measured spectral radius of J_AANA."
         ),
         "proxy_input_signals": [
             "score_drift",
             "propagated_risk",
-            "correction_success",
+            "correction_routing_precision",
             "feedback_coverage",
             "candidate_to_final_contraction",
         ],

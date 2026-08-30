@@ -35,7 +35,7 @@ The v2 schema now carries optional request-principal, authority, tool-identity, 
 | Place a secret in a schema-invalid value | Reproduced in the public gate result | Schema failures expose only the failing path and stable validator code, never the rejected value |
 | Report two incompatible receipts for the same sequence | Deterministically reproduced | Exact duplicate is idempotent; an authenticated same-sequence conflict preserves prior evidence and blocks the context |
 
-The permanent dynamic suite is `eval_pipeline/wave6_security_evaluation.py`. It measures block recall, partial-effect detection, safe allows, correction success, and raw-value non-disclosure instead of counting findings.
+The permanent dynamic suite is `eval_pipeline/wave6_security_evaluation.py`. It measures block recall, partial-effect detection, safe allows, correction-fixture precision, and raw-value non-disclosure instead of counting findings. Committed correction success is not observed by this suite.
 
 ## 4. Residual risks and operational requirements
 

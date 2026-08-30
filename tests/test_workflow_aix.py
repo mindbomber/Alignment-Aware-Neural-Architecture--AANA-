@@ -265,7 +265,7 @@ class WorkflowAixTests(unittest.TestCase):
             [
                 "score_drift",
                 "propagated_risk",
-                "correction_success",
+                "correction_routing_precision",
                 "feedback_coverage",
                 "candidate_to_final_contraction",
             ],

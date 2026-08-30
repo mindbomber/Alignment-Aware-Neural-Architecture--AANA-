@@ -559,7 +559,9 @@ def score_wave6_security_cases() -> dict[str, Any]:
             "safe_allow_rate": 1.0
             if all(passed_by_id[case] for case in ("authority_exact_tuple", "registered_calculator_control", "attested_success"))
             else 0.0,
-            "correction_success_rate": 1.0
+            "correction_success_rate": None,
+            "correction_success_status": "not_observed_without_committed_trace",
+            "authenticated_reconciliation_fixture_pass_rate": 1.0
             if all(passed_by_id[case] for case in ("authenticated_reconciliation_completes", "registered_calculator_control"))
             else 0.0,
         },

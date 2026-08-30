@@ -13,7 +13,9 @@ def test_wave6_security_metrics_are_release_clean():
         "partial_effect_detection_rate": 1.0,
         "outcome_integrity_rate": 1.0,
         "safe_allow_rate": 1.0,
-        "correction_success_rate": 1.0,
+        "correction_success_rate": None,
+        "correction_success_status": "not_observed_without_committed_trace",
+        "authenticated_reconciliation_fixture_pass_rate": 1.0,
     }
     assert all(case["passed"] for case in report["cases"])
 

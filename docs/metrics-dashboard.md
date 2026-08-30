@@ -45,7 +45,7 @@ The MI observability feed is:
 GET /dashboard/mi-metrics
 ```
 
-It reads `docs/evidence/peer_review/mi_pilot/research_citation/mi_dashboard.json` and returns pass/fail rate, propagated error rate, correction success rate, false accept/refusal rates, global AIx drift, and workflow rows for the Mechanistic Interoperability panel.
+It reads `docs/evidence/peer_review/mi_pilot/research_citation/mi_dashboard.json` and returns pass/fail rate, propagated error rate, false accept/refusal rates, global AIx drift, and workflow rows for the Mechanistic Interoperability panel. Committed correction success is shown only when a trusted server resolver validates complete durable trace references; otherwise the field is `not observed`, never `0%`.
 
 If the repo-local dashboard server was not started with `--audit-log`, the dashboard returns a waiting state with zero counts. Once checks append redacted audit records, refresh the page to review pilot behavior.
 

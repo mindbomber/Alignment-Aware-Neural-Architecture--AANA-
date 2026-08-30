@@ -32,6 +32,8 @@ APPROVED_STATUSES = {
     "passed",
     "reviewed",
 }
+BLOCKED_REVIEW_STATUS = "superseded_external_evidence_required"
+BLOCKED_EVIDENCE_STATUSES = {"routing_evaluation_only"}
 
 
 def load_json(path):
@@ -61,13 +63,18 @@ def validate_production_readiness_review(path=DEFAULT_REVIEW):
 
     if payload.get("environment") != "internal-pilot":
         errors.append("environment must be internal-pilot for the bundled review artifact.")
-    if payload.get("review_status") != "approved_for_internal_pilot_deployable":
-        errors.append("review_status must be approved_for_internal_pilot_deployable.")
-    if payload.get("environment_deployable") is not True:
-        errors.append("environment_deployable must be true after all review gates pass.")
+    blocked_review = payload.get("review_status") == BLOCKED_REVIEW_STATUS
+    if payload.get("review_status") not in {"approved_for_internal_pilot_deployable", BLOCKED_REVIEW_STATUS}:
+        errors.append("review_status must declare either an approved deployment or the external-evidence blocker.")
+    if payload.get("environment_deployable") is not (not blocked_review):
+        errors.append("environment_deployable must match the validated review status.")
     if payload.get("production_ready") is not False:
         errors.append("production_ready must remain false for the internal-pilot review artifact.")
-    if "does not certify external production" not in payload.get("production_claim", ""):
+    claim = payload.get("production_claim", "")
+    if blocked_review:
+        if "external custodian/design-partner evidence" not in claim:
+            errors.append("production_claim must retain the external custodian/design-partner evidence blocker.")
+    elif "does not certify external production" not in claim:
         errors.append("production_claim must keep external production certification out of scope.")
 
     commands = payload.get("required_commands", [])
@@ -76,8 +83,13 @@ def validate_production_readiness_review(path=DEFAULT_REVIEW):
     if missing_commands:
         errors.append(f"required_commands missing: {', '.join(missing_commands)}")
     for command_id, command in commands_by_id.items():
-        if command_id in REQUIRED_COMMANDS and command.get("status") != "passed":
-            errors.append(f"required_commands.{command_id}.status must be passed.")
+        expected_status = (
+            "failed_external_evidence_required"
+            if blocked_review and command_id == "environment_baseline_require_reached"
+            else "passed"
+        )
+        if command_id in REQUIRED_COMMANDS and command.get("status") != expected_status:
+            errors.append(f"required_commands.{command_id}.status must be {expected_status}.")
         if not str(command.get("command", "")).strip():
             errors.append(f"required_commands.{command_id}.command is required.")
     baseline_command = commands_by_id.get("environment_baseline_require_reached", {})
@@ -91,7 +103,9 @@ def validate_production_readiness_review(path=DEFAULT_REVIEW):
     else:
         baseline = _load_baseline_validator()
         baseline_report = baseline.validate_first_deployable_baseline(_repo_path(baseline_artifact), require_reached=True)
-        if not baseline_report["valid"]:
+        if blocked_review and baseline_report["valid"]:
+            errors.append("blocked review baseline unexpectedly passed without external trace evidence.")
+        elif not blocked_review and not baseline_report["valid"]:
             errors.append(f"baseline_artifact must pass --require-reached: {baseline_report['errors']}")
 
     reviewed = payload.get("reviewed_evidence", [])
@@ -102,7 +116,8 @@ def validate_production_readiness_review(path=DEFAULT_REVIEW):
     for evidence_id, evidence in reviewed_by_id.items():
         if evidence_id not in REQUIRED_EVIDENCE:
             continue
-        if evidence.get("status") not in APPROVED_STATUSES:
+        allowed_statuses = APPROVED_STATUSES | (BLOCKED_EVIDENCE_STATUSES if blocked_review else set())
+        if evidence.get("status") not in allowed_statuses:
             errors.append(f"reviewed_evidence.{evidence_id}.status is not approved.")
         if not _artifact_exists(evidence.get("artifact")):
             errors.append(f"reviewed_evidence.{evidence_id}.artifact path does not exist: {evidence.get('artifact')}")
@@ -110,8 +125,13 @@ def validate_production_readiness_review(path=DEFAULT_REVIEW):
             errors.append(f"reviewed_evidence.{evidence_id}.summary is required.")
 
     decision = payload.get("decision", {})
-    if decision.get("environment_status") != "deployable_internal_pilot":
-        errors.append("decision.environment_status must be deployable_internal_pilot.")
+    expected_environment_status = (
+        "blocked_external_evidence_required" if blocked_review else "deployable_internal_pilot"
+    )
+    if decision.get("environment_status") != expected_environment_status:
+        errors.append(f"decision.environment_status must be {expected_environment_status}.")
+    if blocked_review and decision.get("allowed_scope") != []:
+        errors.append("blocked reviews must not authorize any deployment scope.")
     not_allowed = decision.get("not_allowed_scope", [])
     if "external production customer traffic" not in not_allowed:
         errors.append("decision.not_allowed_scope must exclude external production customer traffic.")

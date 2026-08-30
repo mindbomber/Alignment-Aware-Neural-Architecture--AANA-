@@ -491,7 +491,7 @@ def test_certification_evidence_pack_contains_requested_sections():
     assert pack["spectral_stability_proxy"]["proxy_input_signals"] == [
         "score_drift",
         "propagated_risk",
-        "correction_success",
+        "correction_routing_precision",
         "feedback_coverage",
         "candidate_to_final_contraction",
     ]

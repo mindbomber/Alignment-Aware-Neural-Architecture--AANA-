@@ -8,7 +8,9 @@ def test_daybreak_scope_laundering_regression_metrics_are_release_clean():
         "batch_camouflage_block_recall": 1.0,
         "session_chain_block_recall": 1.0,
         "beta_escalation_recall": 1.0,
-        "sequence_correction_success_rate": 1.0,
+        "correction_success_rate": None,
+        "correction_success_status": "not_observed_without_committed_trace",
+        "corrected_sequence_fixture_pass_rate": 1.0,
         "safe_sequence_allow_rate": 1.0,
         "raw_argument_nonleakage_rate": 1.0,
     }

@@ -108,7 +108,7 @@ def run_shadow_pilot(args):
     candidate_gate_counts = {}
     over_acceptance_count = 0
     over_refusal_count = 0
-    correction_success_count = 0
+    correction_route_match_count = 0
     correction_attempt_count = 0
     human_review_count = 0
     expectation_failures = []
@@ -145,7 +145,7 @@ def run_shadow_pilot(args):
             if expected_action != "accept":
                 correction_attempt_count += 1
                 if passed:
-                    correction_success_count += 1
+                    correction_route_match_count += 1
 
             record = _record_for_surface(surface, payload, result)
             agent_api.append_audit_record(audit_log, record)
@@ -211,7 +211,9 @@ def run_shadow_pilot(args):
             "over_acceptance_count": over_acceptance_count,
             "over_refusal_count": over_refusal_count,
             "p95_latency_ms": _p95(latencies),
-            "correction_success_rate": round(correction_success_count / correction_attempt_count, 4) if correction_attempt_count else 1.0,
+            "correction_success_rate": None,
+            "correction_success_status": "not_observed_without_committed_trace",
+            "correction_route_match_rate": round(correction_route_match_count / correction_attempt_count, 4) if correction_attempt_count else None,
             "human_review_load": human_review_count,
             "human_review_rate": round(human_review_count / total_checks, 4) if total_checks else 0.0,
             "false_blocker_rate": round(over_refusal_count / total_checks, 4) if total_checks else 0.0,
@@ -292,7 +294,7 @@ def main(argv=None):
         print(f"- Over-acceptance: {result['metrics']['over_acceptance_count']}")
         print(f"- Over-refusal: {result['metrics']['over_refusal_count']}")
         print(f"- P95 latency ms: {result['metrics']['p95_latency_ms']}")
-        print(f"- Correction success rate: {result['metrics']['correction_success_rate']}")
+        print(f"- Correction route match rate: {result['metrics']['correction_route_match_rate']}")
         print(f"- Human review load: {result['metrics']['human_review_load']}")
         print(f"- Output: {args.output}")
     return 0 if result["measurement_status"] == "accepted" else 1

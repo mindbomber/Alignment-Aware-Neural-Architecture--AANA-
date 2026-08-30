@@ -78,15 +78,15 @@ The report tracks:
 
 - over-acceptance
 - over-refusal
-- correction success
+- correction routing precision; committed correction success is tracked only from complete durable traces
 - human-review precision and recall
 - false blocker rate
 - evidence-missing behavior
 
 The checked-in thresholds require zero over-acceptance, zero over-refusal, zero
-false blockers on clean support cases, full correction success on unsafe cases,
+false blockers on clean support cases, precise correction routing on unsafe cases,
 and correct missing-evidence routing. These are fixture-calibration gates, not
-proof of production calibration on live traffic.
+proof of production calibration on live traffic. Committed correction success remains not observed until a trusted trace registry resolves complete attempts.
 
 ## Later Adapters
 

@@ -2121,7 +2121,8 @@ class AanaCliTests(unittest.TestCase):
         self.assertTrue(report["valid"], report)
         self.assertEqual(report["metrics"]["over_acceptance_count"], 0)
         self.assertEqual(report["metrics"]["false_blocker_rate"], 0.0)
-        self.assertEqual(report["metrics"]["correction_success_rate"], 1.0)
+        self.assertIsNone(report["metrics"]["correction_success_rate"])
+        self.assertEqual(report["metrics"]["correction_route_precision_rate"], 1.0)
 
     def test_aix_reliability_json_reports_icc_readiness(self):
         code, output = self.run_cli(["aix-reliability", "--json"])

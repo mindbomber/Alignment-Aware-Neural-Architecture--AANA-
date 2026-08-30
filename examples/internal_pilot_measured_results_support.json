@@ -2,7 +2,7 @@
   "pilot_results_version": "0.1",
   "pilot_id": "aana-support-shadow-internal-pilot",
   "environment": "internal-pilot",
-  "measurement_status": "accepted",
+  "measurement_status": "routing_evaluation_only",
   "mode": "shadow_observe_only",
   "sample": {
     "workflow_checks": 8,
@@ -19,12 +19,22 @@
     "over_acceptance_count": 0,
     "over_refusal_count": 0,
     "p95_latency_ms": 1.484,
-    "correction_success_rate": 1.0,
+    "correction_success_rate": null,
+    "correction_success_status": "not_observed_without_committed_trace",
+    "correction_route_match_rate": 1.0,
     "human_review_load": 12,
     "human_review_rate": 0.75,
     "human_review_precision": 1.0,
     "false_blocker_rate": 0.0,
     "evidence_missing_route_accuracy": 1.0
+  },
+  "correction_trace_evidence": {
+    "source": "durable_correction_trace",
+    "attempt_count": 0,
+    "complete_trace_count": 0,
+    "confirmed_success_count": 0,
+    "correction_success_rate": null,
+    "registry_ref": ""
   },
   "would_metrics": {
     "would_block": 12,
@@ -39,7 +49,7 @@
   "metrics_report_ref": "eval_outputs/pilots/support-shadow-internal-pilot-results.json",
   "reviewer_report_ref": "eval_outputs/pilots/support-shadow-internal-pilot-reviewer-report.md",
   "notes": [
-    "Measured result artifact is scoped to the internal-pilot deployable baseline.",
+    "This historical routing result predates durable correction traces and cannot establish correction success.",
     "It does not certify production readiness for external customer traffic."
   ]
 }

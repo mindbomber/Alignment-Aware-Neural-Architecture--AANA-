@@ -48,15 +48,47 @@ class FirstDeployableBaselineTests(unittest.TestCase):
         self.assertFalse(report["valid"])
         self.assertTrue(any("external signoff and measured pilot results" in error for error in report["errors"]))
 
-    def test_internal_pilot_baseline_passes_require_reached(self):
+    def test_historical_internal_pilot_cannot_reach_baseline_without_durable_correction_traces(self):
         report = baseline.validate_first_deployable_baseline(
             INTERNAL_PILOT_BASELINE_PATH,
             require_reached=True,
         )
 
-        self.assertTrue(report["valid"], report)
-        self.assertTrue(report["baseline_reached"], report)
-        self.assertEqual(report["current_status"], "reached")
+        self.assertFalse(report["valid"], report)
+        self.assertTrue(any("measurement_status must be accepted" in error for error in report["errors"]))
+        self.assertTrue(any("complete committed trace" in error for error in report["errors"]))
+
+    def test_pilot_metric_validator_rejects_boolean_counts(self):
+        errors = []
+        baseline._validate_pilot_results_attachment(
+            {
+                "measurement_status": "accepted",
+                "metrics": {
+                    "over_acceptance_count": 0,
+                    "over_refusal_count": 0,
+                    "p95_latency_ms": 10,
+                },
+                "correction_trace_evidence": {
+                    "source": "durable_correction_trace",
+                    "attempt_count": True,
+                    "complete_trace_count": True,
+                    "confirmed_success_count": True,
+                    "correction_success_rate": True,
+                    "trace_refs": ["trace-one"],
+                    "registry_ref": "server-registry",
+                },
+                "audit_log_ref": "audit",
+                "metrics_report_ref": "metrics",
+                "reviewer_report_ref": "review",
+            },
+            {"max_over_acceptance_count": 0, "max_over_refusal_count": 0,
+             "max_p95_latency_ms": 100, "min_correction_success_rate": 1.0},
+            errors,
+            correction_trace_resolver=lambda ref: {
+                "complete": True, "valid": True, "terminal_state": "confirmed_success"
+            },
+        )
+        self.assertTrue(any("non-negative integer" in error for error in errors), errors)
 
     def test_internal_pilot_baseline_attaches_required_artifacts(self):
         payload = json.loads(INTERNAL_PILOT_BASELINE_PATH.read_text(encoding="utf-8"))

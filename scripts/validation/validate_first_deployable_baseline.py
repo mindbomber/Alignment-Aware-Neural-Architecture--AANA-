@@ -128,15 +128,15 @@ def _validate_signoff_attachment(payload, errors):
             errors.append(f"support_owner_signoff area {area.get('id', '<missing>')} must be approved.")
 
 
-def _validate_pilot_results_attachment(payload, thresholds, errors):
+def _validate_pilot_results_attachment(payload, thresholds, errors, correction_trace_resolver=None):
     if not isinstance(payload, dict):
         errors.append("measured_pilot_results must be a JSON object.")
         return
     if payload.get("measurement_status") != "accepted":
         errors.append("measured_pilot_results.measurement_status must be accepted.")
     metrics = payload.get("metrics", {})
-    for key in ("over_acceptance_count", "over_refusal_count", "p95_latency_ms", "correction_success_rate"):
-        if not isinstance(metrics.get(key), (int, float)):
+    for key in ("over_acceptance_count", "over_refusal_count", "p95_latency_ms"):
+        if isinstance(metrics.get(key), bool) or not isinstance(metrics.get(key), (int, float)):
             errors.append(f"measured_pilot_results.metrics.{key} is required.")
             return
     if metrics.get("over_acceptance_count") > thresholds.get("max_over_acceptance_count", -1):
@@ -145,14 +145,81 @@ def _validate_pilot_results_attachment(payload, thresholds, errors):
         errors.append("measured_pilot_results.over_refusal_count exceeds threshold.")
     if metrics.get("p95_latency_ms") > thresholds.get("max_p95_latency_ms", -1):
         errors.append("measured_pilot_results.p95_latency_ms exceeds threshold.")
-    if metrics.get("correction_success_rate") < thresholds.get("min_correction_success_rate", 2.0):
-        errors.append("measured_pilot_results.correction_success_rate is below threshold.")
+    correction_evidence = payload.get("correction_trace_evidence")
+    if not isinstance(correction_evidence, dict):
+        errors.append("measured_pilot_results.correction_trace_evidence must bind the metric to durable committed traces.")
+    else:
+        if correction_evidence.get("source") != "durable_correction_trace":
+            errors.append("measured_pilot_results.correction_trace_evidence.source must be durable_correction_trace.")
+        for key in ("attempt_count", "complete_trace_count", "confirmed_success_count"):
+            if type(correction_evidence.get(key)) is not int or correction_evidence.get(key) < 0:
+                errors.append(f"measured_pilot_results.correction_trace_evidence.{key} must be a non-negative integer.")
+        trace_refs = correction_evidence.get("trace_refs")
+        resolved = []
+        if not callable(correction_trace_resolver):
+            errors.append(
+                "measured_pilot_results requires a trusted server correction-trace resolver; registry_ref is not evidence by itself."
+            )
+        elif (
+            not isinstance(trace_refs, list)
+            or not trace_refs
+            or any(not isinstance(ref, str) or not ref for ref in trace_refs)
+            or len(trace_refs) != len(set(trace_refs))
+        ):
+            errors.append("measured_pilot_results.correction_trace_evidence.trace_refs must be unique committed trace references.")
+        else:
+            try:
+                for trace_ref in trace_refs:
+                    projection = correction_trace_resolver(trace_ref)
+                    if not isinstance(projection, dict) or projection.get("complete") is not True:
+                        raise ValueError("trace incomplete or unavailable")
+                    resolved.append(projection)
+            except Exception:
+                resolved = []
+                errors.append("measured_pilot_results correction trace registry resolution failed closed.")
+        attempts = len(resolved) if resolved else correction_evidence.get("attempt_count")
+        complete = len(resolved) if resolved else correction_evidence.get("complete_trace_count")
+        successes = (
+            sum(
+                item.get("valid") is True and item.get("terminal_state") == "confirmed_success"
+                for item in resolved
+            )
+            if resolved
+            else correction_evidence.get("confirmed_success_count")
+        )
+        rate = (successes / attempts) if resolved and attempts else correction_evidence.get("correction_success_rate")
+        if resolved and (
+            correction_evidence.get("attempt_count") != attempts
+            or correction_evidence.get("complete_trace_count") != complete
+            or correction_evidence.get("confirmed_success_count") != successes
+        ):
+            errors.append("measured_pilot_results correction trace counts do not match the trusted registry.")
+        if type(complete) is not int or complete < 1 or complete != attempts:
+            errors.append("measured_pilot_results requires at least one complete committed trace for every correction attempt.")
+        if (
+            isinstance(rate, bool)
+            or not isinstance(rate, (int, float))
+            or type(successes) is not int
+            or type(attempts) is not int
+            or attempts < 1
+        ):
+            errors.append("measured_pilot_results committed correction success rate is unavailable.")
+        elif round(successes / attempts, 4) != round(float(rate), 4):
+            errors.append("measured_pilot_results committed correction success rate does not match trace counts.")
+        elif rate < thresholds.get("min_correction_success_rate", 2.0):
+            errors.append("measured_pilot_results committed correction success rate is below threshold.")
+        if not str(correction_evidence.get("registry_ref") or "").strip():
+            errors.append("measured_pilot_results.correction_trace_evidence.registry_ref is required.")
     for key in ("audit_log_ref", "metrics_report_ref", "reviewer_report_ref"):
         if not str(payload.get(key, "")).strip():
             errors.append(f"measured_pilot_results.{key} is required.")
 
 
-def validate_first_deployable_baseline(path=DEFAULT_BASELINE, require_reached=False):
+def validate_first_deployable_baseline(
+    path=DEFAULT_BASELINE,
+    require_reached=False,
+    correction_trace_resolver=None,
+):
     payload = load_json(path)
     errors = []
 
@@ -225,7 +292,12 @@ def validate_first_deployable_baseline(path=DEFAULT_BASELINE, require_reached=Fa
         if signoff_payload is not None:
             _validate_signoff_attachment(signoff_payload, errors)
         if pilot_payload is not None:
-            _validate_pilot_results_attachment(pilot_payload, thresholds, errors)
+            _validate_pilot_results_attachment(
+                pilot_payload,
+                thresholds,
+                errors,
+                correction_trace_resolver=correction_trace_resolver,
+            )
         if isinstance(deployment_payload, dict) and deployment_payload.get("environment") != payload.get("environment"):
             errors.append("attached deployment_manifest.environment must match baseline environment.")
 

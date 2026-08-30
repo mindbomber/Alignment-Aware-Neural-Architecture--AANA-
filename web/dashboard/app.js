@@ -29,6 +29,7 @@ const els = {
 };
 
 function pct(value) {
+  if (value === null || value === undefined || value === "") return "not observed";
   return `${Math.round((Number(value) || 0) * 100)}%`;
 }
 
@@ -299,7 +300,9 @@ function renderMiDashboard(payload) {
   renderBars(
     els.miCorrectionChart,
     [
-      { label: "correction success", count: Math.round((Number(correction.success_rate) || 0) * 100) },
+      ...(correction.success_rate === null || correction.success_rate === undefined
+        ? []
+        : [{ label: "committed correction success", count: Math.round((Number(correction.success_rate) || 0) * 100) }]),
       { label: "false accept", count: Math.round((Number(classification.false_accept_rate) || 0) * 100), className: "danger" },
       { label: "false refusal", count: Math.round((Number(classification.false_refusal_rate) || 0) * 100), className: "warn" },
       { label: "AIx max drop", count: Math.round((Number(drift.max_drop) || 0) * 100), className: "alt" },
@@ -380,7 +383,7 @@ async function loadMiMetrics() {
     els.miStatus.textContent = error.message;
     els.miPassFail.textContent = "0% / 0%";
     els.miPropagatedError.textContent = "0%";
-    els.miCorrectionSuccess.textContent = "0%";
+    els.miCorrectionSuccess.textContent = "not observed";
     els.miFalseRoutes.textContent = "0% / 0%";
     els.miAixDrift.textContent = "0%";
     clearNode(els.miHandoffChart, "MI metrics are unavailable.");

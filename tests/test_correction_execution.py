@@ -20,6 +20,10 @@ from tests.test_handoff_gate import clean_handoff
 VERIFIER_PRIVATE_KEY = Ed25519PrivateKey.from_private_bytes(bytes(range(1, 33)))
 ORACLE_PRIVATE_KEY = Ed25519PrivateKey.from_private_bytes(bytes(range(33, 65)))
 WORKFLOW_PRIVATE_KEY = Ed25519PrivateKey.from_private_bytes(bytes(range(65, 97)))
+CORRECTION_STATE_KEY_ID = "wave10-correction-state-2026-08"
+CORRECTION_STATE_KEYS = {
+    CORRECTION_STATE_KEY_ID: b"wave10-correction-state-key-with-strong-entropy"
+}
 VERIFIER_KEY_ID = correction_module._correction_public_key_id(VERIFIER_PRIVATE_KEY.public_key())
 ORACLE_KEY_ID = correction_module._correction_public_key_id(ORACLE_PRIVATE_KEY.public_key())
 TRUST_STORE = correction_module._CorrectionReceiptTrustStore(
@@ -154,6 +158,8 @@ class CorrectionExecutionTests(unittest.TestCase):
             receipt_trust_store=trust_store,
             workflow_authority_id="wave7-test-workflow-authority",
             workflow_authority_public_key=WORKFLOW_PRIVATE_KEY.public_key(),
+            correction_state_keys=CORRECTION_STATE_KEYS,
+            active_correction_state_key_id=CORRECTION_STATE_KEY_ID,
             reverify=reverify,
             correction_oracle=oracle,
         )
@@ -643,10 +649,11 @@ class CorrectionExecutionTests(unittest.TestCase):
         self.assertFalse(result["correction_success"])
         self.assertFalse(result["correction_integrity"]["valid"])
         self.assertFalse(result["correction_integrity"]["ticket_live_at_commit"])
-        self.assertIn(
-            "correction_ticket_expired_during_oracle",
-            result["correction_integrity"]["oracle_reason_codes"],
+        expiry_codes = (
+            result["correction_integrity"]["reverification_reason_codes"]
+            + result["correction_integrity"]["oracle_reason_codes"]
         )
+        self.assertTrue(any(code.startswith("correction_ticket_expired") for code in expiry_codes))
 
     def test_no_progress_is_not_counted_as_containment(self):
         handoff = copy.deepcopy(clean_handoff())

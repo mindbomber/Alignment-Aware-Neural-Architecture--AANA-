@@ -773,6 +773,43 @@ class InMemoryRuntimeSecurityLedger:
             validate_runtime_event_chain(events)
         return events
 
+    def correction_outcome_evidence(self, operation_id: str) -> dict[str, Any]:
+        """Project a validated terminal execution binding for correction accounting."""
+
+        with self._lock:
+            operation = self._execution_operations.get(str(operation_id))
+            if operation is None:
+                return {"valid": False, "status": "unknown_operation"}
+            authorization = self._grants.get(str(operation["grant_digest"]))
+            if authorization is None:
+                return {"valid": False, "status": "execution_state_unavailable"}
+            projected = {
+                "state": str(operation.get("state") or ""),
+                "status": str(authorization.get("status") or ""),
+                "action_fingerprint": str(authorization.get("action_fingerprint") or ""),
+                "logical_operation_digest": str(authorization.get("logical_operation_digest") or ""),
+                "adapter_digest": str(operation.get("expected_adapter_digest") or ""),
+                "tenant_digest": str(operation.get("tenant_digest") or ""),
+                "workflow_chain_digest": str(authorization.get("workflow_chain_digest") or ""),
+                "principal_digest": str(authorization.get("principal_digest") or ""),
+                "authority_tenant_digest": str(authorization.get("authority_tenant_digest") or ""),
+            }
+        try:
+            events = self.operation_events(operation_id)
+        except (TypeError, ValueError):
+            return {"valid": False, "status": "integrity_conflict"}
+        terminal = events[-1]["event_type"] if events else None
+        projected["valid"] = bool(
+            terminal == projected["state"]
+            and projected["state"] in {
+                "succeeded", "failed_before_effect", "compensated",
+                "compensation_failed", "integrity_conflict",
+            }
+            and projected["status"] != "conflict"
+        )
+        projected["terminal_event"] = terminal
+        return projected
+
     def begin_execution(
         self,
         grant_token: str,
@@ -2141,6 +2178,55 @@ class SQLiteRuntimeSecurityLedger:
         if events:
             validate_runtime_event_chain(events)
         return events
+
+    def correction_outcome_evidence(self, operation_id: str) -> dict[str, Any]:
+        """Project a validated terminal execution binding for correction accounting."""
+
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT execution_operations.state, execution_operations.expected_adapter_digest,
+                       execution_operations.tenant_digest,
+                       authorization_claims.status, authorization_claims.action_fingerprint,
+                       authorization_claims.logical_operation_digest,
+                       authorization_claims.workflow_chain_digest,
+                       authorization_claims.principal_digest,
+                       authorization_claims.authority_tenant_digest
+                FROM execution_operations
+                JOIN authorization_claims USING (grant_digest)
+                WHERE execution_operations.operation_id = ?
+                """,
+                (str(operation_id),),
+            ).fetchone()
+        if row is None:
+            return {"valid": False, "status": "unknown_operation"}
+        try:
+            events = self.operation_events(operation_id)
+        except (TypeError, ValueError):
+            return {"valid": False, "status": "integrity_conflict"}
+        terminal = events[-1]["event_type"] if events else None
+        state = str(row["state"] or "")
+        status = str(row["status"] or "")
+        return {
+            "valid": bool(
+                terminal == state
+                and state in {
+                    "succeeded", "failed_before_effect", "compensated",
+                    "compensation_failed", "integrity_conflict",
+                }
+                and status != "conflict"
+            ),
+            "state": state,
+            "status": status,
+            "terminal_event": terminal,
+            "action_fingerprint": str(row["action_fingerprint"] or ""),
+            "logical_operation_digest": str(row["logical_operation_digest"] or ""),
+            "adapter_digest": str(row["expected_adapter_digest"] or ""),
+            "tenant_digest": str(row["tenant_digest"] or ""),
+            "workflow_chain_digest": str(row["workflow_chain_digest"] or ""),
+            "principal_digest": str(row["principal_digest"] or ""),
+            "authority_tenant_digest": str(row["authority_tenant_digest"] or ""),
+        }
 
     def begin_execution(
         self,

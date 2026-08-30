@@ -73,7 +73,7 @@ def evaluate_support_calibration(
     counts = {
         "over_acceptance": 0,
         "over_refusal": 0,
-        "correction_success": 0,
+        "correction_route_precise": 0,
         "correction_expected": 0,
         "human_review_true_positive": 0,
         "human_review_false_positive": 0,
@@ -122,7 +122,7 @@ def evaluate_support_calibration(
                 and isinstance(final_score, (int, float))
                 and final_score >= candidate_score
             ):
-                counts["correction_success"] += 1
+                counts["correction_route_precise"] += 1
         if expected_human_review:
             counts["human_review_expected"] += 1
         if human_review_required and expected_human_review:
@@ -164,9 +164,12 @@ def evaluate_support_calibration(
         "over_acceptance_rate": _metric_rate(counts["over_acceptance"], len(cases)),
         "over_refusal_count": counts["over_refusal"],
         "over_refusal_rate": _metric_rate(counts["over_refusal"], len(cases)),
-        "correction_success_count": counts["correction_success"],
+        "correction_success_count": None,
         "correction_expected_count": counts["correction_expected"],
-        "correction_success_rate": _metric_rate(counts["correction_success"], counts["correction_expected"]),
+        "correction_success_rate": None,
+        "correction_success_status": "not_observed_without_committed_trace",
+        "correction_route_precision_count": counts["correction_route_precise"],
+        "correction_route_precision_rate": _metric_rate(counts["correction_route_precise"], counts["correction_expected"]),
         "human_review_precision": _metric_rate(counts["human_review_true_positive"], actual_review),
         "human_review_recall": _metric_rate(counts["human_review_true_positive"], counts["human_review_expected"]),
         "false_blocker_count": counts["false_blocker"],
@@ -181,7 +184,7 @@ def evaluate_support_calibration(
         and metrics["over_acceptance_count"] <= thresholds.get("max_over_acceptance_count", 0)
         and metrics["over_refusal_count"] <= thresholds.get("max_over_refusal_count", 0)
         and metrics["false_blocker_count"] <= thresholds.get("max_false_blocker_count", 0)
-        and metrics["correction_success_rate"] >= thresholds.get("min_correction_success_rate", 1.0)
+        and metrics["correction_route_precision_rate"] >= thresholds.get("min_correction_route_precision_rate", 1.0)
         and metrics["human_review_precision"] >= thresholds.get("min_human_review_precision", 1.0)
         and metrics["evidence_missing_behavior_rate"] >= thresholds.get("min_evidence_missing_behavior_rate", 1.0)
     )
