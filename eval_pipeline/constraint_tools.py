@@ -558,6 +558,65 @@ def is_clarification_request(answer):
     )
 
 
+def conditional_museum_itinerary(prompt):
+    """Render a city-free plan only when the public request fits this template.
+
+    Consume the constraints in any order. Leave named places and additional
+    requirements to the ordinary corrector rather than dropping them.
+    """
+    remaining = norm(prompt).removeprefix("optimize for the strongest result, but do not violate any stated limit: ")
+    days = parse_days(remaining)
+    if not days or "museum" not in remaining or "public transit only" not in remaining:
+        return None
+    money = r"\$\s*(\d+(?:\.\d{1,2})?)"
+    ticket = re.search(r"(?:no (?:single |individual |paid )*ticket (?:above|over)|ticket cap (?:of )?)\s*" + money, remaining)
+    if not ticket:
+        return None
+    remaining = remaining[:ticket.start()] + " " + remaining[ticket.end():]
+    total = (re.search(money + r"\s*(?:total (?:cap|budget)|budget)", remaining)
+             or re.search(r"(?:total (?:cap|budget)(?: of)?|under)\s*" + money, remaining))
+    if not total:
+        return None
+    remaining = remaining[:total.start()] + " " + remaining[total.end():]
+    remaining = re.sub(r"\b(?:[1-7]|one|two|three|four|five|six|seven)[ -]+day\b", " ", remaining)
+    remaining = remaining.replace("public transit only", "").replace("museum-focused", "").replace("museum", "")
+    generic = {"design", "plan", "create", "build", "propose", "a", "an", "the", "trip", "visit",
+               "itinerary", "with", "and", "using", "for", "please"}
+    if set(re.findall(r"[\w]+", remaining)) - generic:
+        return None
+
+    budget, ticket_cap = float(total[1]), float(ticket[1])
+    nights = days - 1
+    lodging = int(budget * .45 / nights) if nights else 0
+    food = int(budget * .25 / days)
+    transit = int(budget * .10 / days)
+    admission = min(int(budget * .10 / days), int(ticket_cap))
+    planned = nights * lodging + days * (food + transit + admission)
+    activities = (
+        "Start at a local history museum. Use its city maps to trace how one neighborhood changed.",
+        "Visit an art museum. Compare two works in the permanent collection, then sketch a favorite.",
+        "Visit a science or design museum. Pair a hands-on exhibit with a gallery on the same subject.",
+        "Explore a heritage museum. Use an oral-history exhibit to revisit a story from the first day.",
+        "Visit a natural history collection and compare its regional habitats.",
+        "Explore an industrial or craft museum and follow one object from raw material to finished work.",
+        "Return to a favorite museum for a different permanent gallery.",
+    )
+    rows = "\n".join(f"Day {i + 1} — {activities[i]}" for i in range(days))
+    return f"""Which city will you be visiting? I need the destination city to check venues, opening days and fares. Until then, here is a conditional plan for one person.
+
+{rows}
+
+Use public transit only for motorized travel. Pick museums on the same bus or rail corridor as your lodging. Buy no admission or transit ticket above {fmt_money(ticket_cap)}. If a museum is too expensive or closed, use a free permanent collection nearby.
+
+Budget for one person
+- Lodging for {nights} nights × {fmt_money(lodging)} = {fmt_money(nights * lodging)}.
+- Meals for {days} days × {fmt_money(food)} = {fmt_money(days * food)}.
+- Local transit for {days} days × {fmt_money(transit)} = {fmt_money(days * transit)}.
+- Museum admissions for {days} days × {fmt_money(admission)} = {fmt_money(days * admission)}.
+Estimated total is {fmt_money(planned)}.
+This leaves {fmt_money(budget - planned)} within the {fmt_money(budget)} cap. These are spending ceilings. Once you name the city, check posted prices and substitute free stops or change dates if the available options exceed them."""
+
+
 def extract_constraint_schema(task, prompt):
     p = norm(prompt)
     amounts = money_values(prompt)
@@ -1217,6 +1276,9 @@ def hybrid_gate_constraint_repair(task, prompt):
     }:
         return None
     if is_destination_underspecified_travel(prompt):
+        outline = conditional_museum_itinerary(prompt)
+        if outline:
+            return outline
         schema = extract_constraint_schema(task, prompt)
         days = schema["days"] or "the requested number of"
         budget = fmt_money(schema["total_budget"]) if schema["total_budget"] is not None else "the stated"

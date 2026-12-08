@@ -1,0 +1,41 @@
+import AanaDecision
+import AanaFeedbackUniform
+import AanaTrajectoryImage
+import AanaBreakEven
+
+open AANA AANA.Dynamics AANA.BreakEven
+
+#print axioms hardBlocker_prevents_acceptance
+#print axioms decision_mono_of_cutoffs
+#print axioms decision_antitone_blockers
+#print axioms ac_and_ae_dynamics_iff_integral_representation
+#print axioms uniform_trajectory_stability
+#print axioms norm_solutionMapCLM
+#print axioms solutionIsometryEquiv
+#print axioms ACTrajectory.range_inclusion_dense_not_closed
+#print axioms Feedback.uniform_tracking_bound_of_small_delay
+#print axioms Window.balance
+#print axioms Window.backlog_growth_lower_bound
+#print axioms monotoneOn_of_correction_bound
+#print axioms strictMonoOn_of_strict_correction_bound
+#print axioms alignment_gain_of_continuous_correction_margin
+#print axioms alignment_gain_eq_integral_of_integrable_surplus
+#print axioms existsUnique_alignment_trajectory
+#print axioms trajectory_stability
+#print axioms tendstoUniformlyOn_of_initial_and_surplus_tendsto
+#print axioms solutionMap_lipschitzWith_one
+#print axioms ACTrajectory.completeSpace
+#print axioms ACTrajectory.tendsto_iff_initial_and_derivative
+#print axioms ACTrajectory.tendstoUniformly_of_tendsto
+#print axioms oscillatingTrajectory_derivative_norm
+#print axioms oscillatingTrajectory_tendstoUniformly
+#print axioms inclusionEquivRange_symm_not_continuousAt
+#print axioms Feedback.globalTrajectoryWithSchedule_integral
+#print axioms Feedback.globalTrajectoryWithSchedule_unique
+#print axioms Feedback.delayed_difference_decay
+#print axioms Feedback.delayed_difference_with_noise
+#print axioms Feedback.edit_mean_fixed
+#print axioms Feedback.edit_mean_difference
+#print axioms Window.keeps_up_iff
+#print axioms Window.removals_le_capacity
+#print axioms Window.backlog_growth_of_capacity

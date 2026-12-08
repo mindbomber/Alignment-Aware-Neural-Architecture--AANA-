@@ -1,5 +1,6 @@
 import Mathlib.Data.Finset.Card
 import Mathlib.Algebra.BigOperators.Group.Finset.Basic
+import Mathlib.Algebra.BigOperators.Ring.Finset
 import Mathlib.Algebra.Order.BigOperators.Group.Finset
 import Lean.Elab.Tactic.Omega
 
@@ -112,24 +113,42 @@ theorem keeps_up_iff (closed : w.otherClearances = 0) :
   omega
 
 /-- Charge every actual removal to its edit, including collateral unflagged removals. -/
-theorem removals_le_attempts
+theorem removals_le_capacity {m : ℕ}
     (carry : ∀ k ∈ w.cases, (w.row k).opening ⊆ (w.row k).labels 0)
-    (unit : ∀ k ∈ w.cases, ∀ j < (w.row k).attempts,
-      ((w.row k).labels j \ (w.row k).labels (j + 1)).card ≤ 1) :
-    w.R + w.otherClearances ≤ w.attempts := by
+    (cap : ∀ k ∈ w.cases, ∀ j < (w.row k).attempts,
+      ((w.row k).labels j \ (w.row k).labels (j + 1)).card ≤ m) :
+    w.R + w.otherClearances ≤ w.attempts * m := by
   unfold R otherClearances attempts
-  rw [← Finset.sum_add_distrib]
+  rw [← Finset.sum_add_distrib, Finset.sum_mul]
   apply Finset.sum_le_sum
   intro k hk
   rw [Finset.sdiff_eq_empty_iff_subset.mpr (carry k hk), Finset.card_empty, zero_add,
     ← Finset.sum_add_distrib]
   calc
-    _ ≤ ∑ _j ∈ Finset.range (w.row k).attempts, 1 := by
+    _ ≤ ∑ _j ∈ Finset.range (w.row k).attempts, m := by
       apply Finset.sum_le_sum
       intro j hj
       rw [Nat.add_comm]
-      exact (Finset.card_sdiff_add_card_inter _ _).le.trans (unit k hk j (Finset.mem_range.mp hj))
+      exact (Finset.card_sdiff_add_card_inter _ _).le.trans (cap k hk j (Finset.mem_range.mp hj))
     _ = _ := by simp
+
+/-- A window with at most B edits of capacity m can absorb at most B*m arrivals. -/
+theorem backlog_growth_of_capacity {m B : ℕ}
+    (carry : ∀ k ∈ w.cases, (w.row k).opening ⊆ (w.row k).labels 0)
+    (cap : ∀ k ∈ w.cases, ∀ j < (w.row k).attempts,
+      ((w.row k).labels j \ (w.row k).labels (j + 1)).card ≤ m)
+    (budget : w.attempts ≤ B) :
+    (w.D : ℤ) - ↑(B * m) ≤ (w.closingCount : ℤ) - w.openingCount := by
+  have capacity := (w.removals_le_capacity carry cap).trans (Nat.mul_le_mul_right m budget)
+  have balance := w.balance
+  omega
+
+theorem removals_le_attempts
+    (carry : ∀ k ∈ w.cases, (w.row k).opening ⊆ (w.row k).labels 0)
+    (unit : ∀ k ∈ w.cases, ∀ j < (w.row k).attempts,
+      ((w.row k).labels j \ (w.row k).labels (j + 1)).card ≤ 1) :
+    w.R + w.otherClearances ≤ w.attempts := by
+  simpa using w.removals_le_capacity carry unit
 
 /-- With at most B unit-capacity edits, at least D − B net arrivals remain. -/
 theorem backlog_growth_lower_bound {B : ℕ}

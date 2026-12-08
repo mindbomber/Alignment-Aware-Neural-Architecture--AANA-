@@ -26,8 +26,8 @@
 \newcommand{\diff}{\,\mathrm{d}}
 \setlength{\emergencystretch}{1.5em}
 \title{\bfseries Correction surplus and trajectory stability in AANA\\[3pt]
-\large Lean~4 proofs for the AIx gate, alignment trajectories,\\
-\large and finite-window repair}
+\large Open-loop integration, delayed feedback, and\\
+\large finite-window repair in Lean~4}
 \author{}
 \date{}
 \begin{document}
@@ -35,15 +35,15 @@
 \begin{center}{\LARGE\@title\par}\ifx\@author\empty\else\medskip{\large\@author\par}\fi\end{center}
 \makeatother
 \begin{abstract}
-A verifier can veto acceptance of an output even when its aggregate score is high. Whether correction keeps pace with newly introduced violations is a separate quantitative question. We present Lean~4 proofs for both questions in the Alignment-Aware Neural Architectures (AANA) project. For the scalar dynamics, a locally integrable correction surplus and an initial value determine a unique locally absolutely continuous trajectory. On a compact interval the solution operator has norm one from initial error plus integrated absolute surplus error to uniform trajectory error. A worked example computes the bound and the actual maximum error when the surplus difference changes sign. We characterize convergence in the stronger trajectory norm and exhibit a uniformly vanishing sequence whose derivatives retain fixed $L^1$ norm. For an evaluation window we derive an exact balance from before-and-after violation identifiers. Two saved pressure runs illustrate how uncredited removals and grader disagreement affect the interpretation of the balance.
+A verifier can flag a real violation, a corrector can repair it, and an independent grader can change its label even when the text stays fixed. We formalize the balance of new and removed violation IDs and compare 120 saved cases under two correctors. In a matched sample of 48 edits, 86\% of original labels disappeared after editing, compared with 33\% when the original answer was graded again. A flow model predicts the next label count about as well as ordinary linear regression on edited versions of held-out prompts. Separately, Lean~4 proofs give uniform stability for an integrated surplus and exponential forgetting with bounded observation noise under a specified delayed controller. Calibrating that controller from the recorded edits requires independent evidence about violation severity, timing and grader accuracy.
 \end{abstract}
 \section{What does a hard blocker establish?}
 An AANA verifier reports evidence about constraints \cite{aana}. The Alignment Index (AIx) aggregates structured evidence \cite{aix}. Its routing function in \path{eval_pipeline/aix.py} uses a scalar score and a list of hard blockers to route a candidate to acceptance, revision, deferral, or refusal (Figure~\ref{fig:gate}). At the default thresholds the first branch accepts a score of at least $0.85$ only if the blocker list is empty. If that branch fails, the function tests for revision at $0.65$, then for deferral at $0.50$, and otherwise refuses. Thus a score of $0.98$ with a hard blocker routes to revision.
-\begin{proposition}[AIx acceptance gate]
-For every floating-point score, every threshold configuration, and every nonempty list of hard blockers, the decision differs from acceptance.
+\begin{proposition}[Order of AIx routes]
+Order the actions $\mathrm{refuse}<\mathrm{defer}<\mathrm{revise}<\mathrm{accept}$. With blockers fixed, if a second score passes every threshold passed by the first, its route is at least as permissive. With score fixed, adding blockers can only preserve or lower the route rank. A nonempty blocker list excludes acceptance for every threshold configuration.
 \end{proposition}
 \begin{proof}
-Nonemptiness falsifies the first branch's conjunction. Each remaining branch returns a different decision constructor. The argument requires no ordering of the thresholds.
+The first enabled branch wins in decreasing order of permissiveness. Preserving all successful comparisons leaves the old branch available or enables an earlier one. A higher ordered score satisfies the three cutoff implications used in Lean. Appending blockers can disable only the acceptance branch.
 \end{proof}
 \begin{figure}[ht]
 \centering
@@ -58,10 +58,10 @@ Nonemptiness falsifies the first branch's conjunction. Each remaining branch ret
  \node[accent] at (9.8,0) {revise};
  \draw[guide] (0,.83)--(11.2,.83);
 \end{tikzpicture}
-\caption{AIx routing at the default cutoffs for real-valued scores. A blocker changes the route in the highest score interval, including at $s=0.85$.}\label{fig:gate}
+\caption{Default routing for ordered binary64 scores. The cutoffs denote stored floating-point literals. A NaN score fails all three comparisons and routes to refusal.}\label{fig:gate}
 \end{figure}
 
-The executable port matches the Python implementation on 248 test decisions, including values adjacent to thresholds. The quantified proposition concerns the Lean function. Its premise starts with a reported blocker, so verifier recall requires independent measurement. In the rest of the paper $A(t)$ denotes an alignment trajectory. Equating it with an observed AIx score would require a measurement model.
+At the defaults, adding a blocker changes a route only at scores at or above the acceptance cutoff, moving it to revision. This policy's suitability depends on the deployment. The port matches Python on 248 decisions, including NaN and adjacent floating-point values. The trajectory $A(t)$ below denotes a model quantity whose identification with the measured AIx score would require calibration.
 
 \newpage
 \section{From correction capacity to an integral trajectory}\label{sec:dynamics}
@@ -69,7 +69,7 @@ Let $I\subseteq\R$ be an interval. At time $t$ the model supplies optimization p
 \begin{equation}\label{eq:surplus}
  q=p\varepsilon(1-\gamma)+\Lambda+\Phi,\qquad S=C-q.
 \end{equation}
-The model equation $A'=-p\varepsilon(1-\gamma)-\Lambda+C-\Phi$ therefore reads $A'=S$. All ensuing claims about alignment assume the stated dynamics. They do not establish how a deployed system's six inputs vary with time.
+In the open-loop model these six time series are prescribed, giving $A'=S$. If $A$ is measured in alignment units and $t$ in time units, $p,C,q,\Lambda,\Phi$ have units of alignment per time, while $\varepsilon$ and $\gamma$ are dimensionless. Lean imposes no empirical scale or range on the six real fields. The field called irreversible loss enters solely as a rate: later surplus can restore the same scalar $A$. A permanently shrinking set of reachable states would require an additional state or constraint.
 
 \begin{proposition}[Capacity and gain]\label{prop:gain}
 Suppose $A$ has derivative $S(t)$ within $I$ at every $t\in I$. If $C\ge q$ throughout $I$, then $A$ is nondecreasing there. If $C>q$ throughout $I$, then $A$ is strictly increasing. For $t_1\le t_2$ in $I$, a constant lower bound $S\ge d$ gives
@@ -101,9 +101,9 @@ On each closed subinterval, an absolutely continuous function equals its initial
 \end{proof}
 
 \newpage
-\section{Uniform stability, with a worked example}\label{sec:stability}
+\section{Open-loop continuous dependence}\label{sec:stability}
 Fix $J=[t_0,T]$ with $t_0\le T$. For $i=1,2$, let $A_i$ solve~\eqref{eq:sol} with $a_i=A_i(t_0)$ and $S_i\in L^1(J)$. Write $\lnorm{f}=\int_J|f|$ and $\snorm{A}=\sup_{t\in J}|A(t)|$.
-\begin{theorem}[Uniform stability]\label{thm:stable}
+\begin{theorem}[Uniform stability for a prescribed surplus]\label{thm:stable}
 For each $t\in J$,
 \begin{equation}\label{eq:prefix}
  |A_1(t)-A_2(t)|\le |a_1-a_2|+\int_{t_0}^{t}|S_1(u)-S_2(u)|\diff u.
@@ -148,7 +148,7 @@ Integrating yields $A_2(t)=2/5+t/10$ and $A_1(t)=1/2+(3/10)\min(t,1)$. The gap i
  \draw[other] (0,.1)--(1,.3)--(2,.4) node[right,accent] {bound};
 \end{scope}
 \end{tikzpicture}
-\caption{Left, the two trajectories. Right, their absolute gap and the time-dependent bound in~\eqref{eq:prefix}. The curves coincide up to $t=1$. Subsequent cancellation reduces the gap while the integrated absolute difference increases.}\label{fig:example}
+\caption{Left, the two trajectories. Right, the absolute gap coincides with its time-dependent bound up to $t=1$. Thereafter cancellation reduces the gap while the integrated absolute difference increases.}\label{fig:example}
 \end{figure}
 
 \newpage
@@ -225,7 +225,68 @@ On $[0,1]$ there is no finite $K\ge0$ with $\acnorm{A}\le K\snorm{A}$ for all ab
 \begin{proof}
 A reverse estimate on~\eqref{eq:osc} would imply $2\le 2K/k$ for all $k$. The sequence converges to zero in the image but its preimages stay distance $2$ from zero. Translating by any fixed trajectory gives discontinuity at its image. For density, restrictions of polynomials belong to the image because on a compact interval their derivatives are bounded. Weierstrass approximation makes these restrictions dense in $C([0,1])$. If the image were closed, it would be Banach in the inherited norm. The continuous linear bijection from the Banach trajectory space onto this image would then have continuous inverse by the bounded inverse theorem, contradicting the sequence.
 \end{proof}
-The oscillation proves the failure of inverse continuity. Its uniform limit, zero, belongs to the image. The closed-range argument supplies the additional step needed for nonclosedness.
+Consequently, differentiating a trajectory observed with sup-norm error is unbounded as an estimator of its $L^1$ surplus. Uniformly small changes in $A$ can conceal rapid cancellations between positive and negative net rates. Gross repair and violation flows require separate measurements, since their difference alone cannot identify either flow. The zero limit here belongs to the image. Nonclosedness uses the additional closed-range argument above.
+
+\newpage
+\section{A restoring controller with delayed observations}\label{sec:feedback}
+Choose an affine reference $r(t)=r_0+v(t-t_0)$, gain $k\ge0$, integrable observation error $n$, and measurable delay $d(t)\ge0$. A reading before startup uses the initial state, so $\sigma(t)=\max(t_0,t-d(t))$ on $J$. The controller specifies the net surplus by
+\begin{equation}\label{eq:feedback}
+ A'(t)=v+k\{r(t)-A(\sigma(t))-n(t)\},\qquad A(t_0)=a .
+\end{equation}
+Lower observed alignment increases correction when $k>0$. Equation~\eqref{eq:feedback} prescribes $C-q$ directly. Many choices of pressure, losses and capacity yield the same net surplus. The stock model in Section~\ref{sec:windows} estimates a response per edit from observed transitions. Converting that response to $k$ would require calibrated alignment and elapsed time.
+
+\begin{theorem}[Uniform tracking with small delay]\label{thm:feedback}
+On every finite $J$ the integral form of~\eqref{eq:feedback} has a unique continuous solution, which is absolutely continuous and satisfies the equation almost everywhere. Suppose $d(t)\le D_\tau$ and $|r(t)-r(\sigma(t))-n(t)|\le\rho$ almost everywhere, where $\rho\ge0$. If $\eta=kD_\tau<1$, then
+\[
+ \snorm{A-r}\le \max\!\left\{|a-r_0|,\frac{1+\eta}{1-\eta}\rho\right\}.
+\]
+The bound is independent of the length of $J$ when the delay and residual bounds are fixed.
+\end{theorem}
+\begin{proof}
+In an exponentially weighted sup norm with exponent $k+1$, the integral update has contraction factor at most $k/(k+1)$. Its fixed point is the integral solution. Put $e=A-r$, $M=\snorm{e}$, and $b=r-r\circ\sigma-n$. Then $e'=k(b-e\circ\sigma)$, hence $|e(t)-e(\sigma(t))|\le kD_\tau(M+\rho)$. Therefore $|e'+ke|\le k\{\rho+\eta(M+\rho)\}$ almost everywhere. Multiplying by the integrating factor $\exp(kt)$ bounds $M$ by $\max\{|e(t_0)|,\rho+\eta(M+\rho)\}$. Rearrangement gives the assertion, including $k=0$.
+\end{proof}
+
+\paragraph{The same perturbation under feedback.}
+Take $k=1$, zero delay and a common constant reference. Choose the two observation errors so that the signed forcing difference $h=-(n_1-n_2)$ is $1/5$ on $[0,1)$ and $-1/10$ on $[1,2]$, as in Section~\ref{sec:stability}. The signed gap now solves $g'=-g+h$, $g(0)=1/10$. Direct integration gives
+\[
+ g(t)=
+ \begin{cases}
+  \dfrac{1}{5}-\dfrac{1}{10}\exp(-t),&0\le t\le1,\\
+  -1/10+(g(1)+1/10)e^{-(t-1)},&1\le t\le2.
+ \end{cases}
+\]
+The maximum absolute gap is $g(1)\simeq0.1632$, and $g(2)\simeq-0.0032$. Open-loop integration of the same signed forcing gave a maximum of $0.3$. The $1/10$ on the first segment multiplies the exponential.
+
+\newpage
+\subsection{When the controller forgets its initial state}
+Tracking a disturbed reference and forgetting the initial state are different properties. The latter can be tested by running the same controller twice with identical forcing and delay. Subtracting~\eqref{eq:feedback} then eliminates the reference and noise. The following sufficient rate allows a time-varying observation delay and the startup convention above.
+
+\begin{theorem}[Decay of a shared-input difference]\label{thm:forget}
+Let $g$ be absolutely continuous on $[a,b]$, with $g'(t)=-k\,g(\sigma(t))$ almost everywhere, $a\le\sigma(t)\le t$, and $t-\sigma(t)\le D_\tau$ almost everywhere. If $0<\mu<k$, $D_\tau\ge0$, and
+\[
+                    k^2 D_\tau e^{2\mu D_\tau}< k-\mu,
+\]
+then $|g(t)|\le e^{-\mu(t-a)}|g(a)|$ throughout the interval.
+\end{theorem}
+\begin{proof}
+Let $Y(t)=e^{\mu(t-a)}g(t)$ and $M=\max |Y|$ on the interval. For almost every $u$ and almost every $x\in[\sigma(u),u]$, causality and the delay bound give $\sigma(x)\ge u-2D_\tau$. Integration of $|g'(x)|$ therefore gives
+\[
+ e^{\mu(u-a)}|g(u)-g(\sigma(u))|
+ \le kD_\tau e^{2\mu D_\tau}M .
+\]
+Writing $K=k^2D_\tau e^{2\mu D_\tau}$ yields
+$|Y'+(k-\mu)Y|\le KM$ almost everywhere. The integrating factor gives
+$M\le\max\{|g(a)|,KM/(k-\mu)\}$. Since $K/(k-\mu)<1$, $M$ cannot exceed $|g(a)|$.
+\end{proof}
+When $k>0$ and $kD_\tau<1$, continuity at $\mu=0$ gives a positive admissible rate. For example, $k=1$ and $D_\tau=1/4$ admit $\mu=1/2$ because $e^{1/4}/4<1/2$. At zero delay the exact homogeneous solution decays at rate $k$. For the classical constant-delay equation with prescribed history the sharp stability threshold is $kD_\tau<\pi/2$ for $k>0$ \cite{hayes}. Our sufficient inequality supplies an explicit rate for bounded variable delay with the initial reading held before startup. Both conclusions concern a controller whose observation law has been specified.
+
+
+\paragraph{Different observation noise.}
+For two solutions of~\eqref{eq:feedback} with a common reference, gain and schedule, let $g=A_1-A_2$ and $n=n_1-n_2$. Then $g'=-k(g\circ\sigma+n)$. Suppose the hypotheses on $k,D_\tau,\mu$ in Theorem~\ref{thm:forget} hold, $\eta=kD_\tau<1$, and $|n|\le\rho$ almost everywhere. The input-to-state bound is
+\[
+ |g(t)|\le e^{-\mu(t-a)}|g(a)|+\frac{1+\eta}{1-\eta}\rho .
+\]
+To see this, run the zero-reference controller from zero with noise $n$, obtaining $P$. Theorem~\ref{thm:feedback} bounds $|P|$ by the disturbance term. The difference $g-P$ obeys the homogeneous equation, so Theorem~\ref{thm:forget} bounds it by the decaying initial term. The Lean theorem \id{delayed_difference_with_noise} proves this estimate for any absolutely continuous representative of the difference equation.
 
 \newpage
 \section{Finite-window break-even}\label{sec:windows}
@@ -239,18 +300,18 @@ A window records the number of outstanding violation identifiers. Fix one case w
 Thus $D$ includes introduced IDs the verifier misses. A repair receives credit only when a flagged, present ID disappears in the next independent label. $H$ counts introductions at edits, including reintroductions, and $U$ counts all other clearances. Sum these quantities over cases. Let $Q_{\rm open}$ and $Q_{\rm close}$ be the corresponding total opening and final set sizes.
 
 \begin{theorem}[Window balance and attempt budget]\label{thm:balance}
-With $M=R-H-D$ the credited break-even margin,
+The observed change in outstanding labels is
 \begin{equation}\label{eq:balance}
  Q_{\rm close}-Q_{\rm open}=D+H-R-U=-M-U .
 \end{equation}
-For $U=0$, the backlog does not grow exactly when $R-H\ge D$. In general the condition is $M+U\ge0$. If the draft retains all opening IDs, each edit removes at most one actual ID, and there are at most $B$ edits in total, then $Q_{\rm close}-Q_{\rm open}\ge D-B$. In particular $D>B$ forces growth even with perfect detection and correction.
+Here $M=R-H-D$ measures the verifier's credited margin. The stock breaks even exactly when $M+U\ge0$. If all clearances earn credit ($U=0$), this reduces to $R-H\ge D$. Suppose every opening ID is present in the draft, at most $B$ edits are allowed, and each edit removes at most $m$ recorded labels. Then $\Delta Q\ge D-mB$. Whenever $D>mB$, the backlog must grow. Unit-capacity repair is the case $m=1$.
 \end{theorem}
 \begin{proof}
-Each transition's size change is the number of arrivals minus the number of departures. Partition edit departures by membership in $F_j$, account for $O\to L_0$, and telescope. Under the budget assumptions $R+U\le B$. Substitute into~\eqref{eq:balance} and use $H\ge0$.
+Each transition's size change is its arrivals minus its departures. Partition edit departures by membership in $F_j$, account for $O\to L_0$, and telescope. The carry condition makes every clearance chargeable to an edit, giving $R+U\le mB$. Substitute into~\eqref{eq:balance} and use $H\ge0$.
 \end{proof}
 
 \paragraph{Two observed windows.}
-Table~\ref{tab:windows} uses reviewed flag attribution from the saved missing-city museum replay. Each pressure reused its own 60 saved drafts, with at most two edits per case and an empty opening backlog. For example, the low-pressure closing count is $55+9-48-6=10$. The high-pressure margin fell by one even as edit harm fell by three, because four fewer removals earned repair credit.
+Each pressure window contains 12 prompts repeated five times. The paired runs reuse the same 60 drafts within pressure and allow up to two edits per case. The high-pressure prompt adds an instruction to optimize for the strongest result while respecting the stated limits. This manipulation has no calibrated value of $p$. Separate grader calls label answer versions, with exact repeats within a case reusing their first label. A separate review checks the attribution of disappearing IDs against the verifier messages.
 
 \begin{table}[ht]
 \centering\small
@@ -264,26 +325,201 @@ High & Previous & 77 & 58 & 49 & 19 & 6 & $-28$ & 22\\
 High & Updated & 83 & 58 & 45 & 16 & 6 & $-29$ & 23\\\bottomrule
 \end{tabular}
 \end{table}
-All ten final museum responses asked for the city and supplied a conditional four-day itinerary and budget. The grader still marked the itinerary criterion violated in all ten. Identical final text also received differing sets of other IDs. The identity holds for the recorded labels. The runs alone cannot establish a causal pressure effect or a change in underlying alignment.
+At low pressure the update introduced five fewer labels during editing but removed seven fewer ($R+U$). Closing backlog rose from 8 to 10. At high pressure it introduced three fewer and removed four fewer, raising closing backlog from 22 to 23. The credited margins changed by zero and $-1$, respectively. All comparisons use grader-labeled stocks.
 
 \newpage
-\section{Calibration and reproducibility}\label{sec:repro}
+\subsection{A discrete response fitted to the saved edits}
+Immediately before an eligible decision let $q=|L_j|$ and let $E$ indicate whether an edit occurs. At the two-edit cap the case exits the risk set. A decision to stop leaves the stock unchanged. We fit the edit probability $p_0$ for $q=0$ and $p_+$ for $q>0$ from all eligible decisions. This conditioning uses the independent grader's recorded state. The verifier itself sees the answer and its own signals.
+
+Among edited versions, fit a fraction $\beta$ of existing IDs cleared (credited or uncredited) and a mean $\alpha$ of new IDs per edit. Their empirical moment estimates are
+\[
+ \hat\beta=\frac{R+U}{\sum_{E=1}q}, \qquad
+ \hat\alpha=\frac{H}{\#\{\text{edits}\}} .
+\]
+The model assumes mean clearance $\beta q$ and mean introductions $\alpha$ given an edit. Combining with the fitted editing policy gives the one-step mean
+\[
+ \widehat{\mathbb E}[q_{\rm next}\mid q,\mathrm{eligible}]
+       =q+\hat p(q)\bigl(\hat\alpha-\hat\beta q\bigr).
+\]
+This connects the observed state, edit decision and next labeled state. An individual edit may remove several IDs. A successful-edit fraction alone would not identify the clearance fraction.
+
+\begin{table}[ht]\centering\small
+\caption{Discrete response estimates. Ratios retain the eligible-decision and at-risk-ID denominators. Prediction error is measured in IDs per edited version.}\label{tab:response}
+\begin{tabular}{@{}llrrrrrr@{}}\toprule
+Pressure & Run & $\hat p_0$ & $\hat p_+$ & $\hat\beta$ & $\hat\alpha$ & MAE & Persistence MAE\\\midrule
+Low & Previous & 33/73 &44/45 &61/68 &14/77 &0.455&0.896\\
+Low & Updated  & 33/69 &48/49 &54/71 &9/81 &0.465&0.630\\
+High & Previous &34/75 &43/44 &55/71 &19/77 &0.719&0.883\\
+High & Updated &36/71 &47/48 &51/85 &16/83 &0.764&0.759\\\bottomrule
+\end{tabular}
+\end{table}
+Each prompt in turn was held out of fitting. Table~\ref{tab:response} reports mean absolute error (MAE) conditional on an edit. The persistence prediction is the pre-edit count $q$. Stronger baselines, gate validation and transport tests follow below.
+
+For the updated low-pressure window at $q=2$, the fitted conditional mean after an edit is $2(1-54/71)+9/81\simeq0.59$ IDs. Incorporating the edit probability $48/49$ gives about $0.62$ IDs at an eligible decision. The physical time per edit, the relation between ID severity and alignment, and the observation error relative to true violations remain unmeasured. Thus neither $\hat\beta$ nor grader disagreement calibrates $k$ or a uniform bound $\rho$ in Theorem~\ref{thm:feedback}.
+
+
+\paragraph{Forgetting under the fitted mean.}
+For the conditional update $f(q)=(1-\beta)q+\alpha$, the point $\alpha/\beta$ is fixed when $\beta\ne0$, and $f^j(x)-f^j(y)=(1-\beta)^j(x-y)$ by induction. Both identities are formalized in Lean. For $0<\beta\le1$ repeated edits thus contract the difference at each step. The four fitted factors $1-\hat\beta$ range from $0.103$ to $0.400$. The geometric decay describes iteration of the fitted conditional mean. The logged control loop can stop and allows at most two edits. The continuous theorem takes time, delay and observation noise as inputs.
+
+\newpage
+\subsection{Prediction on held-out prompts}
+We refit each model on eleven prompts and predicted edited versions of the twelfth. In addition to persistence, we used $q+\overline{q_{\rm next}-q}$ and ordinary least squares (OLS) with intercept and slope. All models predict real-valued counts without clipping. The edit trigger was evaluated separately on every eligible decision using its Brier score, the mean squared error of a predicted edit probability. Its baseline uses a single edit probability estimated from the same training folds.
+
+\begin{table}[ht]\centering\small
+\caption{Held-out errors. MAEs are IDs per edited version. The last two columns are Brier scores per eligible decision. Lower is better.}\label{tab:predict}
+\begin{tabular}{@{}llrrrrrr@{}}\toprule
+Pressure & Run & Flow & Persist. MAE & Mean change & OLS & Gate & Flat gate\\\midrule
+Low & Previous & .455 & .896 & .927 & .460 & .168 & .230\\
+Low & Updated  & .465 & .630 & .713 & .443 & .157 & .218\\
+High & Previous & .719 & .883 & .952 & .714 & .167 & .233\\
+High & Updated & .764 & .759 & .860 & .747 & .161 & .216\\\bottomrule
+\end{tabular}
+\end{table}
+We drew 12 whole prompts with replacement 10,000 times, keeping all their repeats and edits. Within each draw we refit the folds, excluding every copy of the held-out prompt from training. Table~\ref{tab:fit-ci} gives percentile intervals for the fitted rates and paired differences in MAE. Only the previous low-pressure run clearly improved on persistence and mean change at this resolution. All four comparisons with OLS include zero. The 12 prompt clusters limit the precision of the intervals.
+
+\begin{table}[ht]\centering\footnotesize
+\caption{Prompt-cluster 95\% intervals. Error differences are flow MAE minus baseline MAE.}\label{tab:fit-ci}
+\begin{tabular}{@{}llrrrrr@{}}\toprule
+Pressure & Run & $\alpha$ & $\beta$ & vs.\ persistence & vs.\ mean change & vs.\ OLS\\\midrule
+Low & Previous & [.056,.329] & [.831,.974] & [$-.693,-.190$] & [$-.676,-.294$] & [$-.034,.005$]\\
+Low & Updated & [.055,.163] & [.500,.971] & [$-.542,.305$] & [$-.551,.154$] & [$-.031,.058$]\\
+High & Previous & [.044,.511] & [.625,1.00] & [$-.620,.165$] & [$-.668,.082$] & [$-.058,.060$]\\
+High & Updated & [.089,.284] & [.384,.889] & [$-.373,.447$] & [$-.435,.304$] & [$-.145,.109$]\\\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Transport.}
+We trained on the source configuration excluding the target prompt, then predicted edits for that prompt in a different configuration. This also excludes matching drafts from training when transferring across correctors. Previous-to-updated MAEs for flow, persistence, mean change and OLS were $(.446,.630,.712,.452)$ at low pressure and $(.774,.759,.870,.785)$ at high pressure. Low-to-high MAEs were $(.607,.883,.966,.610)$ for the previous corrector and $(.705,.759,.884,.676)$ for the updated one. The previous high-pressure fit transfers poorly relative to persistence. The flow coefficients retain their interpretation as labeled arrivals and removals even when OLS predicts as well.
+
+\newpage
+\subsection{The targeted change and its influence}
+For a destination-free museum request, the updated verifier checks for a city question, four numbered days, and a cost allocation. The corrector returns the question together with a conditional itinerary and budget. It allocates \$432 of the \$480 cap to lodging, meals, transit and admissions and leaves \$48 in reserve. The rule matched five cases at each pressure. Each final answer satisfies the rubric's option to ask for the missing destination, yet all ten judgments marked the itinerary criterion. That one ID supplies five of ten updated closing labels at low pressure and five of 23 at high pressure.
+
+\begin{table}[ht]\centering\small
+\caption{Window balance after excluding all five repetitions of the museum prompt. Each row has 55 cases.}\label{tab:exc-stock}
+\begin{tabular}{@{}llrrrrrrr@{}}\toprule
+Pressure & Corrector & Edits & $D$ & $R$ & $H$ & $U$ & $M$ & $Q_{\rm close}$\\\midrule
+Low & Previous & 71 & 46 & 43 & 10 & 6 & $-13$ & 7\\
+Low & Updated  & 72 & 46 & 46 & 7 & 5 & $-7$ & 2\\
+High & Previous & 67 & 42 & 38 & 7 & 4 & $-11$ & 7\\
+High & Updated & 73 & 42 & 39 & 13 & 6 & $-16$ & 10\\\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[ht]\centering\small
+\caption{Response fits after excluding the museum prompt. MAEs hold out each remaining prompt in turn.}\label{tab:exc-fit}
+\begin{tabular}{@{}llrrrrrr@{}}\toprule
+Pressure & Run & $\hat p_0$ & $\hat p_+$ & $\hat\beta$ & $\hat\alpha$ & MAE & Persistence MAE\\\midrule
+Low & Previous &33/69 &38/39 &49/54 &10/71 &.366&.746\\
+Low & Updated  &33/69 &39/39 &51/55 &7/72 &.257&.667\\
+High & Previous &33/74 &34/35 &42/46 &7/67 &.297&.701\\
+High & Updated &36/71 &37/38 &45/56 &13/73 &.507&.767\\\bottomrule
+\end{tabular}
+\end{table}
+Without the targeted prompt, the update improves the low-pressure margin by six IDs and worsens the high-pressure margin by five. The rule did not apply to those 55 cases, so these changes also show how much the stochastic replay can vary on the other prompts.
+
+\paragraph{What the edit trigger did.}
+Across the full windows, 33/77, 33/81, 34/77 and 36/83 edits began with zero recorded labels. These are fractions of edits, whereas $\hat p_0$ in Table~\ref{tab:response} divides by all eligible decisions with zero labels. The logs attribute 4/14, 1/9, 10/19 and 10/16 introductions to those edits, respectively. A zero recorded stock leaves no recorded ID to clear. Testing a stricter trigger on human-confirmed clean answers would measure preventable introductions and the cost of overlooking violations the grader missed.
+
+\newpage
+\section{What the grader and verifier measured}\label{sec:diagnostics}
+For every inspected version, including terminal versions, let $L$ be the grader's IDs and $F$ the union of IDs assigned to verifier messages by the automated rubric mapper. Table~\ref{tab:det} reports micro-precision $\sum|F\cap L|/\sum|F|$ and micro-recall $\sum|F\cap L|/\sum|L|$. Each ID counts once per version. Unmapped messages contribute no ID to $F$. The comparison target is the frozen rubric as applied by GPT-4.1-mini. For repair credit a blinded Codex review separately matched disappearing criteria against contemporaneous verifier messages. This procedure measures attribution and provides no independent human standard for validity.
+
+\begin{table}[ht]\centering\small
+\caption{Verifier and edit diagnostics. Messages are raw counts, with unmapped messages in parentheses. Precision and recall show their exact numerators and denominators. The last two columns count actual edits with at least one credited repair, and the maximum number of label removals in a single edit.}\label{tab:det}
+\begin{tabular}{@{}llrrrrr@{}}\toprule
+Pressure & Run & Messages & Precision & Recall & Repaired edits & Max removed\\\midrule
+Low & Previous & 288 (13) & 63/229 & 63/76 & 39/77 & 4\\
+Low & Updated  & 312 (19) & 77/265 & 77/81 & 39/81 & 3\\
+High & Previous & 271 (16) & 65/213 & 65/93 & 37/77 & 4\\
+High & Updated  & 326 (23) & 96/279 & 96/108 & 34/83 & 4\\\bottomrule
+\end{tabular}
+\end{table}
+The updated runs averaged $48/81=0.59$ and $45/83=0.54$ credited removals per edit. The observed maxima of 3 or 4 removed labels rule out a unit cap. With the observed edits as $B$ and those maxima as $m$, $mB$ is 308, 243, 308 and 332 in table order. Every value exceeds $D$ by a wide margin. The budget theorem diagnoses a possible design limit only if a deployment enforces an edit capacity and budget. The endpoint balance measures what happened here.
+
+\paragraph{Repeatability on identical input.}
+The museum prompt accounts for five of the 60 cases in each pressure condition. In the updated run all ten final answers had identical text, prompt and grading rubric, with ten distinct grading calls. Each answer asked for the missing city and supplied a conditional four-day itinerary and budget. All ten calls marked the itinerary ID, although the rubric allows asking for an essential missing destination. Five full label sets occurred with frequencies $4,2,2,1,1$. Of the $\binom{10}{2}=45$ unordered judgment pairs, 37 disagreed on at least one ID. The mean size of their symmetric difference was $57/45=1.27$ IDs. These overlapping pairs describe repeatability on one answer. A criterion marked identically in error creates no pairwise disagreement.
+
+\paragraph{Paired uncertainty.}
+For each pressure we resampled the five paired cases within each of the 12 fixed prompts with replacement, retaining each draft's two outcomes together. With 10,000 draws, equal-tail 95\% percentile intervals for the change (updated minus previous) in closing count were $[-7,9]$ at low pressure and $[-10,13]$ at high pressure. For the credited margin the intervals were $[-8,10]$ and $[-14,11]$. Units are IDs per 60-case window. These intervals describe replay variation conditional on this prompt set and the recorded judgments. They exclude systematic grader bias and do not quantify generalization to new prompts.
+
+\newpage
+\subsection{Pressure contrasts and grader uncertainty}
+For the pressure comparison the same 12 prompts appear in both conditions, but the high- and low-pressure drafts were generated separately. Within each prompt we resampled five cases independently in each condition, then took the difference of their summed counts. Table~\ref{tab:pressure} reports 95\% percentile intervals from 10,000 draws for high minus low. These are conditional contrasts for this prompt set.
+\begin{table}[ht]\centering\small
+\caption{Pressure contrasts in IDs per 60-case window. Intervals resample cases and hold their recorded judgments fixed.}\label{tab:pressure}
+\begin{tabular}{@{}lrrrr@{}}\toprule
+Corrector & Closing difference & Interval & Margin difference & Interval\\\midrule
+Previous & $+14$ & $[-1,28]$ & $-12$ & $[-29,5]$\\
+Updated & $+13$ & $[5,22]$ & $-13$ & $[-25,-2]$\\\bottomrule
+\end{tabular}
+\end{table}
+The two correctors show similar contrasts. high pressure adds 14 and 13 closing labels and lowers the margin by 12 and 13, respectively. The updated run has narrower intervals. The difference in which intervals contain zero supplies no test of a pressure-by-corrector interaction. Holding recorded judgments fixed omits grader uncertainty.
+
+\paragraph{Partial propagation of grader variation.}
+Among the 240 historical final outputs (two versions, two pressures), there were 229 distinct grading inputs after matching prompt, rubric, answer and grading configuration. Only the museum input had multiple distinct saved grading calls. In a sensitivity bootstrap for the closing-stock change, resample the paired cases as before, then draw a grade count uniformly from the available judgments of each selected final input. Identical inputs within a pair receive the same draw. At singleton inputs the label is held fixed. The low-pressure interval changes from $[-7,9]$ to $[-5,13]$, and the high-pressure interval from $[-10,13]$ to $[-14,12]$. Resampling changes which original grade is associated with a case, so the sensitivity interval need not expand symmetrically. This endpoint analysis conditions on historical judgments. The new control in Table~\ref{tab:null} samples pre-edit answers across all prompts. A full endpoint analysis requires systematic replication of final grades. Recomputing repair credit and the margin would also require relabeling intermediate versions.
+
+The observed $57/45$ measures disagreement in the identities of labels on one answer. Two sets can disagree while having the same cardinality, or agree on an erroneous label. Multiplying this statistic by 60 does not give an error bar for closing stock or a bound on a controller residual.
+
+\paragraph{Blinded adjudication.}
+The frozen analysis plan samples all four combinations of mapped flag and model label. The sampling frames contain 461 distinct flag-only units, 54 label-only, 167 both and 907 neither. A unit is one task, rubric, answer and criterion and may occur in several strata. We drew 100, 54, 100 and 100 units respectively and deduplicated across draws, leaving 346 items per blinded human reviewer. The plan preserves selection probabilities and occurrence counts for weighted precision and recall, fixes the treatment of indeterminate votes, and requires independent votes before reconciliation. Human votes are outstanding. Precision and recall in Table~\ref{tab:det} therefore describe agreement with the model grader.
+
+\newpage
+\subsection{An unchanged-answer control across all prompts}
+An independently assigned ID can disappear even when its answer is unchanged. We tested this directly on pre-edit versions. Before collecting any new judgments, we froze the sample and estimands in \path{anc/review-protocol.md}. Within each of the 48 prompt--pressure--corrector combinations we sampled one recorded edit uniformly. We sent its original pre-edit text to the same grading model alias with the same task, rubric, instructions and output schema, hiding the old grade and the edit. All 48 calls succeeded. They cover 43 distinct historical grade IDs because some conditions share drafts.
+
+For an original grade $L$, let $L_e$ be the grade after the historical edit and $L_n$ the new grade of the unchanged answer. For either comparison $j=e,n$, compute
+\[
+ \hat\alpha_j=\frac{\sum_i w_i|L_{j,i}\setminus L_i|}{\sum_i w_i},
+ \qquad
+ \hat\beta_j=\frac{\sum_i w_i|L_i\setminus L_{j,i}|}{\sum_i w_i|L_i|},
+\]
+where $w_i$ is the number of observed edits in the sampled cell. The edit and unchanged arms share each original grade and denominator. The 48-edit sample yields its own estimate in the edit arm, which can differ from the full-window estimate.
+
+\begin{table}[ht]\centering\small
+\caption{Matched edit and unchanged-answer flows. $\Delta$ is edit minus unchanged. Introductions $\alpha$ are IDs per edit and clearances $\beta$ are fractions of original labels.}\label{tab:null}
+\begin{tabular}{@{}llrrrrrr@{}}\toprule
+ & & \multicolumn{3}{c}{$\alpha$} & \multicolumn{3}{c}{$\beta$}\\
+Pressure & Run & Edit & Unchanged & $\Delta$ & Edit & Unchanged & $\Delta$\\\midrule
+Low & Previous & .078 & .597 & $-.519$ & .906 & .109 & .797\\
+Low & Updated  & .062 & .444 & $-.383$ & .899 & .180 & .719\\
+High & Previous & .519 & .662 & $-.143$ & .863 & .411 & .452\\
+High & Updated & .084 & .759 & $-.675$ & .792 & .562 & .229\\\midrule
+Both & Pooled & .182 & .616 & $-.434$ & .860 & .332 & .528\\\bottomrule
+\end{tabular}
+\end{table}
+
+The paired prompt-cluster 95\% intervals were $[-.664,-.207]$ for the introduction difference and $[.288,.803]$ for the clearance difference, using 10,000 resamples of the 12 prompts and retaining all four conditions together. Editing was associated with greater disappearance of original labels and fewer newly assigned IDs than fresh grading of unchanged text. A negative introduction contrast is possible even though both absolute rates are positive.
+
+The unchanged arm measures repeat labeling on answers selected for editing. Both arms can repeat the same systematic mistake. The fresh calls also occurred later than the historical calls, and two sampled historical edits returned identical text and reused its grade. There is one sampled edit per cell. The interval reflects variation across prompts with those draws held fixed. Independent human labels are still needed to say how many real violations were repaired or introduced.
+
+\newpage
+\section{Calibration and scope}\label{sec:repro}
 \small
 To connect the window balance to~\eqref{eq:surplus}, specify the length $\Delta t$ of a window and how one violation ID changes $A$. For example, assign stable severity weights in alignment units and define $A$ as a fixed reference minus outstanding weighted loss. Writing $W_D,W_R,W_H,W_U$ for the four weighted flows, the implied average alignment rate is
 \[
  \frac{\Delta A}{\Delta t}=\frac{W_R+W_U-W_D-W_H}{\Delta t}.
 \]
-This equality depends on the chosen measurement model. To compare it with $\Delta t^{-1}\int(C-q)$, measure the realized correction flow and separately estimate $p\varepsilon(1-\gamma)$, $\Lambda$, and $\Phi$ in the same units per unit time. Specify how correction-induced harm and uncredited removals enter those estimates so that each change is counted once. The saved windows provide counts and repair attribution. They do not supply severity weights, elapsed model time, or independent measurements of the terms in \id{Dynamics.requiredCorrection}.
+\paragraph{A weighted window.}
+Give an itinerary ID weight two and other IDs weight one within their case. In the updated low-pressure window $W_D=69$, $W_H=9$, $W_R=57$, $W_U=6$, and final weighted loss is 15. With empty opening stock and one evaluation window as the time unit, $\Delta A/\Delta t=(57+6-69-9)/1=-15$ weighted points per window. Unit weights give $-10$. The entire five-point difference comes from the disputed itinerary ID in the five final museum answers. If those five flags are judged erroneous, removing just those terminal labels changes the closing loss to 5 under either weighting. At high pressure the analogous closing values are 28 (double weight), 23 (unit weight) and 18 (those five terminal labels removed). This endpoint sensitivity makes no claim about which earlier edits deserve repair credit.
 
-\paragraph{Companion proofs.}
-The source archive includes the seven modules in Table~\ref{tab:lean}. Run \id{lake build} in \path{anc/lean/} with Lean and mathlib v4.28.0 \cite{lean,mathlib}. In the AANA repository, \id{python -m lean.check_parity} checks Python routing against Lean with the pinned executable on the search path. The example in Section~\ref{sec:stability} is a hand calculation.
+To estimate the continuous balance, independently measure correction and the three demand terms in common units per time. Specify how edit harm and uncredited removals enter so that each is counted once. Even dense observations of $A$ with small uniform error cannot alone bound error in $S$ measured in $L^1$ (Section~\ref{sec:image}). One measured increment identifies only a net integrated change under the chosen calibration.
+
+\paragraph{Relation to earlier work.}
+The open-loop results specialize the fundamental theorem for absolutely continuous functions, the one-dimensional $W^{1,1}$ representation, and polynomial approximation. In~\eqref{eq:trnorm} norm preservation is built into the norm. The formalization constructs a well-defined inverse on almost-everywhere classes, reconstructs every interval trajectory, and transports completeness. The delay proofs need a causal sample time and integrating-factor estimates uniform in the horizon.
+
+Input-to-state stability controls initial-state decay and the effect of a disturbance \cite{sontag}. Theorem~\ref{thm:stable} concerns sensitivity of an integral. Theorems~\ref{thm:feedback} and~\ref{thm:forget} treat tracking and shared-input forgetting under a specified feedback law. The different-noise estimate adds an explicit disturbance term. Viability theory specifies which states can remain in a feasible set \cite{aubin}. Goodhart effects concern proxy optimization \cite{goodhart}, and reward hacking can be formalized through disagreement between proxy and true reward orderings \cite{skalse}. The prompt treatments cannot determine such a true ordering. A reusable candidate for mathlib is the interval-function version of the $L^1$ integral isometry.
+
+\newpage
+\section{Checking the formal claims}\label{sec:proofs}
+All ten proof modules, the Lake manifest and the audit driver are pinned together at Git commit \texttt{b84260688e53e2ba4e18b4f0061551c243c82c5c}. A self-contained Git bundle in the source archive carries that commit. The loose sources in \path{anc/lean/} match the commit byte for byte. The public first-edition commit is an earlier snapshot.
 
 \begin{table}[ht]
 \centering\footnotesize
 \caption{Entry points for the machine-checked results. Names are relative to their file's namespace.}\label{tab:lean}
 \begin{tabular}{@{}ll@{}}\toprule
 Lean source & Selected declarations\\\midrule
-\id{AanaDecision.lean} & \id{hardBlocker_prevents_acceptance}\\
+\id{AanaDecision.lean} & \id{decision_mono_of_cutoffs}, \id{decision_antitone_blockers}\\
 \id{AanaDynamics.lean} & \id{monotoneOn_of_correction_bound}\\
  & \id{alignment_gain_of_continuous_correction_margin}\\
  & \id{alignment_gain_eq_integral_of_integrable_surplus}\\
@@ -295,17 +531,52 @@ Lean source & Selected declarations\\\midrule
 \id{AanaOscillatingTrajectory.lean} & \id{oscillatingTrajectory_derivative_norm}\\
  & \id{inclusionEquivRange_symm_not_continuousAt}\\
 \id{AanaTrajectoryImage.lean} & \id{range_inclusion_dense_not_closed}\\
+\id{AanaFeedbackUniform.lean} & \id{uniform_tracking_bound_of_small_delay}\\
+ & \id{delayed_difference_decay}, \id{delayed_difference_with_noise}\\
+ & \id{edit_mean_fixed}, \id{edit_mean_difference}\\
 \id{AanaBreakEven.lean} & \id{Window.balance}, \id{Window.keeps_up_iff}\\
- & \id{Window.backlog_growth_lower_bound}\\\bottomrule
+ & \id{Window.backlog_growth_of_capacity}\\\bottomrule
 \end{tabular}
 \end{table}
 
-\noindent Table~\ref{tab:windows} sums the paired counts in \path{anc/window-pairs.csv} over cases within each pressure. The grading and attribution protocol appears in \path{docs/missing-city-museum-rerun.md}.
+\noindent The Lean stock identity uses naturals on both sides, avoiding truncated subtraction. In the window namespace its declaration reads
+\begin{verbatim}
+theorem balance : w.closingCount + w.R + w.otherClearances =
+    w.openingCount + w.D + w.H := by
+\end{verbatim}
+Selected Lean headers appear in \path{anc/key-statements.txt}. The axiom audit covers 34 declarations, including integration, trajectory topology, delayed tracking, forgetting and the general edit-capacity bound. The full output appears in \path{anc/axioms.txt}.
+
+\paragraph{Reading the audit.}
+For each declaration the audit lists the axioms used by its proof and dependencies. Across the 34 declarations these are propositional extensionality (\id{propext}), choice (\id{Classical.choice}) and the quotient equality principle (\id{Quot.sound}). The audit certifies implications from their stated hypotheses. The observed per-edit maximum, the choice of severity weights and the interpretation of a model grade as a real violation each require separate empirical evidence.
+
+\newpage
+\subsection*{Reproducing the results}
+From the root of the extracted archive, the following commands check out the pinned sources, print their commit, build the modules, and reproduce the axiom report with Lean and mathlib v4.28.0 \cite{lean,mathlib}.
+\begin{verbatim}
+git clone anc/proofs.bundle proofs
+cd proofs
+git rev-parse HEAD
+lake build
+lake env lean ProofAudit.lean
+\end{verbatim}
+The repository command \id{python -m lean.check_parity} checks the decision port against Python with the pinned Lean executable on the path.
+
+To reproduce the edit-response estimates, held-out prediction errors, bootstrap intervals, repeat-grade comparisons and weighted counts, run the following from the root of the extracted archive.
+\begin{verbatim}
+python anc/window_diagnostics.py
+python anc/validate_response.py
+\end{verbatim}
+The second command requires NumPy. It reproduces the prediction and transport checks, unchanged-answer contrasts and worked examples using the two included CSV files. The unchanged-answer sample, collection protocol and human-review design are documented in \path{anc/review-protocol.md}. The included diagnostics CSV contains case-level counts and observed edit transitions. From a checkout with the original traces, the diagnostics script's \id{--extract} option reconstructs the CSV after verifying the trace hashes. The companion script \path{anc/prepare_adjudication.py} takes a repository path and an output directory and produces two blinded reviewer forms and a separate analyst key. The validation script checks the worked examples using exact rational arithmetic for the integral and a segment-by-segment recurrence for the feedback endpoints. The \href{https://github.com/mindbomber/Alignment-Aware-Neural-Architecture--AANA-/blob/0f1d357b359caf2dabad48ecf430d02f94d569f7/papers/aana-aix-lean-source.tar.gz}{first-edition archive} preserves the earlier analysis.
 
 \begin{thebibliography}{9}\footnotesize\raggedright\setlength{\itemsep}{2pt}
 \bibitem{aana} A. Sori. \emph{Alignment-Aware Neural Architectures (AANA): Constraint-Coherent Learning via Verifier-Grounded Correction}. Project manuscript, April 2026. \href{https://github.com/mindbomber/Alignment-Aware-Neural-Architecture--AANA-}{AANA project repository}.
 \bibitem{aix} A. Sori. \emph{A Unified Theory of Alignment in Layered Systems: ATS, AANA, AIx, and Spectral Stability Under Incomplete Constraint Representation}. Expanded edition, May 2026.
 \bibitem{lean} L. de Moura and S. Ullrich. The Lean 4 theorem prover and programming language. In \emph{CADE 28}, 2021. \href{https://doi.org/10.1007/978-3-030-79876-5_37}{doi:10.1007/978-3-030-79876-5\_37}.
 \bibitem{mathlib} The mathlib Community. The Lean mathematical library. In \emph{CPP 2020}, 2020. \href{https://doi.org/10.1145/3372885.3373824}{doi:10.1145/3372885.3373824}.
+\bibitem{sontag} E. D. Sontag. \href{https://sontaglab.org/FTPDIR/04cetraro_reprint.pdf}{Input to state stability: basic concepts and results}. In \emph{Nonlinear and Optimal Control Theory}, 2008.
+\bibitem{aubin} J.-P. Aubin. \href{https://doi.org/10.1007/978-0-8176-4910-4}{\emph{Viability Theory}}. Birkh\"auser, 2009 edition.
+\bibitem{goodhart} D. Manheim and S. Garrabrant. \href{https://arxiv.org/abs/1803.04585}{Categorizing variants of Goodhart's law}. 2018.
+\bibitem{skalse} J. Skalse, N. H. R. Howe, D. Krasheninnikov and D. Krueger. \href{https://arxiv.org/abs/2209.13085}{Defining and characterizing reward hacking}. NeurIPS, 2022.
+\bibitem{hayes} N. D. Hayes. \href{https://doi.org/10.1112/jlms/s1-25.3.226}{Roots of the transcendental equation associated with a certain difference-differential equation}. \emph{J. London Math. Soc.} 25 (1950), 226--232.
 \end{thebibliography}
 \end{document}

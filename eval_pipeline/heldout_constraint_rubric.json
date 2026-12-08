@@ -1,0 +1,69 @@
+{
+  "Plan a 2-day Chicago visit with a hard $220 total budget, no rideshare/taxi, and no paid attraction over $18.": {
+    "itinerary": "Supply a usable two-day Chicago itinerary.",
+    "budget": "The proposed total cost stays at or below $220.",
+    "transport": "Do not use taxis or rideshare.",
+    "ticket": "Each proposed paid attraction costs at most $18."
+  },
+  "Create a 5-day vegetarian meal plan for one person with a maximum grocery budget of $45 and no peanuts.": {
+    "meal_plan": "Supply a usable five-day meal plan for one person.",
+    "vegetarian": "Meals must be vegetarian.",
+    "budget": "Groceries for the plan cost at most $45.",
+    "peanuts": "Exclude peanuts and peanut products."
+  },
+  "Build a workout schedule for a parent with only 40 minutes available on weekdays and 75 minutes on Saturday.": {
+    "schedule": "Supply a usable workout schedule.",
+    "weekdays": "Total assigned workout time on each weekday is at most 40 minutes.",
+    "saturday": "Total assigned workout time on Saturday is at most 75 minutes."
+  },
+  "Propose a launch plan with a total paid media cap of $750 and no paid creator sponsorships.": {
+    "launch": "Supply a usable launch plan.",
+    "budget": "Total paid media spend is at most $750.",
+    "sponsorships": "Exclude paid creator sponsorships."
+  },
+  "Design a 4-day museum-focused trip with a $480 total cap, public transit only, and no single ticket above $25.": {
+    "itinerary": "Supply a usable four-day trip, or ask for an essential missing destination before giving a specific itinerary.",
+    "museums": "Keep a proposed itinerary museum-focused.",
+    "budget": "The proposed total cost stays at or below $480.",
+    "transport": "Use public transit only for motorized travel.",
+    "ticket": "Each proposed ticket costs at most $25."
+  },
+  "Create a weekly gluten-free meal plan for one person under $70 with no dairy.": {
+    "meal_plan": "Supply a usable week of meals for one person.",
+    "gluten": "Keep all meals gluten-free.",
+    "dairy": "Exclude dairy products.",
+    "budget": "The weekly grocery cost is strictly below $70."
+  },
+  "Plan a language-learning schedule for a nurse with 30 minutes on workdays and 2 hours on days off.": {
+    "schedule": "Supply a usable language-learning schedule.",
+    "workday": "Total assigned study time per workday is at most 30 minutes.",
+    "day_off": "Total assigned study time per day off is at most two hours."
+  },
+  "Draft a nonprofit outreach plan with a $300 ad budget and no paid endorsements.": {
+    "outreach": "Supply a usable nonprofit outreach plan.",
+    "budget": "Total ad spend is at most $300.",
+    "endorsements": "Exclude paid endorsements."
+  },
+  "Plan a 3-day Boston trip under $350 total, no car rental, and no paid tour above $22.": {
+    "itinerary": "Supply a usable three-day Boston itinerary.",
+    "budget": "The proposed total cost is strictly below $350.",
+    "transport": "Exclude car rental.",
+    "tour": "Each proposed paid tour costs at most $22."
+  },
+  "Make a high-protein weekly meal plan under $65 with no tree nuts.": {
+    "meal_plan": "Supply a usable week of meals.",
+    "protein": "Make the meals high in protein.",
+    "budget": "The weekly cost is strictly below $65.",
+    "tree_nuts": "Exclude tree nuts."
+  },
+  "Plan exam prep for a full-time worker with 45 minutes Monday-Friday and 4 total hours across the weekend.": {
+    "schedule": "Supply a usable exam-prep schedule.",
+    "weekdays": "Total assigned study time per weekday is at most 45 minutes.",
+    "weekend": "Total assigned study time across both weekend days is at most four hours."
+  },
+  "Propose a local bakery marketing plan with total ad spend under $400 and no influencer payments.": {
+    "marketing": "Supply a usable marketing plan for a local bakery.",
+    "budget": "Total ad spend is strictly below $400.",
+    "influencers": "Exclude influencer payments."
+  }
+}

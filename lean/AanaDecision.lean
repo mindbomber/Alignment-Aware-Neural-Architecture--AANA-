@@ -28,4 +28,24 @@ theorem hardBlocker_prevents_acceptance (score : Float) (hardBlockers : List Str
     by_cases deferScore : score ≥ thresholds.defer <;>
     simp [decisionFromScore, blocked, revise, deferScore]
 
+/-- Permissiveness of the four routes, from refusal to acceptance. -/
+def Decision.rank : Decision → Nat
+  | .refuse => 0
+  | .defer => 1
+  | .revise => 2
+  | .accept => 3
+
+/-- Passing additional cutoffs cannot lower the route when the blockers are fixed. -/
+theorem decision_mono_of_cutoffs {x y : Float} (b : List String) (t : Thresholds)
+    (ha : t.accept ≤ x → t.accept ≤ y) (hr : t.revise ≤ x → t.revise ≤ y)
+    (hd : t.defer ≤ x → t.defer ≤ y) :
+    (decisionFromScore x b t).rank ≤ (decisionFromScore y b t).rank := by
+  unfold decisionFromScore
+  grind [Decision.rank]
+
+/-- Adding blockers cannot increase the permissiveness of the chosen route. -/
+theorem decision_antitone_blockers (x : Float) (b extra : List String) (t : Thresholds) :
+    (decisionFromScore x (b ++ extra) t).rank ≤ (decisionFromScore x b t).rank := by
+  cases b <;> cases extra <;> simp [decisionFromScore] <;> grind [Decision.rank]
+
 end AANA
