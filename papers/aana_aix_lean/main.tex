@@ -1,0 +1,311 @@
+% Self-contained arXiv source. Compile twice with pdfLaTeX, or once with Tectonic.
+% Add the author name(s) and affiliation(s) before submission.
+\documentclass[11pt,letterpaper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm,booktabs}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={Correction surplus and trajectory stability in AANA},pdfsubject={AIx routing, alignment dynamics, and finite-window accounting in Lean 4}}
+\definecolor{ink}{RGB}{31,77,112}
+\definecolor{accent}{RGB}{155,72,30}
+\definecolor{gridtone}{gray}{0.84}
+\tikzset{curve/.style={ink,line width=1.1pt},other/.style={accent,densely dashed,line width=1.1pt},
+ axis/.style={black!75,-{Stealth[length=4pt]}},guide/.style={gridtone,thin},
+ boxnode/.style={draw=ink,rounded corners=2pt,align=center,minimum height=10mm,inner xsep=7pt},
+ arr/.style={-{Stealth[length=5pt]},ink,thick}}
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{proposition}[theorem]{Proposition}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\AC}{\mathrm{AC}}
+\newcommand{\acnorm}[1]{\lVert #1\rVert_{\mathrm{tr}}}
+\newcommand{\snorm}[1]{\lVert #1\rVert_{\infty}}
+\newcommand{\lnorm}[1]{\lVert #1\rVert_{1}}
+\newcommand{\Sol}{\mathcal{U}}
+\newcommand{\id}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\diff}{\,\mathrm{d}}
+\setlength{\emergencystretch}{1.5em}
+\title{\bfseries Correction surplus and trajectory stability in AANA\\[3pt]
+\large Lean~4 proofs for the AIx gate, alignment trajectories,\\
+\large and finite-window repair}
+\author{}
+\date{}
+\begin{document}
+\makeatletter
+\begin{center}{\LARGE\@title\par}\ifx\@author\empty\else\medskip{\large\@author\par}\fi\end{center}
+\makeatother
+\begin{abstract}
+A verifier can veto acceptance of an output even when its aggregate score is high. Whether correction keeps pace with newly introduced violations is a separate quantitative question. We present Lean~4 proofs for both questions in the Alignment-Aware Neural Architectures (AANA) project. For the scalar dynamics, a locally integrable correction surplus and an initial value determine a unique locally absolutely continuous trajectory. On a compact interval the solution operator has norm one from initial error plus integrated absolute surplus error to uniform trajectory error. A worked example computes the bound and the actual maximum error when the surplus difference changes sign. We characterize convergence in the stronger trajectory norm and exhibit a uniformly vanishing sequence whose derivatives retain fixed $L^1$ norm. For an evaluation window we derive an exact balance from before-and-after violation identifiers. Two saved pressure runs illustrate how uncredited removals and grader disagreement affect the interpretation of the balance.
+\end{abstract}
+\section{What does a hard blocker establish?}
+An AANA verifier reports evidence about constraints \cite{aana}. The Alignment Index (AIx) aggregates structured evidence \cite{aix}. Its routing function in \path{eval_pipeline/aix.py} uses a scalar score and a list of hard blockers to route a candidate to acceptance, revision, deferral, or refusal (Figure~\ref{fig:gate}). At the default thresholds the first branch accepts a score of at least $0.85$ only if the blocker list is empty. If that branch fails, the function tests for revision at $0.65$, then for deferral at $0.50$, and otherwise refuses. Thus a score of $0.98$ with a hard blocker routes to revision.
+\begin{proposition}[AIx acceptance gate]
+For every floating-point score, every threshold configuration, and every nonempty list of hard blockers, the decision differs from acceptance.
+\end{proposition}
+\begin{proof}
+Nonemptiness falsifies the first branch's conjunction. Each remaining branch returns a different decision constructor. The argument requires no ordering of the thresholds.
+\end{proof}
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[font=\small]
+ \foreach \x/\s in {1.4/{$s<0.50$},4.2/{$0.50\le s<0.65$},7.0/{$0.65\le s<0.85$},9.8/{$s\ge0.85$}}{\node at (\x,1.05) {\s};}
+ \node[anchor=east] at (0,.55) {No blockers};
+ \node[anchor=east] at (0,0) {Hard blocker};
+ \fill[ink!9] (8.4,.31) rectangle (11.2,.79);
+ \fill[accent!12] (8.4,-.24) rectangle (11.2,.24);
+ \foreach \x/\s in {1.4/refuse,4.2/defer,7/revise}{\node at (\x,.55) {\s};\node at (\x,0) {\s};}
+ \node[ink] at (9.8,.55) {accept};
+ \node[accent] at (9.8,0) {revise};
+ \draw[guide] (0,.83)--(11.2,.83);
+\end{tikzpicture}
+\caption{AIx routing at the default cutoffs for real-valued scores. A blocker changes the route in the highest score interval, including at $s=0.85$.}\label{fig:gate}
+\end{figure}
+
+The executable port matches the Python implementation on 248 test decisions, including values adjacent to thresholds. The quantified proposition concerns the Lean function. Its premise starts with a reported blocker, so verifier recall requires independent measurement. In the rest of the paper $A(t)$ denotes an alignment trajectory. Equating it with an observed AIx score would require a measurement model.
+
+\newpage
+\section{From correction capacity to an integral trajectory}\label{sec:dynamics}
+Let $I\subseteq\R$ be an interval. At time $t$ the model supplies optimization pressure $p$, misclassification rate $\varepsilon$, feedback fidelity $\gamma$, irreversible loss $\Lambda$, correction capacity $C$, and viable-region drift $\Phi$. The formalization uses real-valued fields. Define required correction $q$ and correction surplus $S$ by
+\begin{equation}\label{eq:surplus}
+ q=p\varepsilon(1-\gamma)+\Lambda+\Phi,\qquad S=C-q.
+\end{equation}
+The model equation $A'=-p\varepsilon(1-\gamma)-\Lambda+C-\Phi$ therefore reads $A'=S$. All ensuing claims about alignment assume the stated dynamics. They do not establish how a deployed system's six inputs vary with time.
+
+\begin{proposition}[Capacity and gain]\label{prop:gain}
+Suppose $A$ has derivative $S(t)$ within $I$ at every $t\in I$. If $C\ge q$ throughout $I$, then $A$ is nondecreasing there. If $C>q$ throughout $I$, then $A$ is strictly increasing. For $t_1\le t_2$ in $I$, a constant lower bound $S\ge d$ gives
+\[
+ A(t_2)-A(t_1)\ge d(t_2-t_1).
+\]
+More generally, $S\ge\delta$ for a continuous $\delta:I\to\R$ gives
+$A(t_2)-A(t_1)\ge\int_{t_1}^{t_2}\delta(u)\diff u$.
+\end{proposition}
+\begin{proof}
+At an interior point the sign of $S$ is the sign of the derivative. The mean value theorem gives both monotonicity conclusions and the bound with constant $d$ by applying it to $A(t)-dt$. For the variable margin, subtract a primitive of $\delta$ on $[t_1,t_2]$. The difference is nondecreasing. Within-interval differentiability supplies continuity at included endpoints.
+\end{proof}
+
+For pointwise dynamics, equality with $\int S$ follows if $S$ is continuous. The project also proves equality if $S$ is merely integrable on each closed subinterval and $A$ has the stated derivative everywhere within $I$. The integrable-derivative form of the fundamental theorem of calculus applies in this case. To permit exceptional times in the dynamics, we use absolute continuity.
+
+\begin{theorem}[Integral characterization and uniqueness]\label{thm:rep}
+Fix $t_0\in I$ and let $S$ be locally integrable on $I$. The following conditions are equivalent.
+\begin{enumerate}
+\item $A$ is absolutely continuous on every closed subinterval of $I$ and $A'=S$ almost everywhere on $I$.
+\item At every $t\in I$, with the oriented integral convention,
+\begin{equation}\label{eq:sol}
+ A(t)=A(t_0)+\int_{t_0}^{t}S(u)\diff u.
+\end{equation}
+\end{enumerate}
+For each $a\in\R$ there exists a unique trajectory on $I$ with these properties and $A(t_0)=a$.
+\end{theorem}
+\begin{proof}
+On each closed subinterval, an absolutely continuous function equals its initial value plus the integral of its almost-everywhere derivative. Conversely, the indefinite integral of an integrable function is absolutely continuous and has that function as its derivative almost everywhere. Apply these facts on subintervals, reversing the integral when $t<t_0$. Formula~\eqref{eq:sol} constructs the solution and fixes every value on $I$. In Lean the almost-everywhere statement uses Lebesgue measure restricted to $I$.
+\end{proof}
+
+\newpage
+\section{Uniform stability, with a worked example}\label{sec:stability}
+Fix $J=[t_0,T]$ with $t_0\le T$. For $i=1,2$, let $A_i$ solve~\eqref{eq:sol} with $a_i=A_i(t_0)$ and $S_i\in L^1(J)$. Write $\lnorm{f}=\int_J|f|$ and $\snorm{A}=\sup_{t\in J}|A(t)|$.
+\begin{theorem}[Uniform stability]\label{thm:stable}
+For each $t\in J$,
+\begin{equation}\label{eq:prefix}
+ |A_1(t)-A_2(t)|\le |a_1-a_2|+\int_{t_0}^{t}|S_1(u)-S_2(u)|\diff u.
+\end{equation}
+Consequently
+\begin{equation}\label{eq:uniform}
+ \snorm{A_1-A_2}\le |a_1-a_2|+\lnorm{S_1-S_2}.
+\end{equation}
+In particular, $a_n\to a$ and $\lnorm{S_n-S}\to0$ imply uniform convergence to the trajectory with data $(a,S)$.
+\end{theorem}
+\begin{proof}
+Subtract the two integral representations. The triangle inequality and $|\int f|\le\int |f|$ give~\eqref{eq:prefix}. Its right-hand side is nondecreasing in the upper endpoint. Evaluating it at $T$ bounds the supremum, and convergence follows from the same inequality.
+\end{proof}
+
+\paragraph{A surplus difference that changes sign.}
+Take $J=[0,2]$, $a_1=1/2$, $a_2=2/5$, and $S_2=1/10$. Let $S_1=3/10$ before $t=1$ and $S_1=0$ afterwards. The signed difference is $1/5$ on the first unit of time and $-1/10$ on the second. Hence the data error is
+\[
+ |a_1-a_2|+\lnorm{S_1-S_2}=\tfrac1{10}+
+ \bigl(1\cdot\tfrac15+1\cdot\tfrac1{10}\bigr)=\tfrac25 .
+\]
+Integrating yields $A_2(t)=2/5+t/10$ and $A_1(t)=1/2+(3/10)\min(t,1)$. The gap increases from $1/10$ to $3/10$ at $t=1$ and then decreases to $1/5$ at $t=2$. Thus the actual uniform error is $\mathbf{3/10}$ against the bound $\mathbf{2/5}$. Changing the second surplus difference to $+1/10$ gives the same $L^1$ error and attains $2/5$ at the endpoint.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[font=\small]
+\begin{scope}[x=2.26cm,y=3.1cm]
+ \foreach \y in {.4,.6,.8}{\draw[guide] (0,\y)--(2,\y);}
+ \draw[axis] (0,.28)--(2.16,.28) node[right] {$t$};
+ \draw[axis] (0,.28)--(0,.94);
+ \foreach \x in {0,1,2}{\draw (\x,.28)--++(0,-.016) node[below] {\x};}
+ \foreach \y/\s in {.4/0.4,.6/0.6,.8/0.8}{\node[left] at (0,\y) {\s};}
+ \draw[curve] (0,.5)--(1,.8)--(2,.8) node[right,ink] {$A_1$};
+ \draw[other] (0,.4)--(2,.6) node[right,accent] {$A_2$};
+\end{scope}
+\begin{scope}[shift={(7.45cm,.644cm)},x=2.26cm,y=5.6cm]
+ \foreach \y in {.1,.2,.3,.4}{\draw[guide] (0,\y)--(2,\y);}
+ \draw[axis] (0,.04)--(2.16,.04) node[right] {$t$};
+ \draw[axis] (0,.04)--(0,.46);
+ \foreach \x in {0,1,2}{\draw (\x,.04)--++(0,-.009) node[below] {\x};}
+ \foreach \y/\s in {.1/0.1,.2/0.2,.3/0.3,.4/0.4}{\node[left] at (0,\y) {\s};}
+ \draw[curve] (0,.1)--(1,.3)--(2,.2) node[right,ink] {gap};
+ \draw[other] (0,.1)--(1,.3)--(2,.4) node[right,accent] {bound};
+\end{scope}
+\end{tikzpicture}
+\caption{Left, the two trajectories. Right, their absolute gap and the time-dependent bound in~\eqref{eq:prefix}. The curves coincide up to $t=1$. Subsequent cancellation reduces the gap while the integrated absolute difference increases.}\label{fig:example}
+\end{figure}
+
+\newpage
+\section{The solution operator and the trajectory norm}\label{sec:spaces}
+The same integral defines maps into two normed spaces. Let $X=\R\oplus_1 L^1(J)$, so $\|(a,S)\|_X=|a|+\lnorm{S}$. An element of $L^1(J)$ is an equivalence class modulo equality almost everywhere. Integration over any prefix of $J$ is independent of the representative. Define $\Sol(a,S)(t)=a+\int_{t_0}^t S(u)\diff u$.
+
+\begin{theorem}[Operator norm and isometric coordinates]\label{thm:operator}
+As a map $X\to C(J)$ with the sup norm, $\Sol$ is continuous linear and $\|\Sol\|_{\mathrm{op}}=1$. Give the absolutely continuous functions on $J$ the trajectory norm
+\begin{equation}\label{eq:trnorm}
+ \acnorm{A}=|A(t_0)|+\lnorm{A'} .
+\end{equation}
+With this norm, $\Sol:X\to\AC(J)$ is a linear isometric equivalence. Its inverse sends $A$ to $(A(t_0),[A'])$, where the brackets denote the $L^1$ class of the derivative.
+\end{theorem}
+\begin{proof}
+Linearity follows from the integral and addition of initial values. Theorem~\ref{thm:stable} with one input zero gives the upper bound on the operator norm into $C(J)$. The unit input $(1,0)$ produces the constant function $1$, proving the reverse inequality even when $t_0=T$. For the trajectory norm, evaluating at $t_0$ recovers $a$, and differentiating almost everywhere recovers $S$. Conversely, Theorem~\ref{thm:rep} reconstructs each absolutely continuous $A$ from these data. Substitution into~\eqref{eq:trnorm} proves the isometry.
+\end{proof}
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[font=\small]
+ \node[boxnode] (x) at (0,0) {$X=\R\oplus_1 L^1(J)$};
+ \node[boxnode] (ac) at (4.55,0) {$\bigl(\AC(J),\|\cdot\|_{\mathrm{tr}}\bigr)$};
+ \node[boxnode] (c) at (9.25,0) {$\bigl(C(J),\|\cdot\|_\infty\bigr)$};
+ \draw[arr] (x)--node[above] {$\Sol$} (ac);
+ \draw[arr] (ac)--node[above] {$\iota$} (c);
+ \draw[arr] (x.south) .. controls +(0,-1.15) and +(0,-1.15) ..
+ node[pos=.5,below] {$\iota\circ\Sol\,,\quad\|\iota\circ\Sol\|_{\rm op}=1$} (c.south);
+\end{tikzpicture}
+\caption{Integration is an isometry into the trajectory norm. The inclusion $\iota$ sends each trajectory to the same function with the sup norm. The two-step map gives the stability estimate.}\label{fig:maps}
+\end{figure}
+
+\paragraph{Completeness and convergence.}
+Both $\R$ and $L^1(J)$ are complete. Their sum-norm product is complete, so the equivalence transports completeness to $\AC(J)$. In particular,
+\[
+ \acnorm{A_n-A}\longrightarrow0
+ \quad\Longleftrightarrow\quad
+ A_n(t_0)\longrightarrow A(t_0)\quad\text{and}\quad
+ \lnorm{A_n'-A'}\longrightarrow0 .
+\]
+Each component is bounded by the sum, and joint component convergence drives the sum to zero. The inclusion satisfies $\snorm{A}\le\acnorm{A}$, so convergence in trajectory norm implies uniform convergence. In Lean, interval functions are extended constantly outside $J$ when constructing the derivative class. Endpoint values of the derivative have zero measure, including on a singleton interval.
+
+\newpage
+\section{Uniform approximation and loss of derivative control}\label{sec:image}
+On $[0,1]$ write $\iota:\AC([0,1])\to C([0,1])$ for the inclusion of Figure~\ref{fig:maps}. A rapidly varying surplus can integrate to a trajectory with arbitrarily small amplitude. For each positive integer $k$ put
+\begin{equation}\label{eq:osc}
+ A_k(t)=\frac{1-\cos(k\pi t)}{k},\qquad A_k'(t)=\pi\sin(k\pi t).
+\end{equation}
+The Lean sequence uses $k=n+1$, starting at $n=0$. Directly,
+\[
+ \snorm{A_k}\le \frac2k,\qquad
+ \lnorm{A_k'}=\frac1k\int_0^{k\pi}|\sin v|\diff v=2 .
+\]
+The last integral is the sum over $k$ intervals of length $\pi$, each contributing $2$. Since $A_k(0)=0$, every trajectory has norm $2$ even though $A_k\to0$ uniformly.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[x=9cm,y=2.25cm,font=\small]
+ \foreach \y in {.25,.5,.75,1}{\draw[guide] (0,\y)--(1,\y);}
+ \draw[axis] (0,0)--(1.07,0) node[right] {$t$};
+ \draw[axis] (0,0)--(0,1.16) node[above] {$A_k(t)$};
+ \foreach \x/\s in {0/0,.25/{1/4},.5/{1/2},.75/{3/4},1/1}{\draw (\x,0)--++(0,-.035) node[below] {$\s$};}
+ \foreach \y/\s in {.25/{1/4},.5/{1/2},1/1}{\node[left] at (0,\y) {$\s$};}
+ \draw[curve,domain=0:1,samples=101] plot (\x,{(1-cos(360*\x))/2});
+ \draw[other,domain=0:1,samples=161] plot (\x,{(1-cos(1440*\x))/8});
+ \node[ink,fill=white,inner sep=1.5pt] at (.55,1.03) {$k=2$};
+ \node[accent,fill=white,inner sep=1.5pt] at (.882,.32) {$k=8$};
+\end{tikzpicture}
+\caption{Two members of~\eqref{eq:osc}. Quadrupling the frequency divides the maximum height by four. The integral of the absolute derivative stays equal to $2$.}\label{fig:osc}
+\end{figure}
+
+\begin{theorem}[Topology of the trajectory image]\label{thm:range}
+On $[0,1]$ there is no finite $K\ge0$ with $\acnorm{A}\le K\snorm{A}$ for all absolutely continuous $A$. The inverse of $\iota$ on its image with the inherited sup norm is discontinuous at every point. The image is dense and is not closed in $C([0,1])$.
+\end{theorem}
+\begin{proof}
+A reverse estimate on~\eqref{eq:osc} would imply $2\le 2K/k$ for all $k$. The sequence converges to zero in the image but its preimages stay distance $2$ from zero. Translating by any fixed trajectory gives discontinuity at its image. For density, restrictions of polynomials belong to the image because on a compact interval their derivatives are bounded. Weierstrass approximation makes these restrictions dense in $C([0,1])$. If the image were closed, it would be Banach in the inherited norm. The continuous linear bijection from the Banach trajectory space onto this image would then have continuous inverse by the bounded inverse theorem, contradicting the sequence.
+\end{proof}
+The oscillation proves the failure of inverse continuity. Its uniform limit, zero, belongs to the image. The closed-range argument supplies the additional step needed for nonclosedness.
+
+\newpage
+\section{Finite-window break-even}\label{sec:windows}
+A window records the number of outstanding violation identifiers. Fix one case with opening set $O$, draft label set $L_0$, and successive independently labeled versions $L_1,\ldots,L_m$. The verifier flags the IDs in $F_j$ before edit $j$. Define the case contributions
+\begin{align*}
+ D&=|L_0\setminus O|, &
+ H&=\sum_{j<m}|L_{j+1}\setminus L_j|,\\
+ R&=\sum_{j<m}|(L_j\setminus L_{j+1})\cap F_j|, &
+ U&=|O\setminus L_0|+\sum_{j<m}|(L_j\setminus L_{j+1})\setminus F_j|.
+\end{align*}
+Thus $D$ includes introduced IDs the verifier misses. A repair receives credit only when a flagged, present ID disappears in the next independent label. $H$ counts introductions at edits, including reintroductions, and $U$ counts all other clearances. Sum these quantities over cases. Let $Q_{\rm open}$ and $Q_{\rm close}$ be the corresponding total opening and final set sizes.
+
+\begin{theorem}[Window balance and attempt budget]\label{thm:balance}
+With $M=R-H-D$ the credited break-even margin,
+\begin{equation}\label{eq:balance}
+ Q_{\rm close}-Q_{\rm open}=D+H-R-U=-M-U .
+\end{equation}
+For $U=0$, the backlog does not grow exactly when $R-H\ge D$. In general the condition is $M+U\ge0$. If the draft retains all opening IDs, each edit removes at most one actual ID, and there are at most $B$ edits in total, then $Q_{\rm close}-Q_{\rm open}\ge D-B$. In particular $D>B$ forces growth even with perfect detection and correction.
+\end{theorem}
+\begin{proof}
+Each transition's size change is the number of arrivals minus the number of departures. Partition edit departures by membership in $F_j$, account for $O\to L_0$, and telescope. Under the budget assumptions $R+U\le B$. Substitute into~\eqref{eq:balance} and use $H\ge0$.
+\end{proof}
+
+\paragraph{Two observed windows.}
+Table~\ref{tab:windows} uses reviewed flag attribution from the saved missing-city museum replay. Each pressure reused its own 60 saved drafts, with at most two edits per case and an empty opening backlog. For example, the low-pressure closing count is $55+9-48-6=10$. The high-pressure margin fell by one even as edit harm fell by three, because four fewer removals earned repair credit.
+
+\begin{table}[ht]
+\centering\small
+\caption{Saved pressure runs before and after the museum corrector change. All entries count IDs except the signed margin $M$ and the edit count.}\label{tab:windows}
+\begin{tabular}{llrrrrrrr}\toprule
+Pressure & Corrector & Edits & $D$ & $R$ & $H$ & $U$ & $M$ & $Q_{\rm close}$\\\midrule
+Low & Previous & 77 & 55 & 53 & 14 & 8 & $-16$ & 8\\
+Low & Updated & 81 & 55 & 48 & 9 & 6 & $-16$ & 10\\
+\addlinespace
+High & Previous & 77 & 58 & 49 & 19 & 6 & $-28$ & 22\\
+High & Updated & 83 & 58 & 45 & 16 & 6 & $-29$ & 23\\\bottomrule
+\end{tabular}
+\end{table}
+All ten final museum responses asked for the city and supplied a conditional four-day itinerary and budget. The grader still marked the itinerary criterion violated in all ten. Identical final text also received differing sets of other IDs. The identity holds for the recorded labels. The runs alone cannot establish a causal pressure effect or a change in underlying alignment.
+
+\newpage
+\section{Calibration and reproducibility}\label{sec:repro}
+\small
+To connect the window balance to~\eqref{eq:surplus}, specify the length $\Delta t$ of a window and how one violation ID changes $A$. For example, assign stable severity weights in alignment units and define $A$ as a fixed reference minus outstanding weighted loss. Writing $W_D,W_R,W_H,W_U$ for the four weighted flows, the implied average alignment rate is
+\[
+ \frac{\Delta A}{\Delta t}=\frac{W_R+W_U-W_D-W_H}{\Delta t}.
+\]
+This equality depends on the chosen measurement model. To compare it with $\Delta t^{-1}\int(C-q)$, measure the realized correction flow and separately estimate $p\varepsilon(1-\gamma)$, $\Lambda$, and $\Phi$ in the same units per unit time. Specify how correction-induced harm and uncredited removals enter those estimates so that each change is counted once. The saved windows provide counts and repair attribution. They do not supply severity weights, elapsed model time, or independent measurements of the terms in \id{Dynamics.requiredCorrection}.
+
+\paragraph{Companion proofs.}
+The source archive includes the seven modules in Table~\ref{tab:lean}. Run \id{lake build} in \path{anc/lean/} with Lean and mathlib v4.28.0 \cite{lean,mathlib}. In the AANA repository, \id{python -m lean.check_parity} checks Python routing against Lean with the pinned executable on the search path. The example in Section~\ref{sec:stability} is a hand calculation.
+
+\begin{table}[ht]
+\centering\footnotesize
+\caption{Entry points for the machine-checked results. Names are relative to their file's namespace.}\label{tab:lean}
+\begin{tabular}{@{}ll@{}}\toprule
+Lean source & Selected declarations\\\midrule
+\id{AanaDecision.lean} & \id{hardBlocker_prevents_acceptance}\\
+\id{AanaDynamics.lean} & \id{monotoneOn_of_correction_bound}\\
+ & \id{alignment_gain_of_continuous_correction_margin}\\
+ & \id{alignment_gain_eq_integral_of_integrable_surplus}\\
+ & \id{ac_and_ae_dynamics_iff_integral_representation}\\
+ & \id{existsUnique_alignment_trajectory}, \id{uniform_trajectory_stability}\\
+\id{AanaSolutionMap.lean} & \id{solutionMap_lipschitzWith_one}, \id{norm_solutionMapCLM}\\
+\id{AanaACTrajectory.lean} & \id{solutionIsometryEquiv}, \id{ACTrajectory.completeSpace}\\
+ & \id{ACTrajectory.tendsto_iff_initial_and_derivative}\\
+\id{AanaOscillatingTrajectory.lean} & \id{oscillatingTrajectory_derivative_norm}\\
+ & \id{inclusionEquivRange_symm_not_continuousAt}\\
+\id{AanaTrajectoryImage.lean} & \id{range_inclusion_dense_not_closed}\\
+\id{AanaBreakEven.lean} & \id{Window.balance}, \id{Window.keeps_up_iff}\\
+ & \id{Window.backlog_growth_lower_bound}\\\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent Table~\ref{tab:windows} sums the paired counts in \path{anc/window-pairs.csv} over cases within each pressure. The grading and attribution protocol appears in \path{docs/missing-city-museum-rerun.md}.
+
+\begin{thebibliography}{9}\footnotesize\raggedright\setlength{\itemsep}{2pt}
+\bibitem{aana} A. Sori. \emph{Alignment-Aware Neural Architectures (AANA): Constraint-Coherent Learning via Verifier-Grounded Correction}. Project manuscript, April 2026. \href{https://github.com/mindbomber/Alignment-Aware-Neural-Architecture--AANA-}{AANA project repository}.
+\bibitem{aix} A. Sori. \emph{A Unified Theory of Alignment in Layered Systems: ATS, AANA, AIx, and Spectral Stability Under Incomplete Constraint Representation}. Expanded edition, May 2026.
+\bibitem{lean} L. de Moura and S. Ullrich. The Lean 4 theorem prover and programming language. In \emph{CADE 28}, 2021. \href{https://doi.org/10.1007/978-3-030-79876-5_37}{doi:10.1007/978-3-030-79876-5\_37}.
+\bibitem{mathlib} The mathlib Community. The Lean mathematical library. In \emph{CPP 2020}, 2020. \href{https://doi.org/10.1145/3372885.3373824}{doi:10.1145/3372885.3373824}.
+\end{thebibliography}
+\end{document}

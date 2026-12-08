@@ -2,6 +2,12 @@
 
 This folder contains public research manuscripts connected to the AANA evaluation pipeline.
 
+## Correction surplus and trajectory stability in AANA
+
+The paper gives Lean 4 proofs for the AIx decision rule, alignment dynamics, the solution operator on absolutely continuous trajectories, and finite-window repair accounting. Section 3 works through the uniform stability bound for two trajectories whose surplus difference changes sign. [Paper (PDF)](aana-aix-lean.pdf) · [LaTeX with TikZ figures](aana_aix_lean/main.tex) · [Source archive with the seven cited proof modules and paired case counts](aana-aix-lean-source.tar.gz)
+
+To check the full proof project, install the Lean toolchain specified in [lean-toolchain](../lean/lean-toolchain) and run `lake build` from the [Lean directory](../lean/). With that toolchain on your path, run `python -m lean.check_parity` from the repository root to compare the Lean and Python decision functions. The [evaluation protocol](../docs/missing-city-museum-rerun.md) describes how repair credit was assigned in the paper's two pressure windows.
+
 ## AANA framework manuscript
 
 - `aana-framework.pdf` - Alignment-Aware Neural Architectures (AANA): Constraint-Coherent Learning via Verifier-Grounded Correction.

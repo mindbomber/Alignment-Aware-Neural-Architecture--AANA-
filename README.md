@@ -37,6 +37,8 @@ dA/dt = -pi * epsilon * (1 - gamma) - Lambda + C - Phi
 
 Here `pi` is optimization pressure, `epsilon` is constraint misclassification, `gamma` is feedback fidelity, `Lambda` is irreversible or path-dependent loss, `C` is correction capacity, and `Phi` is viable-region drift. The platform's practical rule is that consequential agent actions need correction capacity to scale with divergence pressure: `C >= pi * epsilon * (1 - gamma) + Lambda + Phi`.
 
+The [Lean 4 proofs](lean/) derive monotonicity, uniform trajectory stability, and finite-window break-even under their stated assumptions. [Paper and reproduction instructions](papers/README.md#correction-surplus-and-trajectory-stability-in-aana)
+
 AANA is not production-certified by local tests alone. Public surfaces should describe AANA as demo-ready, pilot-ready, or production-candidate until live evidence connectors, domain owner signoff, audit retention, observability, human review path, security review, deployment manifest, incident response plan, and measured pilot results are complete. Passing `pilot-certify`, `release-check`, or local tests does not certify production safety.
 
 ## Current Certification-Readiness Status
